@@ -1,16 +1,14 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { UIMessage } from "ai";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SitePreview } from "@/components/site-preview";
-import { AiText, createAiChatStore, useAiChat } from "@/lib/ai/chat";
 import { getProject, saveProject } from "@/lib/api";
 import { backend } from "@/lib/backend";
-import { parsePlan, type SitePlan } from "@/lib/site-plan";
+import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 
 export const Route = createFileRoute("/_authenticated/studio")({
   validateSearch: (search: Record<string, unknown>): { project?: string } =>
@@ -24,16 +22,12 @@ export const Route = createFileRoute("/_authenticated/studio")({
   component: StudioPage,
 });
 
-function newestAnswer(messages: UIMessage[]): string {
-  const last = messages.at(-1);
-  return last?.role === "assistant" ? last.parts.map((part) => (part.type === "text" ? part.text : "")).join("") : "";
-}
-
 function StudioPage() {
   const { project: projectId } = Route.useSearch();
   const navigate = useNavigate();
-  const store = useMemo(() => createAiChatStore("forge-site-plan"), []);
-  const chat = useAiChat(store, { backend });
+  const [busy, setBusy] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const [name, setName] = useState("");
   const [brief, setBrief] = useState("");
   const [plan, setPlan] = useState<SitePlan | null>(null);
@@ -54,18 +48,32 @@ function StudioPage() {
       .catch((e: Error) => setLoadError(e.message));
   }, [projectId]);
 
-  const text = newestAnswer(chat.messages);
-  const parsed = useMemo(() => (chat.busy || !text ? null : parsePlan(text)), [chat.busy, text]);
-  useEffect(() => {
-    if (parsed) { setPlan(parsed); setSavedId(null); }
-  }, [parsed]);
-  const unreadable = !chat.busy && !!text && !parsed && !chat.errorText;
+  const unreadable = false;
 
   async function generate(event?: FormEvent) {
     event?.preventDefault();
-    const message = `Business name: ${name.trim()}\nBrief: ${brief.trim()}`;
-    await store.clear();
-    await store.send(message);
+    setErrorText(null); setBusy(true);
+    const ctl = new AbortController(); abortRef.current = ctl;
+    try {
+      const { data } = await backend.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error("Please sign in again to generate a draft.");
+      const res = await fetch("/api/ai/forge-site-plan", {
+        method: "POST", signal: ctl.signal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: name.trim(), brief: brief.trim() }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { plan?: unknown; error?: string };
+      if (!res.ok) throw new Error(body.error ?? "A draft could not be produced. Please try again.");
+      const next = cleanPlan(body.plan);
+      if (!next) throw new Error("The draft came back in a shape the preview cannot show. Please generate again.");
+      setPlan(next); setSavedId(null);
+    } catch (e) {
+      if (ctl.signal.aborted) return;
+      setErrorText(e instanceof Error ? e.message : "A draft could not be produced. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function save() {
@@ -83,7 +91,7 @@ function StudioPage() {
     }
   }
 
-  const canGenerate = hydrated && !chat.busy && name.trim().length > 0 && brief.trim().length >= 10;
+  const canGenerate = hydrated && !busy && name.trim().length > 0 && brief.trim().length >= 10;
 
   return (
     <div className="mx-auto w-full max-w-6xl px-5 py-8">
@@ -109,16 +117,16 @@ function StudioPage() {
             <p className="text-xs text-muted-foreground">Contact details are never invented: the draft only uses what you write here.</p>
           </div>
           <div className="flex gap-2">
-            <Button type="submit" variant="forge" disabled={!canGenerate}>{chat.busy ? "Generating…" : plan ? "Generate again" : "Generate site draft"}</Button>
-            {chat.busy && <Button type="button" variant="outline" onClick={() => chat.stop()}>Stop</Button>}
+            <Button type="submit" variant="forge" disabled={!canGenerate}>{busy ? "Generating…" : plan ? "Generate again" : "Generate site draft"}</Button>
+            {busy && <Button type="button" variant="outline" onClick={() => abortRef.current?.abort()}>Stop</Button>}
           </div>
         </form>
 
         <div>
-          {chat.errorText && (
+          {errorText && (
             <div className="rounded-xl border border-border p-4" role="alert">
-              <p className="text-sm text-destructive">{chat.errorText}</p>
-              <Button className="mt-3" variant="outline" size="sm" onClick={() => void chat.retry()}>Try again</Button>
+              <p className="text-sm text-destructive">{errorText}</p>
+              <Button className="mt-3" variant="outline" size="sm" onClick={() => void generate()}>Try again</Button>
             </div>
           )}
           {unreadable && (
@@ -127,13 +135,13 @@ function StudioPage() {
               <Button className="mt-3" variant="outline" size="sm" onClick={() => void generate()}>Generate again</Button>
             </div>
           )}
-          {chat.busy && (
+          {busy && (
             <div className="rounded-xl border border-border p-4 text-sm text-muted-foreground" role="status">
               Drafting your site plan…
-              <div className="mt-2 max-h-24 overflow-hidden text-xs opacity-60"><AiText text={text} /></div>
+              
             </div>
           )}
-          {plan && !chat.busy && (
+          {plan && !busy && (
             <div>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-semibold">Preview</h2>
@@ -147,7 +155,7 @@ function StudioPage() {
               <p className="mt-3 text-xs text-muted-foreground">Draft only. Nothing is published.</p>
             </div>
           )}
-          {!plan && !chat.busy && !chat.errorText && !unreadable && (
+          {!plan && !busy && !errorText && !unreadable && (
             <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
               Your site preview will appear here.
             </div>

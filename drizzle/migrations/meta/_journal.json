@@ -15,6 +15,13 @@
       "when": 1795371347551,
       "tag": "0001_create_forge_projects_table_owner_only",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795372118118,
+      "tag": "0002_generation_claims_table_and_atomic_cap_function",
+      "breakpoints": true
     }
   ]
 }
