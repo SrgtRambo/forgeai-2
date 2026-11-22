@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./components/ui/table";
 import { backend } from "./lib/backend";
 import { bookingColumns, bookings, customerColumns, customers, staff, staffColumns, type Booking } from "./data/sample";
+import { SiteFrame } from "./components/site-frame";
 import "./page.css";
 
 const ZIP = "/demo-pantry-free-sample.zip";
@@ -35,20 +36,7 @@ function DownloadButton({ size = "lg" }: { size?: "lg" | "default" }) {
 
 export function Home() {
   return (
-    <div className="dp">
-      <header className="dp-bar">
-        <a href="#top" className="dp-brand">
-          <Image src="/generated-assets/company-logo.png" alt="" width={36} height={36} priority />
-          <span>Demo Pantry</span>
-        </a>
-        <nav aria-label="Sections">
-          <a href="#preview">Preview</a>
-          <a href="#packs">Packs</a>
-          <a href="#how">How it works</a>
-          <a href="#request">Request</a>
-        </nav>
-      </header>
-
+    <SiteFrame>
       <main id="top">
         <section className="dp-hero">
           <div className="dp-hero-copy">
@@ -197,12 +185,7 @@ export function Home() {
           <RequestForm />
         </section>
       </main>
-
-      <footer className="dp-foot">
-        <span className="dp-brand"><Image src="/generated-assets/company-logo.png" alt="" width={28} height={28} /> Demo Pantry</span>
-        <span>Fictional, ready-to-import sample data for sales demos.</span>
-      </footer>
-    </div>
+    </SiteFrame>
   );
 }
 
