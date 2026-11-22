@@ -7,36 +7,35 @@ import { ForgeLogo } from "@/components/forge-logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { getCurrentUser, updateUser, type ApiUser } from "@/lib/api";
+import { getCurrentUser, updateUserName, type ApiUser } from "@/lib/api";
+import { backend } from "@/lib/backend";
+import { useEffect } from "react";
 
 export const Route = createFileRoute("/_authenticated/account")({
-  loader: async (): Promise<{ user: ApiUser }> => {
-    const user = await getCurrentUser();
-    return { user };
-  },
   component: AccountPage,
 });
 
 function AccountPage() {
-  const { user: profile } = Route.useLoaderData() as { user: ApiUser };
+  const [profile, setProfile] = useState<ApiUser>({ id: "", email: null, name: null });
   const user = profile;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [displayName, setDisplayName] = useState(profile?.name ?? "");
+  const [displayName, setDisplayName] = useState("");
+  useEffect(() => {
+    void getCurrentUser().then((u) => { setProfile(u); setDisplayName(u.name ?? ""); }).catch(() => {});
+  }, []);
   const [company, setCompany] = useState("");
   const [passwordError, setPasswordError] = useState<string | null>(null);
 
   const saveProfile = useMutation({
     mutationFn: async () => {
-      const updates: { name?: string } = {};
       const trimmed = displayName.trim().slice(0, 120);
-      if (trimmed.length > 0) updates.name = trimmed;
-      const updated = await updateUser(updates);
-      return updated;
+      if (trimmed.length > 0) await updateUserName(trimmed);
+      return { name: trimmed };
     },
     onSuccess: async (updated) => {
       await queryClient.invalidateQueries({ queryKey: ["profile", user.id] });
-      setDisplayName(updated.name ?? "");
+      setProfile((p) => ({ ...p, name: updated.name }));
       toast.success("Profile saved");
     },
     onError: (error) => toast.error("Couldn't save your profile: " + error.message),
@@ -45,6 +44,7 @@ function AccountPage() {
   async function signOut() {
     await queryClient.cancelQueries();
     queryClient.clear();
+    await backend.auth.signOut();
     await navigate({ to: "/auth", replace: true });
   }
 
@@ -94,7 +94,7 @@ function AccountPage() {
         <section className="rounded-2xl border border-border bg-card/80 p-6">
           <h2 className="text-lg font-semibold">Password</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Password changes are handled by Replit Auth. Use your Replit account settings to update your password.
+            Forge AI has no password to manage. You sign in with Google or an emailed code.
           </p>
         </section>
 

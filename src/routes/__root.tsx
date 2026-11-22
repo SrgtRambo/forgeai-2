@@ -12,6 +12,7 @@ import { useEffect, type ReactNode } from "react";
 
 import { Toaster } from "@/components/ui/sonner";
 import { setAuthSession } from "@/lib/auth-store";
+import { backend } from "@/lib/backend";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -135,7 +136,12 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
-    void setAuthSession(null);
+    void backend.auth.getSession().then(({ data }) => setAuthSession(data.session));
+    const { data } = backend.auth.onAuthStateChange((_event, session) => {
+      setAuthSession(session);
+      queryClient.invalidateQueries();
+    });
+    return () => data.subscription.unsubscribe();
   }, [router, queryClient]);
 
   return (

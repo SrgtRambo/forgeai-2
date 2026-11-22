@@ -1,280 +1,52 @@
-// Replit-native API client.
-// Calls the Forge AI backend directly via fetch.
-const BACKEND_URL = import.meta.env["VITE_BACKEND_URL"] || "";
+// Foundable-native data access: the signed-in person's own session talks to the website's database,
+// which only ever returns their own projects.
+import { backend } from "@/lib/backend";
+import type { SitePlan } from "@/lib/site-plan";
 
-function backendUrl(path: string) {
-  if (path.startsWith("http")) return path;
-  return `${BACKEND_URL}${path}`;
-}
-
-export interface ApiUser {
-  id: string;
-  name: string | null;
-  email: string | null;
-  created_at: string;
-}
-
+export interface ApiUser { id: string; name: string | null; email: string | null }
 export interface ApiProject {
-  id: string;
-  name: string;
-  stage: string;
-  data: Record<string, unknown>;
-  updated_at: string;
-  share_token?: string | null;
-  visibility?: string;
-  type?: string | null;
-  version?: number;
-  created_at?: string;
+  id: string; name: string; brief: string; stage: string; plan: SitePlan; created_at: string; updated_at: string;
 }
 
-export async function apiRequest(path: string, init?: RequestInit): Promise<Response> {
-  const res = await fetch(backendUrl(path), {
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`API ${res.status}: ${text || res.statusText}`);
-  }
-  return res;
-}
+const COLS = "id,name,brief,stage,plan,created_at,updated_at";
 
 export async function getCurrentUser(): Promise<ApiUser> {
-  const res = await apiRequest("/api/users/me");
-  const data = await res.json();
-  return data.user;
+  const { data } = await backend.auth.getUser();
+  const u = data.user;
+  if (!u) throw new Error("Not signed in");
+  const meta = (u.user_metadata ?? {}) as Record<string, unknown>;
+  return { id: u.id, email: u.email ?? null, name: typeof meta.name === "string" ? meta.name : null };
 }
 
-export async function updateUser(updates: { name?: string; email?: string }): Promise<ApiUser> {
-  const res = await apiRequest("/api/users/me", {
-    method: "PATCH",
-    body: JSON.stringify(updates),
-  });
-  const data = await res.json();
-  return data.user;
+export async function updateUserName(name: string): Promise<void> {
+  const { error } = await backend.auth.updateUser({ data: { name } });
+  if (error) throw new Error(error.message);
 }
 
 export async function listProjects(): Promise<ApiProject[]> {
-  const res = await apiRequest("/api/projects");
-  const data = await res.json();
-  return data.projects;
+  const { data, error } = await backend.from("forge_projects").select(COLS).order("updated_at", { ascending: false }).limit(200);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as ApiProject[];
 }
 
-export async function createProject(project: {
-  id: string;
-  name?: string;
-  stage?: string;
-  data?: Record<string, unknown>;
-}): Promise<ApiProject> {
-  const res = await apiRequest("/api/projects", {
-    method: "POST",
-    body: JSON.stringify(project),
-  });
-  const data = await res.json();
-  return data.project;
+export async function getProject(id: string): Promise<ApiProject | null> {
+  const { data, error } = await backend.from("forge_projects").select(COLS).eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as ApiProject | null) ?? null;
 }
 
-export async function updateProject(
-  id: string,
-  updates: { name?: string; stage?: string; data?: Record<string, unknown> },
-): Promise<ApiProject> {
-  const res = await apiRequest(`/api/projects/${id}`, {
-    method: "PATCH",
-    body: JSON.stringify(updates),
-  });
-  const data = await res.json();
-  return data.project;
+export async function saveProject(input: { name: string; brief: string; plan: SitePlan }): Promise<ApiProject> {
+  const { data, error } = await backend.from("forge_projects").insert(input).select(COLS).single();
+  if (error) throw new Error(error.message);
+  return data as ApiProject;
+}
+
+export async function renameProject(id: string, name: string): Promise<void> {
+  const { error } = await backend.from("forge_projects").update({ name, updated_at: new Date().toISOString() }).eq("id", id);
+  if (error) throw new Error(error.message);
 }
 
 export async function deleteProject(id: string): Promise<void> {
-  await apiRequest(`/api/projects/${id}`, { method: "DELETE" });
-}
-
-export async function getPurchase(purchaseId: string) {
-  const res = await apiRequest(`/api/purchases/${purchaseId}`);
-  const data = await res.json();
-  return data.purchase;
-}
-
-export async function listPurchases() {
-  const res = await apiRequest("/api/purchases");
-  const data = await res.json();
-  return data.purchases;
-}
-
-export async function getBrief(briefId: string) {
-  const res = await apiRequest(`/api/site/briefs/${briefId}`);
-  const data = await res.json();
-  return data;
-}
-
-export async function patchBrief(
-  briefId: string,
-  updates: Record<string, unknown>,
-) {
-  const res = await apiRequest(`/api/site/briefs/${briefId}`, {
-    method: "PATCH",
-    body: JSON.stringify(updates),
-  });
-  const data = await res.json();
-  return data;
-}
-
-export async function analyzeSite(body: {
-  description: string;
-  businessName: string;
-  industry?: string;
-  location?: string;
-  brandColors?: string[];
-}) {
-  const res = await apiRequest("/api/site/analyze", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-  const data = await res.json();
-  return data;
-}
-
-export async function shareProject(id: string, visibility: "public" | "unlisted" = "unlisted") {
-  const res = await apiRequest(`/api/projects/${id}/share`, {
-    method: "POST",
-    body: JSON.stringify({ visibility }),
-  });
-  const data = await res.json();
-  return data as { project: ApiProject; shareUrl: string };
-}
-
-export async function revokeShare(id: string) {
-  await apiRequest(`/api/projects/${id}/share`, { method: "DELETE" });
-}
-
-export async function listVersions(id: string) {
-  const res = await apiRequest(`/api/projects/${id}/versions`);
-  const data = await res.json();
-  return data.versions as { id: string; version_number: number; name: string; stage: string; created_at: string }[];
-}
-
-export async function saveVersion(id: string) {
-  const res = await apiRequest(`/api/projects/${id}/versions`, { method: "POST" });
-  const data = await res.json();
-  return data.version;
-}
-
-export async function restoreVersion(id: string, version: number) {
-  const res = await apiRequest(`/api/projects/${id}/versions/${version}/restore`, { method: "POST" });
-  const data = await res.json();
-  return data.project as ApiProject;
-}
-
-export async function getSharedProject(token: string) {
-  const res = await apiRequest(`/api/share/${token}`);
-  const data = await res.json();
-  return data.project as ApiProject;
-}
-
-export async function generateSpreadsheet(businessName: string) {
-  const res = await apiRequest("/api/spreadsheet/generate", {
-    method: "POST",
-    body: JSON.stringify({ businessName }),
-  });
-  return res.json();
-}
-
-export async function generateSocialKit(body: { businessName: string; industry?: string; description?: string; tone?: string }) {
-  const res = await apiRequest("/api/social-kit/generate", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-  return res.json();
-}
-
-export async function generateWorkflow(body: { name: string; description?: string; steps?: any[] }) {
-  const res = await apiRequest("/api/workflow/generate", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-  return res.json();
-}
-
-export async function reviseProject(id: string, instruction: string) {
-  const res = await apiRequest(`/api/projects/${id}/revise`, {
-    method: "POST",
-    body: JSON.stringify({ instruction }),
-  });
-  return res.json();
-}
-
-export async function validateArtifact(type: string, data: any) {
-  const res = await apiRequest("/api/qa/validate", {
-    method: "POST",
-    body: JSON.stringify({ type, data }),
-  });
-  return res.json();
-}
-
-export async function generateApp(body: { name: string; description?: string; entities?: any[]; features?: string[] }) {
-  const res = await apiRequest("/api/app/generate", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-  return res.json();
-}
-
-export async function downloadArtifact(key: string) {
-  const res = await apiRequest(`/api/artifacts/download?key=${encodeURIComponent(key)}`);
-  return res.blob();
-}
-
-export async function publishSite(briefId: string) {
-  const res = await apiRequest(`/api/site/publish/${briefId}`, { method: "POST" });
-  return res.json();
-}
-
-export async function duplicateProject(id: string) {
-  const res = await apiRequest(`/api/projects/${id}/duplicate`, { method: "POST" });
-  const data = await res.json();
-  return data.project as ApiProject;
-}
-
-export async function exportProject(id: string) {
-  const res = await apiRequest(`/api/projects/${id}/export`);
-  return res.blob();
-}
-
-export async function importProject(body: { name: string; stage?: string; data?: any; type?: string }) {
-  const res = await apiRequest("/api/projects/import", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
-  const data = await res.json();
-  return data.project as ApiProject;
-}
-
-export async function duplicateBrief(briefId: string) {
-  const res = await apiRequest(`/api/site/briefs/${briefId}/duplicate`, { method: "POST" });
-  const data = await res.json();
-  return data.briefId as string;
-}
-
-export async function getSiteStatus(briefId: string) {
-  const res = await apiRequest(`/api/site/status/${briefId}`);
-  return res.json();
-}
-
-export async function getSiteTemplates() {
-  const res = await apiRequest("/api/site/templates");
-  return res.json();
-}
-
-export async function getProjectStats() {
-  const res = await apiRequest("/api/projects/stats");
-  return res.json();
-}
-
-export async function healthCheck() {
-  const res = await apiRequest("/health");
-  return res.json();
+  const { error } = await backend.from("forge_projects").delete().eq("id", id);
+  if (error) throw new Error(error.message);
 }

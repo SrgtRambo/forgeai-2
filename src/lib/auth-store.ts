@@ -1,6 +1,4 @@
-// Single source of truth for the browser session. The root route owns the only
-// session state and pushes changes here.
-// Replit-native auth store.
+// Single source of truth for the browser session: the root route listens to the backend client and pushes changes here.
 import { useSyncExternalStore } from "react";
 
 type AuthSnapshot = { session: { user: { id: string; email?: string } } | null; ready: boolean };
@@ -21,9 +19,5 @@ function subscribe(listener: () => void) {
 const serverSnapshot: AuthSnapshot = { session: null, ready: false };
 
 export function useAuthSession() {
-  return useSyncExternalStore(
-    subscribe,
-    () => snapshot,
-    () => serverSnapshot,
-  );
+  return useSyncExternalStore(subscribe, () => snapshot, () => serverSnapshot);
 }

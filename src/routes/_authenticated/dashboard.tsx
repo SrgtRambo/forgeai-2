@@ -1,98 +1,50 @@
-import "@/lib/base.css";
-import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api";
+import { listProjects } from "@/lib/api";
+import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
+  head: () => ({ meta: [{ title: "Dashboard — Forge AI" }, { name: "description", content: "An overview of your website drafts." }] }),
   component: DashboardPage,
 });
 
 function DashboardPage() {
-  const [briefId, setBriefId] = useState("");
-  const { data: dashboard } = useQuery({
-    queryKey: ["site-dashboard", briefId],
-    queryFn: async () => {
-      const res = await apiRequest(`/api/site/dashboard/${briefId}`);
-      return res.json();
-    },
-    enabled: !!briefId,
-  });
-
-  const { data: health } = useQuery({
-    queryKey: ["health-score", briefId],
-    queryFn: async () => {
-      const res = await apiRequest(`/api/site/health-score/${briefId}`);
-      return res.json();
-    },
-    enabled: !!briefId,
-  });
-
-  const { data: metrics } = useQuery({
-    queryKey: ["site-metrics", briefId],
-    queryFn: async () => {
-      const res = await apiRequest(`/api/site/metrics/${briefId}`);
-      return res.json();
-    },
-    enabled: !!briefId,
-  });
-
+  const { data: projects, isLoading, error } = useQuery({ queryKey: ["projects"], queryFn: listProjects });
+  const list = projects ?? [];
+  const sections = list.reduce((n, p) => n + p.plan.sections.length, 0);
+  const stats = [
+    { label: "Drafts", value: list.length },
+    { label: "Sections drafted", value: sections },
+  ];
   return (
-    <div className="min-h-screen bg-background text-foreground p-6">
-      <div className="max-w-4xl mx-auto">
-        <h1 className="text-xl font-bold px-4 py-2 rounded-xl mb-4" style={{ background: "var(--card)" }}>Site Dashboard</h1>
-        <div className="mb-6">
-          <input
-            type="text"
-            placeholder="Enter brief ID..."
-            value={briefId}
-            onChange={(e) => setBriefId(e.target.value)}
-            className="input w-full"
-          />
-        </div>
-
-        {dashboard && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-            <div className="border rounded-lg p-4 text-center">
-              <div className="text-2xl font-bold">{dashboard.pageCount}</div>
-              <div className="text-sm text-muted-foreground">Pages</div>
-            </div>
-            <div className="border rounded-lg p-4 text-center">
-              <div className="text-2xl font-bold">{dashboard.sectionCount}</div>
-              <div className="text-sm text-muted-foreground">Sections</div>
-            </div>
-            <div className="border rounded-lg p-4 text-center">
-              <div className="text-2xl font-bold">{dashboard.imageCount}</div>
-              <div className="text-sm text-muted-foreground">Images</div>
-            </div>
-            <div className="border rounded-lg p-4 text-center">
-              <div className="text-2xl font-bold">{health?.score || "—"}</div>
-              <div className="text-sm text-muted-foreground">Health Score</div>
-            </div>
+    <div className="mx-auto max-w-4xl p-6 text-foreground">
+      <h1 className="mb-4 text-2xl font-bold">Dashboard</h1>
+      {isLoading && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {error && <p className="text-sm text-destructive" role="alert">{(error as Error).message}</p>}
+      <div className="mb-6 grid grid-cols-2 gap-4">
+        {stats.map((s) => (
+          <div key={s.label} className="rounded-lg border p-4 text-center">
+            <div className="text-2xl font-bold">{s.value}</div>
+            <div className="text-sm text-muted-foreground">{s.label}</div>
           </div>
-        )}
-
-        {dashboard && (
-          <div className="border rounded-lg p-4 mb-6">
-            <h2 className="font-semibold mb-2">{dashboard.businessName}</h2>
-            <p className="text-sm text-muted-foreground">{dashboard.tagline}</p>
-            <p className="text-sm text-muted-foreground mt-2">Status: {dashboard.generationStatus} · QA: {dashboard.qaStatus || "pending"}</p>
-            {dashboard.publishedUrl && <p className="text-sm text-green-600 mt-1">Published: {dashboard.publishedUrl}</p>}
-            {dashboard.tags?.length > 0 && (
-              <div className="flex gap-2 mt-2">{dashboard.tags.map((t: string) => <span key={t} className="text-xs bg-muted px-2 py-1 rounded">{t}</span>)}</div>
-            )}
-          </div>
-        )}
-
-        {metrics && (
-          <div className="border rounded-lg p-4">
-            <h2 className="font-semibold mb-2">Site Metrics</h2>
-            <p className="text-sm">Has forms: {metrics.metrics?.hasForms ? "Yes" : "No"}</p>
-            <p className="text-sm">Has pricing: {metrics.metrics?.hasPricing ? "Yes" : "No"}</p>
-            <p className="text-sm">Has testimonials: {metrics.metrics?.hasTestimonials ? "Yes" : "No"}</p>
-          </div>
-        )}
+        ))}
       </div>
+      <h2 className="mb-2 font-semibold">Latest drafts</h2>
+      {list.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No drafts yet. <Link to="/studio" className="underline">Start one in the Studio.</Link></p>
+      ) : (
+        <ul className="space-y-2">
+          {list.slice(0, 5).map((p) => (
+            <li key={p.id} className="flex items-center justify-between rounded-lg border p-3">
+              <div>
+                <p className="font-medium">{p.name}</p>
+                <p className="text-xs text-muted-foreground">Draft · updated {new Date(p.updated_at).toLocaleDateString()}</p>
+              </div>
+              <Button asChild size="sm" variant="outline"><Link to="/studio" search={{ project: p.id }}>Open</Link></Button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

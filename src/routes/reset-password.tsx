@@ -31,7 +31,7 @@ function ResetPasswordPage() {
         <main className="my-auto animate-rise rounded-2xl border border-border bg-card/80 p-7 shadow-glow">
           <h1 className="text-2xl font-bold">Password reset</h1>
           <p className="mt-3 text-sm text-muted-foreground">
-            Password changes are handled by Replit Auth. Use your Replit account settings to update your password.
+            Forge AI has no passwords. Sign in with Google or an emailed code on the sign-in page.
           </p>
           <div className="mt-6">
             <Button variant="outline" className="w-full" onClick={() => void navigate({ to: "/", replace: true })}>

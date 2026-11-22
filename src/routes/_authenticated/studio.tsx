@@ -1,230 +1,159 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import type { UIMessage } from "ai";
+import { toast } from "sonner";
 
-import {
-  getCurrentUser,
-  listProjects,
-  createProject,
-  updateProject,
-  deleteProject,
-  type ApiProject,
-  type ApiUser,
-} from "@/lib/api";
-
-const FORGE_VERSION = "4";
-const FORGE_SCRIPTS = ["architect.js", "ai-provider.js", "generator.js", "testing.js", "sample-projects.js", "app.js"];
-
-type StudioLoaderData = {
-  user: ApiUser;
-  projects: ApiProject[];
-};
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { SitePreview } from "@/components/site-preview";
+import { AiText, createAiChatStore, useAiChat } from "@/lib/ai/chat";
+import { getProject, saveProject } from "@/lib/api";
+import { backend } from "@/lib/backend";
+import { parsePlan, type SitePlan } from "@/lib/site-plan";
 
 export const Route = createFileRoute("/_authenticated/studio")({
-  loader: async (): Promise<StudioLoaderData> => {
-    const user = await getCurrentUser();
-    const projects = await listProjects();
-    return { user, projects };
-  },
+  validateSearch: (search: Record<string, unknown>): { project?: string } =>
+    typeof search["project"] === "string" ? { project: search["project"] } : {},
+  head: () => ({
+    meta: [
+      { title: "Studio — Forge AI" },
+      { name: "description", content: "Describe your business and Forge AI drafts the sections and copy of its website." },
+    ],
+  }),
   component: StudioPage,
 });
 
-function loadScript(src: string) {
-  return new Promise<HTMLScriptElement>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = src;
-    script.async = false;
-    script.dataset["forge"] = "true";
-    script.onload = () => resolve(script);
-    script.onerror = () => reject(new Error("Could not load " + src));
-    document.body.appendChild(script);
-  });
+function newestAnswer(messages: UIMessage[]): string {
+  const last = messages.at(-1);
+  return last?.role === "assistant" ? last.parts.map((part) => (part.type === "text" ? part.text : "")).join("") : "";
 }
 
 function StudioPage() {
-  const { user: profileUser, projects } = Route.useLoaderData() as StudioLoaderData;
-  const user = profileUser;
-  const hostRef = useRef<HTMLDivElement>(null);
-  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const [sync, setSync] = useState<{ state: "saved" | "saving" | "error"; message?: string }>({ state: "saved" });
+  const { project: projectId } = Route.useSearch();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const store = useMemo(() => createAiChatStore("forge-site-plan"), []);
+  const chat = useAiChat(store, { backend });
+  const [name, setName] = useState("");
+  const [brief, setBrief] = useState("");
+  const [plan, setPlan] = useState<SitePlan | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
 
   useEffect(() => {
-    let cancelled = false;
-    const added: HTMLElement[] = [];
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = `/forge/forge.css?v=${FORGE_VERSION}`;
-    document.head.appendChild(link);
-    added.push(link);
+    if (!projectId) return;
+    setLoadError(null);
+    getProject(projectId)
+      .then((p) => {
+        if (!p) { setLoadError("That project was not found in your account."); return; }
+        setName(p.name); setBrief(p.brief); setPlan(p.plan); setSavedId(p.id);
+      })
+      .catch((e: Error) => setLoadError(e.message));
+  }, [projectId]);
 
-    (async () => {
-      const markup = await fetch(`/forge/workspace.html?v=${FORGE_VERSION}`).then((r) => {
-        if (!r.ok) throw new Error("Could not load the Forge workspace.");
-        return r.text();
-      });
-      if (cancelled || !hostRef.current) return;
-      hostRef.current.innerHTML = markup;
+  const text = newestAnswer(chat.messages);
+  const parsed = useMemo(() => (chat.busy || !text ? null : parsePlan(text)), [chat.busy, text]);
+  useEffect(() => {
+    if (parsed) { setPlan(parsed); setSavedId(null); }
+  }, [parsed]);
+  const unreadable = !chat.busy && !!text && !parsed && !chat.errorText;
 
-      // Minimal ForgeCloud bridge backed by the Replit backend API.
-      const saved = new Map<string, string>();
-      projects.forEach((p: ApiProject) => saved.set(p.id, JSON.stringify(p)));
-      let pending: string | null = null;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let running = Promise.resolve();
-
-      async function push(serialized: string) {
-        const list = JSON.parse(serialized) as ApiProject[];
-        const seen = new Set<string>();
-        const upserts: Array<{ id: string; name: string; stage: string; data: Record<string, unknown> }> = [];
-        for (const project of list) {
-          if (!project || typeof project.id !== "string") continue;
-          seen.add(project.id);
-          const text = JSON.stringify(project);
-          if (saved.get(project.id) === text) continue;
-          upserts.push({
-            id: project.id,
-            name: String(project.name ?? "Untitled project").slice(0, 200),
-            stage: String(project.stage ?? "").slice(0, 80),
-            data: project.data ?? {},
-          });
-        }
-        const removed = [...saved.keys()].filter((id) => !seen.has(id));
-        for (const project of upserts) {
-          try {
-            await createProject(project);
-            saved.set(project.id, JSON.stringify(project));
-          } catch {
-            await updateProject(project.id, {
-              name: project.name,
-              stage: project.stage,
-              data: project.data,
-            });
-            saved.set(project.id, JSON.stringify(project));
-          }
-        }
-        for (const id of removed) {
-          try {
-            await deleteProject(id);
-            saved.delete(id);
-          } catch {}
-        }
-        if (pending === null) setSync({ state: "saved" });
-      }
-
-      function flush() {
-        if (timer) clearTimeout(timer);
-        timer = undefined;
-        const next = pending;
-        pending = null;
-        if (next === null) return running;
-        running = running
-          .then(() => push(next))
-          .then(() => {
-            if (pending === null) setSync({ state: "saved" });
-          })
-          .catch((error: unknown) => {
-            console.error("[forge] save failed", error);
-            if (pending === null) pending = next;
-            setSync({ state: "error", message: error instanceof Error ? error.message : "Unknown error" });
-          });
-        return running;
-      }
-
-      window.ForgeCloud = {
-        initialProjects: projects,
-        sync(projs: ApiProject[]) {
-          pending = JSON.stringify(projs);
-          setSync({ state: "saving" });
-          if (timer) clearTimeout(timer);
-          timer = setTimeout(() => void flush(), 700);
-        },
-        flush,
-        hasPendingChanges: () => pending !== null,
-        getAccessToken: async () => "replit-session",
-      };
-
-      for (const file of FORGE_SCRIPTS) {
-        if (cancelled) return;
-        added.push(await loadScript(`/forge/${file}?v=${FORGE_VERSION}`));
-      }
-      if (cancelled) return;
-      setSlot(document.getElementById("forgeAccountSlot"));
-      setStatus("ready");
-    })().catch((error: unknown) => {
-      if (cancelled) return;
-      setLoadError(error instanceof Error ? error.message : String(error));
-      setStatus("error");
-    });
-
-    const warn = (event: BeforeUnloadEvent) => {
-      if (window.ForgeCloud?.hasPendingChanges()) {
-        void window.ForgeCloud.flush();
-        event.preventDefault();
-      }
-    };
-    window.addEventListener("beforeunload", warn);
-
-    return () => {
-      cancelled = true;
-      window.removeEventListener("beforeunload", warn);
-      void window.ForgeCloud?.flush();
-      added.forEach((node) => node.remove());
-      if (hostRef.current) hostRef.current.innerHTML = "";
-      setSlot(null);
-    };
-  }, [user.id]);
-
-  async function signOut() {
-    await window.ForgeCloud?.flush();
-    await queryClient.cancelQueries();
-    queryClient.clear();
-    window.ForgeCloud = undefined;
-    await navigate({ to: "/auth", replace: true });
+  async function generate(event?: FormEvent) {
+    event?.preventDefault();
+    const message = `Business name: ${name.trim()}\nBrief: ${brief.trim()}`;
+    await store.clear();
+    await store.send(message);
   }
 
-  const name = profileUser?.name || profileUser?.email || "Your account";
-  const syncLabel = sync.state === "saving" ? "SAVING…" : sync.state === "error" ? "NOT SAVED — RETRYING ON NEXT CHANGE" : "ALL CHANGES SAVED";
+  async function save() {
+    if (!plan) return;
+    setSaving(true);
+    try {
+      const saved = await saveProject({ name: name.trim() || plan.businessName, brief: brief.trim(), plan });
+      setSavedId(saved.id);
+      toast.success("Draft saved to your projects");
+      void navigate({ to: "/studio", search: { project: saved.id }, replace: true });
+    } catch (e) {
+      toast.error("Could not save: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const canGenerate = hydrated && !chat.busy && name.trim().length > 0 && brief.trim().length >= 10;
 
   return (
-    <>
-      {status === "loading" && (
-        <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
-          Opening your studio…
+    <div className="mx-auto w-full max-w-6xl px-5 py-8">
+      <h1 className="text-3xl font-bold">Studio</h1>
+      <p className="mt-1 max-w-prose text-sm text-muted-foreground">
+        Describe your business and what the site must include. Forge AI drafts its sections and copy, and shows a preview. Drafts stay private to your account.
+      </p>
+      {loadError && <p className="mt-4 text-sm text-destructive" role="alert">{loadError}</p>}
+
+      <div className="mt-6 grid gap-8 lg:grid-cols-[360px_1fr]">
+        <form onSubmit={generate} className="space-y-4 self-start rounded-2xl border border-border bg-card/80 p-5">
+          <div className="space-y-1.5">
+            <Label htmlFor="biz">Business name</Label>
+            <Input id="biz" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="Maple Street Bakery" />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="brief">Your brief</Label>
+            <textarea
+              id="brief" rows={8} maxLength={1700} value={brief} onChange={(e) => setBrief(e.target.value)}
+              placeholder="What you do, who it is for, sections you want, hours or days closed, anything the site must say or avoid."
+              className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            />
+            <p className="text-xs text-muted-foreground">Contact details are never invented: the draft only uses what you write here.</p>
+          </div>
+          <div className="flex gap-2">
+            <Button type="submit" variant="forge" disabled={!canGenerate}>{chat.busy ? "Generating…" : plan ? "Generate again" : "Generate site draft"}</Button>
+            {chat.busy && <Button type="button" variant="outline" onClick={() => chat.stop()}>Stop</Button>}
+          </div>
+        </form>
+
+        <div>
+          {chat.errorText && (
+            <div className="rounded-xl border border-border p-4" role="alert">
+              <p className="text-sm text-destructive">{chat.errorText}</p>
+              <Button className="mt-3" variant="outline" size="sm" onClick={() => void chat.retry()}>Try again</Button>
+            </div>
+          )}
+          {unreadable && (
+            <div className="rounded-xl border border-border p-4" role="alert">
+              <p className="text-sm">The draft came back in a shape the preview cannot show. Please generate again.</p>
+              <Button className="mt-3" variant="outline" size="sm" onClick={() => void generate()}>Generate again</Button>
+            </div>
+          )}
+          {chat.busy && (
+            <div className="rounded-xl border border-border p-4 text-sm text-muted-foreground" role="status">
+              Drafting your site plan…
+              <div className="mt-2 max-h-24 overflow-hidden text-xs opacity-60"><AiText text={text} /></div>
+            </div>
+          )}
+          {plan && !chat.busy && (
+            <div>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-lg font-semibold">Preview</h2>
+                {savedId ? (
+                  <span className="text-sm text-muted-foreground">Saved as a draft · <Link to="/projects" className="underline">see projects</Link></span>
+                ) : (
+                  <Button variant="forge" size="sm" onClick={() => void save()} disabled={saving}>{saving ? "Saving…" : "Save draft"}</Button>
+                )}
+              </div>
+              <SitePreview plan={plan} />
+              <p className="mt-3 text-xs text-muted-foreground">Draft only. Nothing is published.</p>
+            </div>
+          )}
+          {!plan && !chat.busy && !chat.errorText && !unreadable && (
+            <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
+              Your site preview will appear here.
+            </div>
+          )}
         </div>
-      )}
-      {status === "error" && (
-        <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background px-6 text-center">
-          <h1 className="text-xl font-semibold">Your studio didn't load</h1>
-          <p className="max-w-md text-sm text-muted-foreground">{loadError}</p>
-          <button className="text-sm text-primary underline" onClick={() => window.location.reload()}>
-            Try again
-          </button>
-        </div>
-      )}
-      <div ref={hostRef} />
-      {slot &&
-        createPortal(
-          <>
-            <span className={`sync-state${sync.state === "error" ? " error" : ""}`} title={sync.message} role="status">
-              {syncLabel}
-            </span>
-            <span className="account-name" title={profileUser?.email ?? undefined}>
-              {name}
-            </span>
-            <a className="btn" href="/account" onClick={(e) => { e.preventDefault(); void navigate({ to: "/account" }); }}>
-              Account
-            </a>
-            <button type="button" className="btn" onClick={() => void signOut()}>
-              Sign out
-            </button>
-          </>,
-          slot,
-        )}
-    </>
+      </div>
+    </div>
   );
 }

@@ -1,12 +1,15 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
-import { toast } from "sonner";
 
 import { ForgeLogo } from "@/components/forge-logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { safeRedirect } from "@/lib/safe-redirect";
+import { backend } from "@/lib/backend";
+import { useAuthSession } from "@/lib/auth-store";
+import { EmailCodeForm } from "@/integrations/foundable/email-code";
+import { finishGoogleSignIn, signInWithGoogle } from "@/integrations/foundable/sign-in";
 
 type Mode = "signin" | "signup" | "forgot";
 
@@ -40,99 +43,103 @@ export const Route = createFileRoute("/auth")({
   component: AuthPage,
 });
 
-function friendlyError(message: string) {
-  return message;
-}
-
 function AuthPage() {
   const search = Route.useSearch();
   const navigate = useNavigate();
-  const [mode, setMode] = useState<Mode>(search.mode ?? "signin");
+  const { session } = useAuthSession();
   const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
-  const [company, setCompany] = useState("");
+  const [step, setStep] = useState<"email" | "code">("email");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sentTo, setSentTo] = useState<{ kind: "confirm" | "reset"; email: string } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const destination = safeRedirect(search.redirect);
 
   useEffect(() => {
-    // Replit Auth handles sign-in at the proxy level. If the user reaches this page,
-    // they should be redirected to Replit's sign-in flow automatically.
-    // This page is a fallback for direct navigation.
-  }, [destination, navigate]);
+    void finishGoogleSignIn(backend).then((result) => {
+      if (result === "cancelled") setError("Google sign-in was cancelled.");
+      else if (result === "failed") setError("Google sign-in did not complete. Try again or use an emailed code.");
+      else if (result === "not-started") setError("That sign-in was not started in this browser. Please start again.");
+    });
+  }, []);
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
+  useEffect(() => {
+    if (session) void navigate({ to: destination, replace: true });
+  }, [session, destination, navigate]);
+
+  async function sendCode(event?: FormEvent) {
+    event?.preventDefault();
     setError(null);
+    setNote(null);
     setBusy(true);
     try {
-      toast.error("Sign-in is handled by Replit. Please use the Replit sign-in flow.");
-    } catch (err) {
-      setError(friendlyError(err instanceof Error ? err.message : String(err)));
+      const { error: err } = await backend.auth.signInWithOtp({ email: email.trim() });
+      if (err) setError("We could not send a code: " + err.message);
+      else { setStep("code"); setNote("If the address is right, a code is on its way. Enter it below."); }
+    } catch {
+      setError("We could not send a code. Check the address and try again.");
     } finally {
       setBusy(false);
     }
   }
 
-  function switchMode(next: Mode) {
-    setMode(next);
+  async function verify(code: string) {
     setError(null);
-    setSentTo(null);
+    setBusy(true);
+    try {
+      const { error: err } = await backend.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "email" });
+      if (err) setError("That code did not work. Ask for a new one.");
+    } catch {
+      setError("That code did not work. Ask for a new one.");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  const titles: Record<Mode, { title: string; subtitle: string; cta: string }> = {
-    signin: {
-      title: "Welcome back",
-      subtitle: "Sign in to pick up your projects where you left off.",
-      cta: "Sign in",
-    },
-    signup: {
-      title: "Create your account",
-      subtitle: "Start forging software your company is missing.",
-      cta: "Create account",
-    },
-    forgot: {
-      title: "Reset your password",
-      subtitle: "We'll email you a secure link to choose a new one.",
-      cta: "Send reset link",
-    },
-  };
-  const copy = titles[mode];
+  const fieldClass = "mt-1.5 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
 
   return (
     <div className="relative min-h-screen bg-background bg-forge-glow">
-      <div
-        className="pointer-events-none absolute inset-0 grid-lines opacity-60"
-        aria-hidden="true"
-      />
+      <div className="pointer-events-none absolute inset-0 grid-lines opacity-60" aria-hidden="true" />
       <div className="relative mx-auto flex min-h-screen w-full max-w-md flex-col px-5 py-8">
         <ForgeLogo />
         <main className="my-auto animate-rise py-10">
           <div className="rounded-2xl border border-border bg-card/80 p-7 shadow-glow backdrop-blur">
-            <h1 className="text-2xl font-bold">Sign in with Replit</h1>
+            <h1 className="text-2xl font-bold">Sign in to Forge AI</h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
-              Forge AI uses Replit Auth for sign-in. You'll be redirected to Replit to
-              authenticate, then sent back here automatically.
+              Sign in to build website drafts and keep them private to your account.
             </p>
-            <div className="mt-8 text-sm text-muted-foreground">
-              <p>If you're already signed in to Replit, you should be redirected to the studio automatically.</p>
-              <p>If not, please sign in to Replit first, then return to this page.</p>
+            <div className="mt-6 space-y-4">
+              <Button type="button" variant="outline" className="w-full" onClick={() => signInWithGoogle()}>
+                Sign in with Google
+              </Button>
+              <div className="text-center text-xs text-muted-foreground">or</div>
+              {step === "email" ? (
+                <form onSubmit={sendCode} className="space-y-3">
+                  <Label htmlFor="email">Email address</Label>
+                  <Input id="email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
+                  <Button type="submit" variant="forge" className="w-full" disabled={busy || !email}>Email me a code</Button>
+                </form>
+              ) : (
+                <div className="space-y-3">
+                  <EmailCodeForm label="Code from your email" submitLabel="Sign in" onVerify={(c) => void verify(c)} busy={busy}
+                    className="space-y-3" labelClassName="block text-sm font-medium" inputClassName={fieldClass}
+                    buttonClassName="inline-flex h-10 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50" />
+                  <div className="flex justify-between text-xs">
+                    <button type="button" className="underline" onClick={() => void sendCode()} disabled={busy}>Send a new code</button>
+                    <button type="button" className="underline" onClick={() => { setStep("email"); setError(null); setNote(null); }}>Change address</button>
+                  </div>
+                </div>
+              )}
+              {note && <p className="text-sm text-muted-foreground" role="status">{note}</p>}
+              {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+              <p className="text-xs text-muted-foreground">
+                By continuing you agree to the <Link to="/terms" className="underline">Terms</Link> and <Link to="/privacy" className="underline">Privacy Policy</Link>.
+              </p>
             </div>
-            <Button
-              variant="outline"
-              className="mt-6 w-full"
-              onClick={() => void navigate({ to: "/", replace: true })}
-            >
-              Go to homepage
-            </Button>
           </div>
           <p className="mt-6 text-center text-xs text-muted-foreground">
             Your projects are private to your account.{" "}
-            <Link to="/" className="underline hover:text-foreground">
-              Learn more
-            </Link>
+            <Link to="/" className="underline hover:text-foreground">Back to the home page</Link>
           </p>
         </main>
       </div>

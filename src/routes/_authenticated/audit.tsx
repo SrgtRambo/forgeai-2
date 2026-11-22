@@ -1,54 +1,35 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api";
+import { listProjects } from "@/lib/api";
 
 export const Route = createFileRoute("/_authenticated/audit")({
   component: AuditPage,
 });
 
 function AuditPage() {
-  const [briefId, setBriefId] = useState("");
-  const { data, refetch, isFetching } = useQuery({
-    queryKey: ["full-audit", briefId],
-    queryFn: async () => {
-      const res = await apiRequest(`/api/site/full-audit/${briefId}`, { method: "POST" });
-      return res.json();
-    },
-    enabled: false,
-  });
-
+  const { data } = useQuery({ queryKey: ["projects"], queryFn: listProjects });
   return (
-    <div className="min-h-screen bg-background text-foreground p-6">
-      <div className="max-w-3xl mx-auto">
-        <h1 className="text-2xl font-bold mb-6">Site Audit</h1>
-        <div className="flex gap-3 mb-6">
-          <input
-            type="text"
-            placeholder="Enter brief ID..."
-            value={briefId}
-            onChange={(e) => setBriefId(e.target.value)}
-            className="px-3 py-2 border rounded-md text-sm flex-1"
-          />
-          <button onClick={() => refetch()} disabled={!briefId || isFetching} className="px-4 py-2 bg-primary text-primary-foreground rounded-md text-sm disabled:opacity-50">
-            {isFetching ? "Auditing..." : "Run Audit"}
-          </button>
-        </div>
-
-        {data && (
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">Audited at: {new Date(data.auditedAt).toLocaleString()}</p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {Object.entries(data.audits || {}).map(([key, val]: any) => (
-                <div key={key} className="border rounded-lg p-3">
-                  <p className="font-medium capitalize">{key}</p>
-                  <p className="text-sm text-muted-foreground">{val.status}</p>
-                  <p className="text-xs text-muted-foreground">{val.endpoint}</p>
-                </div>
-              ))}
+    <div className="mx-auto max-w-3xl p-6 text-foreground">
+      <h1 className="mb-2 text-2xl font-bold">Draft check</h1>
+      <p className="mb-6 text-sm text-muted-foreground">A plain check of what each saved draft contains.</p>
+      <div className="space-y-3">
+        {(data ?? []).map((p) => {
+          const types = new Set(p.plan.sections.map((s) => s.type));
+          const checks = [
+            ["Has a hero", types.has("hero")],
+            ["Has a contact section", types.has("contact")],
+            ["Has a call to action", p.plan.sections.some((s) => !!s.cta)],
+          ] as const;
+          return (
+            <div key={p.id} className="rounded-lg border p-3">
+              <p className="font-medium">{p.name}</p>
+              <ul className="mt-1 text-sm text-muted-foreground">
+                {checks.map(([label, ok]) => <li key={label}>{ok ? "✓" : "–"} {label}</li>)}
+              </ul>
             </div>
-          </div>
-        )}
+          );
+        })}
+        {data?.length === 0 && <p className="text-sm text-muted-foreground">No drafts to check yet.</p>}
       </div>
     </div>
   );
