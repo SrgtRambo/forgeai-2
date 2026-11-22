@@ -3,8 +3,44 @@ import { parsePlan, SECTION_TYPES, ACCENTS, type SitePlan } from "./site-plan";
 
 export const LIMITS = { perUser: 5, perUserWindowMinutes: 60, dailyCap: 150, maxOutputTokens: 3000, timeoutMs: 25000, maxAttempts: 3, briefMax: 1700, nameMax: 100 };
 
-export interface Provider { id: "groq" | "openrouter" | "openai"; env: string; url: string; model: string; style: "groq" | "openrouter" | "openai" }
-// Order: cheapest capable first, quality fallback last. Each is a separate account with its own quota.
+export interface Provider { id: "kilo" | "groq" | "openrouter" | "openai"; env: string; url: string; model: string; style: "kilo" | "groq" | "openrouter" | "openai" }
+// Kilo Gateway's official anonymous free access: https://kilo.ai/docs/gateway/authentication (no key, :free models only, 200 requests/hour per IP).
+export const KILO_URL = "https://ai-gateway.kilo.ai/api/v1/chat/completions";
+export const KILO_MODELS_URL = "https://ai-gateway.kilo.ai/api/v1/models";
+export const KILO_MODEL = "inclusionai/ling-3.2-flash:free";
+const KILO: Provider = { id: "kilo", env: "", url: KILO_URL, model: KILO_MODEL, style: "kilo" };
+
+/** True only for the exact explicit :free text model, listed by Kilo's own /models with zero prompt and completion cost and JSON output support. */
+export function kiloModelVerified(listing: unknown): boolean {
+  const list = (listing as { data?: unknown } | null)?.data;
+  if (!Array.isArray(list)) return false;
+  const m = list.find((x) => (x as { id?: unknown })?.id === KILO_MODEL) as
+    | { id: string; pricing?: Record<string, unknown>; supported_parameters?: unknown; architecture?: { output_modalities?: unknown } } | undefined;
+  if (!m || !KILO_MODEL.endsWith(":free")) return false;
+  const zero = (v: unknown) => typeof v === "string" && v.trim() !== "" && Number(v) === 0;
+  if (!m.pricing || !zero(m.pricing.prompt) || !zero(m.pricing.completion)) return false;
+  for (const k of ["request", "image", "web_search", "internal_reasoning"]) if (m.pricing[k] !== undefined && !zero(m.pricing[k])) return false;
+  const sp = m.supported_parameters;
+  if (!Array.isArray(sp) || !sp.includes("response_format") || !sp.includes("max_tokens")) return false;
+  const out = m.architecture?.output_modalities;
+  return Array.isArray(out) && out.length === 1 && out[0] === "text";
+}
+
+// Per-isolate memory of the last /models check (a GET, never a completion).
+let kiloCheck: { ok: boolean; until: number } | null = null;
+async function kiloAvailable(deps: Deps, now: number): Promise<boolean> {
+  if (kiloCheck && kiloCheck.until > now) return kiloCheck.ok;
+  let ok = false;
+  try {
+    const res = await deps.fetch(KILO_MODELS_URL, { method: "GET", headers: { accept: "application/json" }, signal: AbortSignal.timeout(8000) });
+    ok = res.ok && kiloModelVerified(await res.json());
+    if (!ok) console.error(`Kilo ${new URL(KILO_MODELS_URL).host} models check: status ${res.status}, no verified free model`);
+  } catch (e) { console.error(`Kilo models check failed: ${e instanceof Error ? e.name : "error"}`); }
+  kiloCheck = { ok, until: now + (ok ? 600_000 : 60_000) };
+  return ok;
+}
+
+// Order: free Kilo first, then cheapest capable, quality fallback last. Each keyed one is a separate account with its own quota.
 export const PROVIDERS: Provider[] = [
   { id: "groq", env: "GROQ_API_KEY", url: "https://api.groq.com/openai/v1/chat/completions", model: "openai/gpt-oss-120b", style: "groq" },
   { id: "openrouter", env: "OPENROUTER_API_KEY", url: "https://openrouter.ai/api/v1/chat/completions", model: "openai/gpt-oss-120b", style: "openrouter" },
@@ -57,7 +93,7 @@ export interface Deps {
 
 // Per-isolate memory of providers asked to wait (429) or whose key was refused. Never retried before it lapses.
 const coolUntil = new Map<string, number>();
-export const resetCooldowns = () => coolUntil.clear();
+export const resetCooldowns = () => { coolUntil.clear(); kiloCheck = null; };
 
 export function retryAfterSeconds(header: string | null, now: number): number {
   if (!header) return 60;
@@ -70,6 +106,17 @@ const json = (status: number, body: Record<string, unknown>, headers: Record<str
   Response.json(body, { status, headers });
 
 function buildBody(p: Provider, userMessage: string) {
+  if (p.style === "kilo") {
+    return {
+      model: p.model,
+      messages: [
+        { role: "system", content: `${SYSTEM}\nReply with one JSON object only, no markdown fences, matching this JSON schema exactly:\n${JSON.stringify(SCHEMA)}` },
+        { role: "user", content: userMessage },
+      ],
+      response_format: { type: "json_object" },
+      max_tokens: LIMITS.maxOutputTokens,
+    };
+  }
   const base: Record<string, unknown> = {
     model: p.model,
     messages: [{ role: "system", content: SYSTEM }, { role: "user", content: userMessage }],
@@ -98,13 +145,22 @@ export async function handleGenerate(request: Request, deps: Deps): Promise<Resp
   const brief = typeof input.brief === "string" ? input.brief.trim().slice(0, LIMITS.briefMax) : "";
   if (!name || brief.length < 10) return json(400, { error: "Add a business name and a brief of at least 10 characters." });
 
-  const usable = PROVIDERS.filter((p) => !!deps.env(p.env));
-  if (usable.length === 0) return json(503, { error: "Generation is not set up yet." });
+  const keyed = PROVIDERS.filter((p) => p.style !== "kilo" && !!deps.env(p.env));
+  // With no keyed provider, Kilo's free model list decides whether generation exists at all, so ask before claiming.
+  let kiloOk: boolean | null = null;
+  if (keyed.length === 0) {
+    kiloOk = await kiloAvailable(deps, now());
+    if (!kiloOk) return json(503, { error: "Generation is not set up yet." });
+  }
 
   const claim = await deps.claim(userId).catch(() => null);
   if (claim === null) return json(503, { error: "Generation is unavailable right now. Try again shortly." });
   if (claim === "user_limit") return json(429, { error: `You have reached the limit of ${LIMITS.perUser} drafts per hour. Please try again later.` }, { "Retry-After": "600" });
   if (claim === "daily_cap") return json(429, { error: "The studio has reached today's generation limit. Please try again tomorrow." }, { "Retry-After": "3600" });
+
+  if (kiloOk === null) kiloOk = await kiloAvailable(deps, now());
+  const usable = kiloOk ? [KILO, ...keyed] : keyed;
+  if (usable.length === 0) return json(502, { error: "A draft could not be produced this time. Please try again." });
 
   const message = `Business name: ${name}\nBrief: ${brief}`;
   let attempts = 0, shortest: number | null = null;
@@ -116,7 +172,9 @@ export async function handleGenerate(request: Request, deps: Deps): Promise<Resp
     try {
       const res = await deps.fetch(p.url, {
         method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${deps.env(p.env)}` },
+        headers: p.style === "kilo"
+          ? { "content-type": "application/json" }
+          : { "content-type": "application/json", authorization: `Bearer ${deps.env(p.env)}` },
         body: JSON.stringify(buildBody(p, message)),
         signal: AbortSignal.timeout(LIMITS.timeoutMs),
       });
@@ -146,7 +204,7 @@ export async function respond(request: Request): Promise<Response> {
   const { serverBackend } = await import("./backend.server");
   return handleGenerate(request, {
     env: (n) => process.env[n],
-    fetch,
+    fetch: (input, init) => globalThis.fetch(input, init),
     authenticate: async (token) => {
       const { data, error } = await serverBackend().auth.getUser(token);
       if (error && !data.user) { if ((error as { status?: number }).status && (error as { status?: number }).status! >= 500) throw error; return null; }
