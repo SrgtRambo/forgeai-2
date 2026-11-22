@@ -179,6 +179,13 @@ export function Home() {
           </ol>
         </section>
 
+        <section id="before-request" className="dp-section">
+          <div className="sec-head">
+            <h2>Before you request a custom pack</h2>
+            <p>Have these ready: your product type, your demo date, and your column names or a blank CSV template. Please do not send real customer data, only headers. We confirm the scope with you by email before any payment.</p>
+          </div>
+        </section>
+
         <section id="request" className="dp-section dp-request">
           <div className="sec-head">
             <p className="eyebrow">Custom demo pack · $79 USD</p>
