@@ -1,0 +1,29 @@
+{
+  "name": "forgeai-backend",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Forge AI paid generation engine: Stripe checkout, async multi-file OpenRouter generation, zipped delivery from Supabase Storage.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "NODE_ENV=test node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@replit/object-storage": "^1.0.0",
+    "axe-core": "^4.14.1",
+    "dotenv": "^16.4.5",
+    "exceljs": "^4.4.0",
+    "express": "^4.21.2",
+    "express-rate-limit": "^8.7.4",
+    "jszip": "^3.10.1",
+    "multer": "^2.5.0",
+    "pg": "^8.23.1",
+    "playwright": "^1.65.1",
+    "sharp": "^0.35.5",
+    "stripe": "^17.7.0"
+  }
+}

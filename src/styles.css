@@ -1,14 +1,44 @@
-@import "tailwindcss";
+/*
+ * Tailwind v4 entry: config lives here, with no tailwind.config.js or PostCSS plugin.
+ * - Keep every @import in this top block, above @theme and the rest of the file. Install an
+ *   npm package before @importing its CSS. Never @import a remote URL (web fonts, CDN CSS): the
+ *   build resolves @import from the filesystem. Load those with a <link> in the head() of
+ *   src/routes/__root.tsx and name the family in a --font-* token in @theme inline below.
+ */
+@import "tailwindcss" source(none);
+@source "../src";
 @import "tw-animate-css";
-@import "./theme.css";
 
 @custom-variant dark (&:is(.dark *));
 
+/*
+ * Design system definition.
+ *
+ * The design lives in this file: oklch color tokens on the shadcn variables
+ * (--background, --foreground, --primary, --secondary, --muted, --accent, ...) plus
+ * new tokens as needed, font tokens, and custom styles and animations.
+ *
+ * The @theme inline block maps CSS custom properties to Tailwind utility
+ * classes (e.g. --color-primary -> bg-primary, text-primary).
+ *
+ * The :root and .dark blocks define the actual color values using oklch.
+ * All colors MUST use oklch format.
+ *
+ * To add a new semantic color:
+ * 1. Add the variable to :root (light value) and .dark (dark value)
+ * 2. Register it in @theme inline as --color-<name>: var(--<name>)
+ */
+
 @theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --color-field: var(--field);
-  --color-field-foreground: var(--field-foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -22,9 +52,11 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -38,38 +70,227 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
-  /* A button's corners: a pill where the design's corners are round (1.5rem, the theme's one step past 1.25rem), else
-     shadcn's medium corner. */
-  --radius-button: max(calc(var(--radius) * 0.8), calc((var(--radius) - 1.25rem) * 1000));
+  --color-success: var(--success);
+  --color-primary-glow: var(--primary-glow);
+  --color-surface: var(--surface);
+  --color-ex-sushi: var(--ex-sushi);
+  --color-ex-sushi-soft: var(--ex-sushi-soft);
+  --color-ex-plumb: var(--ex-plumb);
+  --color-ex-plumb-soft: var(--ex-plumb-soft);
+  --color-ex-boutique: var(--ex-boutique);
+  --color-ex-boutique-soft: var(--ex-boutique-soft);
+  --color-star: var(--star);
+  --font-inter: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  --radius: 0.75rem;
+  --background: oklch(0.16 0.014 268);
+  --foreground: oklch(0.95 0.01 268);
+  --card: oklch(0.2 0.02 268);
+  --card-foreground: oklch(0.95 0.01 268);
+  --popover: oklch(0.2 0.02 268);
+  --popover-foreground: oklch(0.95 0.01 268);
+  --primary: oklch(0.62 0.19 285);
+  --primary-foreground: oklch(0.99 0.005 285);
+  --secondary: oklch(0.25 0.03 285);
+  --secondary-foreground: oklch(0.86 0.07 285);
+  --muted: oklch(0.23 0.02 268);
+  --muted-foreground: oklch(0.67 0.03 265);
+  --accent: oklch(0.27 0.05 285);
+  --accent-foreground: oklch(0.88 0.08 285);
+  --destructive: oklch(0.68 0.18 22);
+  --destructive-foreground: oklch(0.99 0 0);
+  --success: oklch(0.74 0.14 160);
+  --border: oklch(0.3 0.025 268);
+  --input: oklch(0.33 0.025 268);
+  --ring: oklch(0.66 0.19 285);
+  --chart-1: oklch(0.66 0.19 285);
+  --chart-2: oklch(0.74 0.14 160);
+  --chart-3: oklch(0.78 0.13 75);
+  --chart-4: oklch(0.7 0.15 230);
+  --chart-5: oklch(0.68 0.18 22);
+  --sidebar: oklch(0.18 0.016 268);
+  --sidebar-foreground: oklch(0.95 0.01 268);
+  --sidebar-primary: oklch(0.62 0.19 285);
+  --sidebar-primary-foreground: oklch(0.99 0.005 285);
+  --sidebar-accent: oklch(0.25 0.03 285);
+  --sidebar-accent-foreground: oklch(0.86 0.07 285);
+  --sidebar-border: oklch(0.3 0.025 268);
+  --sidebar-ring: oklch(0.66 0.19 285);
+
+  --gradient-forge: radial-gradient(120% 80% at 15% 0%, oklch(0.36 0.12 285 / 0.55), transparent 60%),
+    radial-gradient(90% 70% at 100% 100%, oklch(0.4 0.1 200 / 0.25), transparent 60%);
+  --gradient-ember: linear-gradient(120deg, oklch(0.72 0.17 285), oklch(0.8 0.12 200));
+  --shadow-glow: 0 0 0 1px oklch(0.62 0.19 285 / 0.35), 0 20px 60px -20px oklch(0.62 0.19 285 / 0.55);
 }
 
 @layer base {
-  :root {
-    /* A card's room: a quarter of the section space the design's density sets (compact 1rem, comfortable shadcn's own
-       1.5rem, spacious 2rem). */
-    --card-space: calc(var(--section-space, 6rem) / 4);
-  }
-
   * {
-    @apply border-border outline-ring/50;
+    border-color: var(--color-border);
   }
 
   body {
-    @apply bg-background text-foreground;
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
   }
 }
 
-@layer components {
-  .not-found {
-    max-width: 40rem;
-    margin: 15vh auto;
-    padding: 2rem;
+@utility bg-forge-glow {
+  background-image: var(--gradient-forge);
+}
+
+@utility text-ember {
+  background-image: var(--gradient-ember);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@utility shadow-glow {
+  box-shadow: var(--shadow-glow);
+}
+
+@utility grid-lines {
+  background-image:
+    linear-gradient(to right, oklch(1 0 0 / 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, oklch(1 0 0 / 0.04) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+@keyframes forge-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility animate-rise {
+  animation: forge-rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise {
+    animation: none;
+  }
+}
+
+/* ---------- Marketing landing page (scoped so the Studio and sign-in keep their look) ---------- */
+.landing {
+  --background: oklch(0.13 0.008 285); /* #0a0a0f */
+  --surface: oklch(0.22 0.04 285); /* #1a1a2e */
+  --card: oklch(0.19 0.03 285);
+  --card-foreground: oklch(0.92 0.005 286);
+  --foreground: oklch(0.92 0.005 286); /* #e4e4e7 */
+  --muted: oklch(0.2 0.02 285);
+  --muted-foreground: oklch(0.7 0.015 286);
+  --primary: oklch(0.585 0.233 277); /* #6366f1 */
+  --primary-glow: oklch(0.606 0.25 292); /* #8b5cf6 */
+  --primary-foreground: oklch(0.99 0.005 285);
+  --border: oklch(0.27 0.03 285);
+  --input: oklch(0.3 0.03 285);
+  --ring: oklch(0.606 0.25 292);
+  --accent: oklch(0.24 0.05 285);
+  --accent-foreground: oklch(0.92 0.005 286);
+  --star: oklch(0.82 0.15 85);
+  --ex-sushi: oklch(0.6 0.19 25);
+  --ex-sushi-soft: oklch(0.95 0.02 60);
+  --ex-plumb: oklch(0.55 0.15 245);
+  --ex-plumb-soft: oklch(0.96 0.015 240);
+  --ex-boutique: oklch(0.45 0.05 40);
+  --ex-boutique-soft: oklch(0.94 0.025 70);
+  --gradient-accent: linear-gradient(135deg, var(--primary), var(--primary-glow));
+  --shadow-accent: 0 0 0 1px color-mix(in oklab, var(--primary-glow) 40%, transparent),
+    0 10px 40px -10px color-mix(in oklab, var(--primary-glow) 60%, transparent);
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-inter);
+}
+
+.landing h1,
+.landing h2,
+.landing h3 {
+  font-family: var(--font-display);
+}
+
+@utility bg-accent-gradient {
+  background-image: var(--gradient-accent);
+}
+
+@utility text-accent-gradient {
+  background-image: var(--gradient-accent);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@utility glow-hover {
+  transition:
+    box-shadow 0.25s ease,
+    transform 0.25s ease,
+    background-color 0.25s ease,
+    border-color 0.25s ease;
+  &:hover {
+    box-shadow: var(--shadow-accent);
+    transform: translateY(-1px);
+  }
+}
+
+@keyframes mesh-drift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(6%, -4%, 0) scale(1.12);
+  }
+  100% {
+    transform: translate3d(-4%, 3%, 0) scale(0.96);
+  }
+}
+
+@utility animate-mesh {
+  animation: mesh-drift 18s ease-in-out infinite alternate;
+}
+
+@utility animate-mesh-slow {
+  animation: mesh-drift 26s ease-in-out infinite alternate-reverse;
+}
+
+/* Scroll-linked fade-in, CSS only. Browsers without scroll timelines just show the content. */
+@supports (animation-timeline: view()) {
+  .reveal {
+    animation: forge-rise linear both;
+    animation-timeline: view();
+    animation-range: entry 0% entry 60%;
+  }
+}
+
+html:has(.landing) {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:has(.landing) {
+    scroll-behavior: auto;
+  }
+  .reveal,
+  .animate-mesh,
+  .animate-mesh-slow {
+    animation: none;
   }
 }
