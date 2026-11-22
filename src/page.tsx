@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Image } from "./image";
 import { Button } from "./components/ui/button";
@@ -48,6 +49,7 @@ export function Home() {
               <a className="link-quiet" href="#request">Request a custom pack →</a>
             </div>
             <p className="fine">ZIP with bookings.csv, customers.csv and staff.csv. No account, no email.</p>
+            <p className="fine">Inside: 10 fictional bookings, 8 customers and 4 staff, linked by shared IDs and including one cancellation and one rescheduled appointment. Not sure how to load it? Read the <Link className="link-quiet" to="/import-guide">import guide</Link>.</p>
           </div>
           <div className="dp-hero-card" aria-label="Preview of the sample bookings">
             <div className="card-head"><strong>bookings.csv</strong><span>Mon 7 – Sat 12 Dec</span></div>
@@ -129,6 +131,7 @@ export function Home() {
               </div>
             </TabsContent>
           </Tabs>
+          <p className="note-cta">Need these columns in your own import format? <a className="link-quiet" href="#request">Request a pack tailored to your import columns</a>.</p>
           <p className="fine center">All names are invented; emails use the reserved example.com domain and phone numbers the 555-01xx range.</p>
         </section>
 

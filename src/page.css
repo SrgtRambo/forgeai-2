@@ -81,3 +81,5 @@ tr.row-rescheduled td, li.row-rescheduled { background: oklch(0.94 0.06 78); }
 .guide-step h2 { font-size: clamp(1.3rem, 2.4vw, 1.6rem); line-height: 1.2; }
 .guide-step p { margin-top: .6rem; line-height: 1.6; color: var(--muted-foreground); }
 .guide-end { border-top-color: var(--accent); }
+.note-cta { margin-top: 1.25rem; text-align: center; }
+.dp-request, .guide-end { scroll-margin-top: 4.5rem; }
