@@ -61,10 +61,10 @@ export function Hero() {
           AI website generation for small businesses
         </span>
         <h1 className="animate-rise text-4xl font-bold leading-[1.05] tracking-tight text-foreground [animation-delay:80ms] sm:text-5xl md:text-7xl">
-          Your business, online in <span className="text-accent-gradient">60 seconds</span>
+          Your business, improved in <span className="text-accent-gradient">60 seconds</span>
         </h1>
         <p className="animate-rise mt-6 max-w-2xl text-base text-muted-foreground [animation-delay:160ms] md:text-xl">
-          Forge AI analyzes your business, designs a custom website, and delivers a
+          Forge AI analyzes your business, designs custom software tailored to your needs, and delivers a
           production-ready zip file — no coding required.
         </p>
         <div className="animate-rise mt-10 flex w-full flex-col gap-3 [animation-delay:240ms] sm:w-auto sm:flex-row">
