@@ -1,0 +1,113 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { WebsiteBuilder } from "@/components/studio/website-builder";
+import { backend } from "@/lib/backend";
+import { emptyRequest } from "@/lib/website-request";
+
+vi.mock("@/lib/backend", () => ({
+  backend: { auth: { getSession: vi.fn() } },
+}));
+
+vi.mock("@/components/site-preview", () => ({ SitePreview: () => null }));
+vi.mock("@/components/studio/profile-prefill", () => ({
+  ProfilePrefill: () => null,
+  prefillWebsite: vi.fn(),
+}));
+vi.mock("@/lib/api", () => ({
+  saveProject: vi.fn(),
+  updateProjectDraft: vi.fn(),
+}));
+
+const request = {
+  ...emptyRequest(),
+  name: "Northside Bike Works",
+  description: "Same-day bicycle repairs for local commuters.",
+  pages: ["services"],
+};
+
+function renderBuilder() {
+  return render(
+    <WebsiteBuilder
+      request={request}
+      setRequest={vi.fn()}
+      plan={null}
+      setPlan={vi.fn()}
+      savedId={null}
+      onSaved={vi.fn()}
+      onBack={vi.fn()}
+      initialStep={3}
+    />,
+  );
+}
+
+beforeEach(() => {
+  vi.mocked(backend.auth.getSession).mockResolvedValue({
+    data: { session: { access_token: "test-session" } },
+    error: null,
+  } as never);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("WebsiteBuilder generation failures", () => {
+  it("stops the active stage after both providers fail", async () => {
+    const events = [
+      { stage: "provider", provider: "openrouter", model: "openai/gpt-4o-mini" },
+      { stage: "drafting", attempt: 1 },
+      { stage: "fallback", provider: "groq" },
+      { stage: "provider", provider: "groq", model: "openai/gpt-oss-20b" },
+      { stage: "drafting", attempt: 2 },
+      { done: true, status: 503, body: { error: "Neither provider produced a usable draft." } },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(`${events.map((event) => JSON.stringify(event)).join("\n")}\n`, {
+          headers: { "content-type": "application/x-ndjson" },
+        }),
+      ),
+    );
+    const { container } = renderBuilder();
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Neither provider produced a usable draft.");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    expect(container.querySelector(".animate-spin")).toBeNull();
+  });
+
+  it("ends loading with a clear error if the request never responds", async () => {
+    vi.useFakeTimers();
+    const signalRef: { current: AbortSignal | null } = { current: null };
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signalRef.current = init?.signal ?? null;
+      return new Promise<Response>((_resolve, reject) => {
+        signalRef.current?.addEventListener("abort", () => reject(signalRef.current?.reason), { once: true });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = renderBuilder();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Generation timed out. Please try again.");
+    expect(signalRef.current?.aborted).toBe(true);
+    expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    expect(container.querySelector(".animate-spin")).toBeNull();
+  });
+});

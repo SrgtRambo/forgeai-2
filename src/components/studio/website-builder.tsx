@@ -21,6 +21,7 @@ import {
 } from "@/lib/website-request";
 
 const STEPS = ["Business", "Goals & pages", "Style", "Review"] as const;
+const GENERATION_TIMEOUT_MS = 60_000;
 type Stage = { id: string; label: string; detail?: string; state: "done" | "active" | "warn" };
 
 const chip = "h-auto min-h-9 rounded-full border border-border bg-background/40 px-3.5 py-1.5 text-sm font-normal text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground";
@@ -63,6 +64,9 @@ export function WebsiteBuilder(props: {
   async function generate() {
     setErrorText(null); setBusy(true); setStages([]); setReport(null); setStep(5);
     const ctl = new AbortController(); abortRef.current = ctl;
+    const timeout = window.setTimeout(() => {
+      if (!ctl.signal.aborted) ctl.abort(new DOMException("Generation timed out.", "TimeoutError"));
+    }, GENERATION_TIMEOUT_MS);
     const push = (s: Stage) => setStages((list) => [...list.map((x) => (x.state === "active" ? { ...x, state: "done" as const } : x)), s]);
     try {
       const { data } = await backend.auth.getSession();
@@ -116,9 +120,12 @@ export function WebsiteBuilder(props: {
       setReport({ checks: final.body.checks ?? [], fixes: final.body.fixes ?? [], model: final.body.model ?? "", provider: final.body.provider ?? "" });
       setStep(4);
     } catch (e) {
-      if (ctl.signal.aborted) { setStep(4); setStages([]); return; }
-      setErrorText(e instanceof Error ? e.message : "A draft could not be produced. Please try again.");
+      const timedOut = ctl.signal.reason instanceof DOMException && ctl.signal.reason.name === "TimeoutError";
+      if (ctl.signal.aborted && !timedOut) { setStep(4); setStages([]); return; }
+      setStages((list) => list.map((x) => (x.state === "active" ? { ...x, state: "warn" } : x)));
+      setErrorText(timedOut ? "Generation timed out. Please try again." : e instanceof Error ? e.message : "A draft could not be produced. Please try again.");
     } finally {
+      window.clearTimeout(timeout);
       setBusy(false);
     }
   }
