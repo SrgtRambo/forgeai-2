@@ -47,7 +47,7 @@ export function WebsiteBuilder(props: {
   const [busy, setBusy] = useState(false);
   const [stages, setStages] = useState<Stage[]>([]);
   const [errorText, setErrorText] = useState<string | null>(null);
-  const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string } | null>(null);
+  const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string; provider: string } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
@@ -73,7 +73,7 @@ export function WebsiteBuilder(props: {
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
         body: JSON.stringify({ request: r }),
       });
-      let final: { status: number; body: { plan?: unknown; error?: string; checks?: string[]; fixes?: string[]; model?: string } } | null = null;
+      let final: { status: number; body: { plan?: unknown; error?: string; checks?: string[]; fixes?: string[]; model?: string; provider?: string } } | null = null;
       if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
         const reader = res.body.getReader();
         const dec = new TextDecoder();
@@ -88,11 +88,19 @@ export function WebsiteBuilder(props: {
             if (!line.trim()) continue;
             const e = JSON.parse(line) as Record<string, unknown>;
             if (e.done) { final = { status: e.status as number, body: e.body as never }; continue; }
-            if (e.stage === "verified") push({ id: "v", label: "Free Kilo model verified", detail: `${String(e.model)}, listed at zero cost`, state: "done" });
+            if (e.stage === "provider") {
+              const provider = String(e.provider);
+              const label = provider === "openrouter" ? "Starting with OpenRouter (paid)"
+                : "Trying Groq";
+              push({ id: `p-${provider}`, label, detail: String(e.model), state: "done" });
+            }
+            if (e.stage === "fallback") {
+              const provider = String(e.provider);
+              push({ id: `fb-${provider}`, label: "OpenRouter unavailable; trying Groq", state: "done" });
+            }
             if (e.stage === "drafting") push({ id: `d${e.attempt}`, label: e.attempt === 1 ? "Planning pages and writing copy" : `Writing a corrected draft (attempt ${String(e.attempt)})`, state: "active" });
             if (e.stage === "checking") push({ id: `c${e.attempt}`, label: "Checking against your requirements", state: "active" });
             if (e.stage === "fixed") push({ id: `f${Math.random()}`, label: "Repaired without a new draft", detail: (e.fixes as string[]).join(" · "), state: "done" });
-            if (e.stage === "repairing") push({ id: `r${Math.random()}`, label: "Some requirements were not met", detail: (e.issues as string[]).join(" "), state: "warn" });
             if (e.stage === "passed") push({ id: "p", label: "Checks complete", detail: (e.checks as string[]).join(" · "), state: "done" });
           }
         }
@@ -105,7 +113,7 @@ export function WebsiteBuilder(props: {
       if (!next) throw new Error("The draft came back in a shape the preview cannot show. Please generate again.");
       setStages((list) => list.map((x) => (x.state === "active" ? { ...x, state: "done" } : x)));
       setPlan(next); setDirty(true);
-      setReport({ checks: final.body.checks ?? [], fixes: final.body.fixes ?? [], model: final.body.model ?? "" });
+      setReport({ checks: final.body.checks ?? [], fixes: final.body.fixes ?? [], model: final.body.model ?? "", provider: final.body.provider ?? "" });
       setStep(4);
     } catch (e) {
       if (ctl.signal.aborted) { setStep(4); setStages([]); return; }
@@ -166,7 +174,7 @@ export function WebsiteBuilder(props: {
         <p className="mt-1 text-sm text-muted-foreground">Each step below appears when that work actually happens on the server.</p>
         <ol className="mt-6 space-y-4" aria-live="polite">
           {stages.length === 0 && busy && (
-            <li className="flex items-center gap-3 text-sm"><Loader2 className="size-4 animate-spin text-primary" aria-hidden /> Checking your sign-in, usage limit and the free Kilo model list…</li>
+            <li className="flex items-center gap-3 text-sm"><Loader2 className="size-4 animate-spin text-primary" aria-hidden /> Checking your sign-in, usage limit and AI providers…</li>
           )}
           {stages.map((s) => (
             <li key={s.id} className="flex gap-3 text-sm">
@@ -251,7 +259,9 @@ export function WebsiteBuilder(props: {
                   {report.checks.map((c) => <li key={c} className="flex gap-2"><Check className="size-3.5 shrink-0 text-success" aria-hidden />{c}</li>)}
                   {report.fixes.map((f) => <li key={f} className="flex gap-2"><Wand2 className="size-3.5 shrink-0 text-primary" aria-hidden />{f}</li>)}
                 </ul>
-                {report.model && <p className="mt-3 text-[11px] text-muted-foreground">Written by Kilo's free model {report.model}. No paid model was used.</p>}
+                {report.model && <p className="mt-3 text-[11px] text-muted-foreground">
+                  Written by {report.provider === "openrouter" ? "OpenRouter's paid service" : "Groq"} ({report.model}).
+                </p>}
               </div>
             )}
             <div className="rounded-xl border border-border bg-card/70 p-4 text-xs leading-relaxed text-muted-foreground">
@@ -405,7 +415,9 @@ export function WebsiteBuilder(props: {
             <Field id="w-inc" label="Must include"><Textarea id="w-inc" rows={2} maxLength={TEXT_LIMITS.mustInclude} value={r.mustInclude} onChange={(e) => set("mustInclude", e.target.value)} placeholder="Mention free safety checks with every tune-up" /></Field>
             <Field id="w-avoid" label="Must avoid" hint="Separate with commas. Each is checked in the draft after it is written."><Textarea id="w-avoid" rows={2} maxLength={TEXT_LIMITS.mustAvoid} value={r.mustAvoid} onChange={(e) => set("mustAvoid", e.target.value)} placeholder="testimonials, jargon" /></Field>
           </div>
-          <p className="mt-4 text-xs text-muted-foreground">Uses Kilo's free model only, verified at zero cost before each run. {words}/2000 characters of brief.</p>
+          <p className="mt-4 text-xs text-muted-foreground">
+            Starts with OpenRouter, a paid provider, when its key is configured. If it is unavailable, rate-limited, or returns a draft that fails checks, generation tries Groq next. OpenRouter usage may incur charges. {words}/2000 characters of brief.
+          </p>
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
             <Button variant="ghost" onClick={() => (plan ? setStep(4) : setStep(2))}><ArrowLeft aria-hidden /> {plan ? "Back to preview" : "Back"}</Button>
             <Button variant="forge" size="lg" disabled={!step1Ok || !step2Ok || busy} onClick={() => void generate()}><Laptop aria-hidden /> {plan ? "Generate new draft" : "Generate website"}</Button>

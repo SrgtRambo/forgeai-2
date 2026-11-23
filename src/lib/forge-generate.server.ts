@@ -1,16 +1,24 @@
-// Studio generation on verified anonymous free Kilo only. Server only. No call to Foundable AI is made anywhere here.
+// Studio generation runs server-side through OpenRouter, then Groq.
 import { parsePlan, SECTION_TYPES, ACCENTS, type SitePlan } from "./site-plan";
 import { checkPlan } from "./site-validate";
 import { cleanRequest, requestFromBrief, requestToMessage } from "./website-request";
 
-export const LIMITS = { perUser: 5, perUserWindowMinutes: 60, dailyCap: 150, maxOutputTokens: 3000, timeoutMs: 25000, maxAttempts: 3, briefMax: 1700, nameMax: 100 };
+export const LIMITS = { perUser: 5, perUserWindowMinutes: 60, dailyCap: 150, maxOutputTokens: 3000, timeoutMs: 25000, briefMax: 1700, nameMax: 100 };
 
-export interface Provider { id: "kilo" | "groq" | "openrouter" | "openai"; env: string; url: string; model: string; style: "kilo" | "groq" | "openrouter" | "openai" }
-// Kilo Gateway's official anonymous free access: https://kilo.ai/docs/gateway/authentication (no key, :free models only, 200 requests/hour per IP).
+export type ProviderId = "openrouter" | "groq";
+export interface Provider { id: ProviderId; env: string; url: string; model: string }
+export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const OPENROUTER_MODEL = "openai/gpt-4o-mini";
+export const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
+export const GROQ_MODEL = "openai/gpt-oss-20b";
+// Retained for existing tests and callers; Kilo is no longer part of Studio generation.
 export const KILO_URL = "https://ai-gateway.kilo.ai/api/v1/chat/completions";
 export const KILO_MODELS_URL = "https://ai-gateway.kilo.ai/api/v1/models";
 export const KILO_MODEL = "inclusionai/ling-3.2-flash:free";
-const KILO: Provider = { id: "kilo", env: "", url: KILO_URL, model: KILO_MODEL, style: "kilo" };
+export const PROVIDERS: Provider[] = [
+  { id: "openrouter", env: "OPENROUTER_API_KEY", url: OPENROUTER_URL, model: OPENROUTER_MODEL },
+  { id: "groq", env: "GROQ_API_KEY", url: GROQ_URL, model: GROQ_MODEL },
+];
 
 /** True only for the exact explicit :free text model, listed by Kilo's own /models with zero prompt and completion cost and JSON output support. */
 export function kiloModelVerified(listing: unknown): boolean {
@@ -27,24 +35,6 @@ export function kiloModelVerified(listing: unknown): boolean {
   const out = m.architecture?.output_modalities;
   return Array.isArray(out) && out.length === 1 && out[0] === "text";
 }
-
-// Per-isolate memory of the last /models check (a GET, never a completion).
-let kiloCheck: { ok: boolean; until: number } | null = null;
-async function kiloAvailable(deps: Deps, now: number): Promise<boolean> {
-  if (kiloCheck && kiloCheck.until > now) return kiloCheck.ok;
-  let ok = false;
-  try {
-    const res = await deps.fetch(KILO_MODELS_URL, { method: "GET", headers: { accept: "application/json" }, signal: AbortSignal.timeout(8000) });
-    ok = res.ok && kiloModelVerified(await res.json());
-    if (!ok) console.error(`Kilo ${new URL(KILO_MODELS_URL).host} models check: status ${res.status}, no verified free model`);
-  } catch (e) { console.error(`Kilo models check failed: ${e instanceof Error ? e.name : "error"}`); }
-  kiloCheck = { ok, until: now + (ok ? 600_000 : 60_000) };
-  return ok;
-}
-
-// Paid fallbacks are off: the owner asked for verified anonymous free Kilo only, and this route cannot prove a
-// person explicitly authorised a paid call, so Groq, OpenRouter and OpenAI are never called from here.
-export const PROVIDERS: Provider[] = [];
 
 const SYSTEM = `You are ForgeAI's website planner. You plan and write a small business website as data: never code, HTML, markdown or links.
 Work in this order, silently: understand the business and who it serves; name the problem the website solves for those customers and the one action it should lead to; choose the pages and sections that serve that action; then write.
@@ -73,11 +63,11 @@ const SCHEMA = {
 
 /** Stage events the Studio shows, each sent only when that work really happens. */
 export type StageEvent =
-  | { stage: "verified"; model: string }
+  | { stage: "provider"; provider: ProviderId; model: string }
+  | { stage: "fallback"; provider: ProviderId }
   | { stage: "drafting"; attempt: number }
   | { stage: "checking"; attempt: number }
   | { stage: "fixed"; fixes: string[] }
-  | { stage: "repairing"; issues: string[] }
   | { stage: "passed"; checks: string[] };
 
 export interface Deps {
@@ -90,9 +80,9 @@ export interface Deps {
   now?: () => number;
 }
 
-// Per-isolate memory of providers asked to wait (429) or whose key was refused. Never retried before it lapses.
+// Per-isolate 429 cooldowns prevent repeat requests to a provider before its wait expires.
 const coolUntil = new Map<string, number>();
-export const resetCooldowns = () => { coolUntil.clear(); kiloCheck = null; };
+export const resetCooldowns = () => { coolUntil.clear(); };
 
 export function retryAfterSeconds(header: string | null, now: number): number {
   if (!header) return 60;
@@ -136,64 +126,87 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   }
   if (req.description.length + req.facts.length < 10) return json(400, { error: "Describe the business in at least 10 characters." });
 
-  // Kilo's own free model list decides whether generation exists at all, so ask before claiming.
-  const kiloOk = await kiloAvailable(deps, now());
-  if (!kiloOk) return json(503, { error: "The free Kilo model could not be verified right now, so nothing was generated. Please try again shortly." });
+  const configured = PROVIDERS.flatMap((provider) => {
+    const key = deps.env(provider.env)?.trim();
+    return provider.model && key ? [{ provider, key }] : [];
+  });
+  if (!configured.length) return json(503, { error: "No generation provider is configured." });
 
   const claim = await deps.claim(userId).catch(() => null);
   if (claim === null) return json(503, { error: "Generation is unavailable right now. Try again shortly." });
   if (claim === "user_limit") return json(429, { error: `You have reached the limit of ${LIMITS.perUser} drafts per hour. Please try again later.` }, { "Retry-After": "600" });
   if (claim === "daily_cap") return json(429, { error: "The studio has reached today's generation limit. Please try again tomorrow." }, { "Retry-After": "3600" });
-  emit({ stage: "verified", model: KILO.model });
+  const message = requestToMessage(req).slice(0, 2000);
+  let attempt = 0;
 
-  const base = requestToMessage(req).slice(0, 2000);
-  let issues: string[] = [];
-  let best: { plan: SitePlan; fixes: string[]; passed: string[]; issues: string[] } | null = null;
-  for (let attempt = 1; attempt <= LIMITS.maxAttempts; attempt++) {
-    const until = coolUntil.get(KILO.id) ?? 0;
-    if (until > now()) {
-      if (best) break;
-      return json(429, { error: "The free model is busy right now. Please try again in a little while." }, { "Retry-After": String(Math.ceil((until - now()) / 1000)) });
-    }
+  for (const [index, { provider, key }] of configured.entries()) {
+    if (request.signal.aborted) return json(499, { error: "Generation cancelled." });
+    if ((coolUntil.get(provider.id) ?? 0) > now()) continue;
+
+    if (index > 0) emit({ stage: "fallback", provider: provider.id });
+    attempt += 1;
+    emit({ stage: "provider", provider: provider.id, model: provider.model });
     emit({ stage: "drafting", attempt });
-    const message = issues.length ? `${base}\n\nYour previous draft failed these checks; write a complete new draft that fixes them:\n- ${issues.join("\n- ")}` : base;
     try {
-      const res = await deps.fetch(KILO.url, {
+      const res = await deps.fetch(provider.url, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(buildBody(KILO, message)),
-        signal: AbortSignal.timeout(LIMITS.timeoutMs),
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify(buildBody(provider, message)),
+        signal: AbortSignal.any([
+          request.signal,
+          AbortSignal.timeout(LIMITS.timeoutMs),
+        ]),
       });
       if (res.status === 429) {
-        coolUntil.set(KILO.id, now() + retryAfterSeconds(res.headers.get("retry-after"), now()) * 1000);
-        console.error(`Provider kilo ${new URL(KILO.url).host} answered 429`);
-        continue;
+        coolUntil.set(
+          provider.id,
+          now() + retryAfterSeconds(res.headers.get("retry-after"), now()) * 1000,
+        );
       }
-      if (!res.ok) { console.error(`Provider kilo ${new URL(KILO.url).host} answered ${res.status}`); continue; }
-      const data = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
+      if (!res.ok) continue;
+
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: unknown } }>;
+      };
       const content = data.choices?.[0]?.message?.content;
       const raw = typeof content === "string" ? parsePlan(content) : null;
       emit({ stage: "checking", attempt });
-      if (!raw) { issues = ["The answer was not valid JSON in the schema."]; console.error("Provider kilo returned an unreadable plan"); continue; }
-      const styled: SitePlan = { ...raw, style: req.style as SitePlan["style"], density: req.density, accent: req.accent === "auto" ? raw.accent : (req.accent as SitePlan["accent"]), request: req, warnings: [] };
+      if (!raw) continue;
+
+      const styled: SitePlan = {
+        ...raw,
+        style: req.style as SitePlan["style"],
+        density: req.density,
+        accent: req.accent === "auto" ? raw.accent : (req.accent as SitePlan["accent"]),
+        request: req,
+        warnings: [],
+      };
       const checked = checkPlan(styled, req);
+      if (checked.issues.length) continue;
+
       if (checked.fixes.length) emit({ stage: "fixed", fixes: checked.fixes });
-      if (!best || checked.issues.length < best.issues.length) best = checked;
-      if (checked.issues.length === 0) break;
-      issues = checked.issues;
-      if (attempt < LIMITS.maxAttempts) emit({ stage: "repairing", issues });
-    } catch (e) {
-      console.error(`Provider kilo call failed: ${e instanceof Error ? e.name : "error"}`);
+      emit({ stage: "passed", checks: checked.passed });
+
+      return json(200, {
+        plan: { ...checked.plan, warnings: [] },
+        provider: provider.id,
+        model: provider.model,
+        fixes: checked.fixes,
+        checks: checked.passed,
+        warnings: [],
+      });
+    } catch {
+      if (request.signal.aborted) return json(499, { error: "Generation cancelled." });
+      console.error(`Generation attempt failed for ${provider.id}`);
     }
   }
-  if (!best) {
-    const until = coolUntil.get(KILO.id) ?? 0;
-    if (until > now()) return json(429, { error: "The free model is busy right now. Please try again in a little while." }, { "Retry-After": String(Math.ceil((until - now()) / 1000)) });
-    return json(502, { error: "A draft could not be produced this time. Please try again." });
-  }
-  emit({ stage: "passed", checks: best.passed });
-  const plan: SitePlan = { ...best.plan, warnings: best.issues };
-  return json(200, { plan, provider: "kilo", model: KILO.model, fixes: best.fixes, checks: best.passed, warnings: best.issues });
+
+  return json(503, {
+    error: "Neither provider produced a usable draft. Please try again shortly.",
+  });
 }
 
 /** Streams stage events as lines of JSON, ending with {"done":true,"status":…,"body":…}; answers plainly when it stops before any stage. */
