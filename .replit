@@ -1,4 +1,4 @@
-modules = ["web", "nodejs-24"]
+modules = ["nodejs-20", "web", "postgresql-16"]
 
 [nix]
 channel = "stable-25_05"
@@ -27,10 +27,6 @@ waitForPort = 4000
 [[ports]]
 localPort = 4000
 externalPort = 80
-
-[[ports]]
-localPort = 5000
-externalPort = 5000
 
 [userenv]
 

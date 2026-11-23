@@ -1,0 +1,1 @@
+- [Runtime scope](runtime-scope.md) — This workspace is for building the project, not running it on Replit.
