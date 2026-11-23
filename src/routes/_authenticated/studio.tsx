@@ -4,7 +4,9 @@ import { useEffect, useState } from "react";
 import { CATEGORIES, CategoryDashboard } from "@/components/studio/category-dashboard";
 import { Button } from "@/components/ui/button";
 import { WebsiteBuilder } from "@/components/studio/website-builder";
-import { getProject } from "@/lib/api";
+import { WorkflowBuilder } from "@/components/studio/workflow-builder";
+import { getAnyProject } from "@/lib/api";
+import { emptyWorkflow, type WorkflowPlan, type WorkflowRequest } from "@/lib/workflow-spec";
 import type { SitePlan } from "@/lib/site-plan";
 import { emptyRequest, requestFromBrief, type WebsiteRequest } from "@/lib/website-request";
 
@@ -14,7 +16,7 @@ export const Route = createFileRoute("/_authenticated/studio")({
   head: () => ({
     meta: [
       { title: "Studio — Forge AI" },
-      { name: "description", content: "Choose what to build, answer a short guided brief, and preview a website draft at every screen size before saving it." },
+      { name: "description", content: "Choose what to build: a website draft you preview at every screen size, or a workflow automation specification you review, edit, download and save." },
     ],
   }),
   component: StudioPage,
@@ -31,14 +33,20 @@ function StudioPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [session, setSession] = useState(0);
+  const [wfRequest, setWfRequest] = useState<WorkflowRequest>(emptyWorkflow);
+  const [wfPlan, setWfPlan] = useState<WorkflowPlan | null>(null);
 
   useEffect(() => {
     if (!projectId) return;
     if (projectId === savedId) return;
     setLoadError(null); setLoading(true);
-    getProject(projectId)
+    getAnyProject(projectId)
       .then((p) => {
         if (!p) { setLoadError("That project was not found in your account."); return; }
+        if (p.category === "workflow") {
+          setWfRequest(p.plan.request); setWfPlan(p.plan); setSavedId(p.id); setCategory("workflow"); setBuilding(true); setSession((n) => n + 1);
+          return;
+        }
         setRequest(p.plan.request ?? requestFromBrief(p.name, p.brief || p.plan.tagline || p.name));
         setPlan(p.plan); setSavedId(p.id); setCategory("website"); setBuilding(true); setSession((n) => n + 1);
       })
@@ -61,7 +69,7 @@ function StudioPage() {
   }, [building]);
 
   function newProject() {
-    setRequest(emptyRequest()); setPlan(null); setSavedId(null); setBuilding(false); setSession((n) => n + 1);
+    setRequest(emptyRequest()); setPlan(null); setWfRequest(emptyWorkflow()); setWfPlan(null); setSavedId(null); setBuilding(false); setSession((n) => n + 1);
     if (projectId) void navigate({ to: "/studio", search: {}, replace: true });
   }
 
@@ -70,9 +78,11 @@ function StudioPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Studio</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{building ? "Website Builder" : "What would you like to build today?"}</h1>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{building ? (category === "workflow" ? "Workflow Automation" : "Website Builder") : "What would you like to build today?"}</h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
-            {building
+            {building && category === "workflow"
+              ? "Describe triggers, conditions, actions and failure handling, review them, then get a private, editable workflow specification. Nothing runs or connects to your apps."
+              : building
               ? "Answer a short brief, review it, then preview and save a private draft. Nothing is published."
               : "Pick a category to see what it makes. Website Builder walks you through a guided brief so the draft fits your business."}
           </p>
@@ -89,6 +99,15 @@ function StudioPage() {
       <div className="mt-8">
         {!building ? (
           <CategoryDashboard selected={category} onSelect={setCategory} onStart={() => setBuilding(true)} />
+        ) : category === "workflow" ? (
+          <WorkflowBuilder
+            key={session}
+            request={wfRequest} setRequest={setWfRequest}
+            plan={wfPlan} setPlan={setWfPlan}
+            savedId={savedId}
+            onSaved={(id) => { setSavedId(id); void navigate({ to: "/studio", search: { project: id }, replace: true }); }}
+            onBack={() => setBuilding(false)}
+          />
         ) : (
           <WebsiteBuilder
             key={session}

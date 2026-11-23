@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SitePreview } from "@/components/site-preview";
+import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
 import { backend } from "@/lib/backend";
 import { saveProject, updateProjectDraft } from "@/lib/api";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
@@ -51,8 +52,10 @@ export function WebsiteBuilder(props: {
   const [saving, setSaving] = useState(false);
   const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
   const abortRef = useRef<AbortController | null>(null);
+  // Fields the person has typed in or chosen this session: a profile prefill never overwrites them.
+  const touched = useRef(new Set<string>());
 
-  const set = <K extends keyof WebsiteRequest>(k: K, v: WebsiteRequest[K]) => setRequest({ ...r, [k]: v });
+  const set = <K extends keyof WebsiteRequest>(k: K, v: WebsiteRequest[K]) => { touched.current.add(k); setRequest({ ...r, [k]: v }); };
   const step1Ok = r.name.trim().length > 0 && r.description.trim().length >= 10;
   const step2Ok = r.pages.length > 0;
   const words = requestToMessage(r).length;
@@ -270,6 +273,7 @@ export function WebsiteBuilder(props: {
         <section className="mt-8" aria-labelledby="s1">
           <h2 id="s1" className="text-xl font-semibold">Tell us about the business</h2>
           <p className="mt-1 text-sm text-muted-foreground">The draft is written only from what you give here. Nothing is made up.</p>
+          <div className="mt-5"><ProfilePrefill onApply={(p) => { const { next, filled } = prefillWebsite(r, p, touched.current); setRequest(next); return filled; }} /></div>
           <div className="mt-6 grid gap-5 md:grid-cols-2">
             <Field id="w-name" label="Business name"><Input id="w-name" maxLength={TEXT_LIMITS.name} value={r.name} onChange={(e) => set("name", e.target.value)} placeholder="Northside Bike Works" /></Field>
             <Field id="w-ind" label="Industry"><Input id="w-ind" maxLength={TEXT_LIMITS.industry} value={r.industry} onChange={(e) => set("industry", e.target.value)} placeholder="Bicycle repair" /></Field>

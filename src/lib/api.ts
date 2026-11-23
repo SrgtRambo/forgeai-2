@@ -2,6 +2,7 @@
 // which only ever returns their own projects.
 import { backend } from "@/lib/backend";
 import type { SitePlan } from "@/lib/site-plan";
+import { cleanWorkflowPlan, type WorkflowPlan } from "@/lib/workflow-spec";
 
 export interface ApiUser { id: string; name: string | null; email: string | null }
 export interface ApiProject {
@@ -24,9 +25,80 @@ export async function updateUserName(name: string): Promise<void> {
 }
 
 export async function listProjects(): Promise<ApiProject[]> {
-  const { data, error } = await backend.from("forge_projects").select(COLS).order("updated_at", { ascending: false }).limit(200);
+  const { data, error } = await backend.from("forge_projects").select(COLS).eq("category", "website").order("updated_at", { ascending: false }).limit(200);
   if (error) throw new Error(error.message);
   return (data ?? []) as ApiProject[];
+}
+
+// ── Every saved project, website drafts and workflow specifications alike ──
+export type AnyProject =
+  | (ApiProject & { category: "website" })
+  | (Omit<ApiProject, "plan"> & { category: "workflow"; plan: WorkflowPlan });
+
+const ALL_COLS = `${COLS},category`;
+function asAny(row: Record<string, unknown>): AnyProject | null {
+  if (row.category === "workflow") {
+    const plan = cleanWorkflowPlan(row.plan);
+    return plan ? ({ ...(row as unknown as ApiProject), category: "workflow", plan }) : null;
+  }
+  return { ...(row as unknown as ApiProject), category: "website" };
+}
+
+export async function listAllProjects(): Promise<AnyProject[]> {
+  const { data, error } = await backend.from("forge_projects").select(ALL_COLS).order("updated_at", { ascending: false }).limit(200);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as Record<string, unknown>[]).map(asAny).filter((p): p is AnyProject => !!p);
+}
+
+export async function getAnyProject(id: string): Promise<AnyProject | null> {
+  const { data, error } = await backend.from("forge_projects").select(ALL_COLS).eq("id", id).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? asAny(data as Record<string, unknown>) : null;
+}
+
+export async function saveWorkflow(id: string | null, input: { name: string; brief: string; plan: WorkflowPlan }): Promise<string> {
+  const q = id
+    ? backend.from("forge_projects").update({ ...input, updated_at: new Date().toISOString() }).eq("id", id).eq("category", "workflow")
+    : backend.from("forge_projects").insert({ ...input, category: "workflow" });
+  const { data, error } = await q.select("id").single();
+  if (error) throw new Error(error.message);
+  return (data as { id: string }).id;
+}
+
+// ── The signed-in person's private business profile: one row, theirs alone ──
+export interface BusinessProfile {
+  business_name: string; description: string; industry: string; voice: string; audience: string;
+  colors: string; services: string; goals: string; asset_refs: string;
+}
+export const PROFILE_FIELDS = ["business_name", "description", "industry", "voice", "audience", "colors", "services", "goals", "asset_refs"] as const;
+export const PROFILE_LIMITS: Record<keyof BusinessProfile, number> = {
+  business_name: 80, description: 500, industry: 60, voice: 200, audience: 200, colors: 120, services: 600, goals: 400, asset_refs: 600,
+};
+export const emptyProfile = (): BusinessProfile => ({ business_name: "", description: "", industry: "", voice: "", audience: "", colors: "", services: "", goals: "", asset_refs: "" });
+
+export async function getBusinessProfile(): Promise<(BusinessProfile & { updated_at: string }) | null> {
+  const { data, error } = await backend.from("forge_business_profiles").select(`${PROFILE_FIELDS.join(",")},updated_at`).maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as (BusinessProfile & { updated_at: string }) | null) ?? null;
+}
+
+export async function saveBusinessProfile(p: BusinessProfile): Promise<void> {
+  const { data: u } = await backend.auth.getUser();
+  if (!u.user) throw new Error("Please sign in again.");
+  const row: Record<string, string> = { updated_at: new Date().toISOString() };
+  for (const k of PROFILE_FIELDS) row[k] = [...p[k].trim()].slice(0, PROFILE_LIMITS[k]).join("");
+  const { data: changed, error } = await backend.from("forge_business_profiles").update(row).eq("user_id", u.user.id).select("user_id");
+  if (error) throw new Error(error.message);
+  if (changed && changed.length > 0) return;
+  const { error: addError } = await backend.from("forge_business_profiles").insert({ ...row, user_id: u.user.id });
+  if (addError) throw new Error(addError.message);
+}
+
+export async function deleteBusinessProfile(): Promise<void> {
+  const { data: u } = await backend.auth.getUser();
+  if (!u.user) throw new Error("Please sign in again.");
+  const { error } = await backend.from("forge_business_profiles").delete().eq("user_id", u.user.id);
+  if (error) throw new Error(error.message);
 }
 
 export async function getProject(id: string): Promise<ApiProject | null> {

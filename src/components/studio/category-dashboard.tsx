@@ -15,8 +15,8 @@ export const CATEGORIES: Category[] = [
     text: "Excel workbooks with formulas, dashboards, charts and data validation.", examples: ["Budget workbook", "Stock tracker", "Quote calculator"] },
   { id: "social", name: "Social Media Studio", icon: Megaphone, available: false,
     text: "Strategies, content calendars, captions and post concepts for your brand.", examples: ["30-day calendar", "Caption kit", "Content pillars"] },
-  { id: "workflow", name: "Workflow Automation", icon: Workflow, available: false,
-    text: "Business workflows with triggers, conditions, actions and failure handling.", examples: ["Lead follow-up", "Order handling", "Onboarding"] },
+  { id: "workflow", name: "Workflow Automation", icon: Workflow, available: true,
+    text: "Workflow specifications with triggers, conditions, actions, dependencies and failure handling, as a Markdown document.", examples: ["Lead follow-up", "Order handling", "Onboarding"] },
   { id: "dashboards", name: "Business Dashboards", icon: BarChart3, available: false,
     text: "Reporting dashboards, KPI trackers and operational overviews.", examples: ["Sales KPIs", "Ops overview", "Marketing report"] },
 ];
@@ -61,15 +61,17 @@ export function CategoryDashboard({ selected, onSelect, onStart }: { selected: s
         ))}
       </ToggleGroup>
 
-      <div className="mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-card/60 p-5 sm:flex-row sm:items-center sm:justify-between" aria-live="polite">
+      <div className="sticky bottom-3 z-10 mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-card/95 p-5 backdrop-blur sm:static sm:flex-row sm:items-center sm:justify-between sm:bg-card/60" aria-live="polite">
         {current?.available ? (
-          <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{current.name}</span> selected. A guided brief in four short steps, then a draft you can preview at phone, tablet and desktop widths and save.</p>
+          <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{current.name}</span> selected. {current.id === "workflow"
+            ? "Six guided steps, a review, then a Markdown specification you can edit, download and save. It describes the automation; it does not run it."
+            : "A guided brief in four short steps, then a draft you can preview at phone, tablet and desktop widths and save."}</p>
         ) : current ? (
-          <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{current.name}</span> is not available yet, so nothing is generated for it. Website Builder is ready today.</p>
+          <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{current.name}</span> is not available yet, so nothing is generated for it. Website Builder and Workflow Automation are ready today.</p>
         ) : (
           <p className="text-sm text-muted-foreground">Choose a category to begin. Use the arrow keys to move between cards, Space to select, Enter to start.</p>
         )}
-        <Button variant="forge" size="lg" className="shrink-0" disabled={!current?.available} onClick={onStart}>
+        <Button type="button" variant="forge" size="lg" className="shrink-0" disabled={!current?.available} onClick={onStart} data-testid="start-building">
           Start building <ArrowRight aria-hidden />
         </Button>
       </div>
