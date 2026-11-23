@@ -1,0 +1,413 @@
+import { useRef, useState, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Laptop, Loader2, Monitor, Pencil, Smartphone, Tablet, Wand2 } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { SitePreview } from "@/components/site-preview";
+import { backend } from "@/lib/backend";
+import { saveProject, updateProjectDraft } from "@/lib/api";
+import { cleanPlan, type SitePlan } from "@/lib/site-plan";
+import {
+  COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, requestToMessage, type WebsiteRequest,
+} from "@/lib/website-request";
+
+const STEPS = ["Business", "Goals & pages", "Style", "Review"] as const;
+type Stage = { id: string; label: string; detail?: string; state: "done" | "active" | "warn" };
+
+const chip = "h-auto min-h-9 rounded-full border border-border bg-background/40 px-3.5 py-1.5 text-sm font-normal text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground";
+const optionCard = "flex h-auto flex-col items-start justify-start gap-0.5 whitespace-normal rounded-xl border border-border bg-background/40 p-4 text-left font-normal data-[state=on]:border-primary data-[state=on]:bg-primary/10";
+
+function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+export function WebsiteBuilder(props: {
+  request: WebsiteRequest; setRequest: (r: WebsiteRequest) => void;
+  plan: SitePlan | null; setPlan: (p: SitePlan | null) => void;
+  savedId: string | null; onSaved: (id: string) => void; onBack: () => void;
+  initialStep?: number;
+}) {
+  const { request: r, setRequest, plan, setPlan, savedId } = props;
+  const [step, setStep] = useState(props.initialStep ?? (plan ? 4 : 0));
+  const [busy, setBusy] = useState(false);
+  const [stages, setStages] = useState<Stage[]>([]);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string } | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
+  const abortRef = useRef<AbortController | null>(null);
+
+  const set = <K extends keyof WebsiteRequest>(k: K, v: WebsiteRequest[K]) => setRequest({ ...r, [k]: v });
+  const step1Ok = r.name.trim().length > 0 && r.description.trim().length >= 10;
+  const step2Ok = r.pages.length > 0;
+  const words = requestToMessage(r).length;
+
+  async function generate() {
+    setErrorText(null); setBusy(true); setStages([]); setReport(null); setStep(5);
+    const ctl = new AbortController(); abortRef.current = ctl;
+    const push = (s: Stage) => setStages((list) => [...list.map((x) => (x.state === "active" ? { ...x, state: "done" as const } : x)), s]);
+    try {
+      const { data } = await backend.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error("Please sign in again to generate a draft.");
+      const res = await fetch("/api/ai/forge-site-plan", {
+        method: "POST", signal: ctl.signal,
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ request: r }),
+      });
+      let final: { status: number; body: { plan?: unknown; error?: string; checks?: string[]; fixes?: string[]; model?: string } } | null = null;
+      if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl: number;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+            if (!line.trim()) continue;
+            const e = JSON.parse(line) as Record<string, unknown>;
+            if (e.done) { final = { status: e.status as number, body: e.body as never }; continue; }
+            if (e.stage === "verified") push({ id: "v", label: "Free Kilo model verified", detail: `${String(e.model)}, listed at zero cost`, state: "done" });
+            if (e.stage === "drafting") push({ id: `d${e.attempt}`, label: e.attempt === 1 ? "Planning pages and writing copy" : `Writing a corrected draft (attempt ${String(e.attempt)})`, state: "active" });
+            if (e.stage === "checking") push({ id: `c${e.attempt}`, label: "Checking against your requirements", state: "active" });
+            if (e.stage === "fixed") push({ id: `f${Math.random()}`, label: "Repaired without a new draft", detail: (e.fixes as string[]).join(" · "), state: "done" });
+            if (e.stage === "repairing") push({ id: `r${Math.random()}`, label: "Some requirements were not met", detail: (e.issues as string[]).join(" "), state: "warn" });
+            if (e.stage === "passed") push({ id: "p", label: "Checks complete", detail: (e.checks as string[]).join(" · "), state: "done" });
+          }
+        }
+      } else {
+        final = { status: res.status, body: await res.json().catch(() => ({})) };
+      }
+      if (!final) throw new Error("The connection closed before the draft arrived. Please try again.");
+      if (final.status !== 200) throw new Error(final.body.error ?? "A draft could not be produced. Please try again.");
+      const next = cleanPlan(final.body.plan);
+      if (!next) throw new Error("The draft came back in a shape the preview cannot show. Please generate again.");
+      setStages((list) => list.map((x) => (x.state === "active" ? { ...x, state: "done" } : x)));
+      setPlan(next); setDirty(true);
+      setReport({ checks: final.body.checks ?? [], fixes: final.body.fixes ?? [], model: final.body.model ?? "" });
+      setStep(4);
+    } catch (e) {
+      if (ctl.signal.aborted) { setStep(4); setStages([]); return; }
+      setErrorText(e instanceof Error ? e.message : "A draft could not be produced. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save() {
+    if (!plan) return;
+    setSaving(true);
+    try {
+      const input = { name: r.name.trim() || plan.businessName, brief: r.description.trim(), plan: { ...plan, request: r } };
+      const saved = savedId ? await updateProjectDraft(savedId, input) : await saveProject(input);
+      setDirty(false);
+      props.onSaved(saved.id);
+      toast.success(savedId ? "Draft updated" : "Draft saved to your projects");
+    } catch (e) {
+      toast.error("Could not save: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const stepper = (
+    <ol className="flex flex-wrap items-center gap-2 text-sm" aria-label="Steps">
+      {STEPS.map((label, i) => {
+        const state = i === Math.min(step, 3) ? "current" : i < step ? "done" : "todo";
+        return (
+          <li key={label} className="flex items-center gap-2">
+            <button type="button" disabled={busy || (i > 0 && !step1Ok) || (i > 1 && !step2Ok)} onClick={() => setStep(i)} aria-current={state === "current" ? "step" : undefined}
+              className={`flex items-center gap-2 rounded-full px-3 py-1.5 transition-colors disabled:opacity-50 ${state === "current" ? "bg-primary/15 text-foreground ring-1 ring-primary/50" : "text-muted-foreground hover:text-foreground"}`}>
+              <span className={`flex size-5 items-center justify-center rounded-full text-[11px] font-semibold ${state === "done" ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
+                {state === "done" ? <Check className="size-3" aria-hidden /> : i + 1}
+              </span>
+              {label}
+            </button>
+            {i < STEPS.length - 1 && <span className="h-px w-4 bg-border" aria-hidden />}
+          </li>
+        );
+      })}
+    </ol>
+  );
+
+  const nav = (canNext: boolean, next: () => void, nextLabel = "Continue") => (
+    <div className="mt-8 flex items-center justify-between gap-3 border-t border-border pt-5">
+      <Button variant="ghost" onClick={() => (step === 0 ? props.onBack() : setStep(step - 1))}><ArrowLeft aria-hidden /> {step === 0 ? "All categories" : "Back"}</Button>
+      <Button variant="forge" disabled={!canNext} onClick={next}>{nextLabel} <ArrowRight aria-hidden /></Button>
+    </div>
+  );
+
+  // Step 5: honest progress while the request runs.
+  if (step === 5) {
+    return (
+      <div className="mx-auto max-w-2xl rounded-2xl border border-border bg-card/70 p-6 sm:p-8">
+        <h2 className="text-xl font-semibold">Building {r.name}</h2>
+        <p className="mt-1 text-sm text-muted-foreground">Each step below appears when that work actually happens on the server.</p>
+        <ol className="mt-6 space-y-4" aria-live="polite">
+          {stages.length === 0 && busy && (
+            <li className="flex items-center gap-3 text-sm"><Loader2 className="size-4 animate-spin text-primary" aria-hidden /> Checking your sign-in, usage limit and the free Kilo model list…</li>
+          )}
+          {stages.map((s) => (
+            <li key={s.id} className="flex gap-3 text-sm">
+              {s.state === "active" ? <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary" aria-hidden />
+                : s.state === "warn" ? <CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-400" aria-hidden />
+                : <Check className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />}
+              <div>
+                <p className="font-medium">{s.label}</p>
+                {s.detail && <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{s.detail}</p>}
+              </div>
+            </li>
+          ))}
+        </ol>
+        {errorText && (
+          <div className="mt-6 rounded-xl border border-destructive/40 bg-destructive/10 p-4" role="alert">
+            <p className="text-sm">{errorText}</p>
+            <div className="mt-3 flex gap-2">
+              <Button size="sm" variant="forge" onClick={() => void generate()}>Try again</Button>
+              <Button size="sm" variant="outline" onClick={() => setStep(3)}>Back to review</Button>
+            </div>
+          </div>
+        )}
+        {busy && <Button className="mt-6" variant="outline" size="sm" onClick={() => abortRef.current?.abort()}>Stop</Button>}
+      </div>
+    );
+  }
+
+  // Step 4 with a draft: the project workspace.
+  if (step === 4 && plan) {
+    const frame = width === "phone" ? "max-w-[390px]" : width === "tablet" ? "max-w-[768px]" : "max-w-none";
+    return (
+      <div>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xl font-semibold">{plan.businessName}</h2>
+              <Badge variant="outline">Preview · not published</Badge>
+              {savedId && !dirty ? <Badge className="bg-success/15 text-success hover:bg-success/15">Saved</Badge> : <Badge variant="outline" className="border-amber-400/50 text-amber-300">Unsaved</Badge>}
+            </div>
+            <p className="mt-1 text-sm text-muted-foreground">{plan.pages.length} {plan.pages.length === 1 ? "page" : "pages"} · {plan.sections.length} sections · {STYLE_OPTIONS.find((s) => s.id === plan.style)?.label}</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setStep(3)}><Pencil aria-hidden /> Edit requirements</Button>
+            <Button variant="outline" onClick={() => void generate()} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
+            <Button variant="forge" onClick={() => void save()} disabled={saving || (!!savedId && !dirty)}>{saving ? "Saving…" : savedId ? (dirty ? "Save changes" : "Saved") : "Save draft"}</Button>
+          </div>
+        </div>
+
+        <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_300px]">
+          <div className="min-w-0">
+            <div className="flex items-center justify-between gap-3 rounded-t-xl border border-b-0 border-border bg-card/80 px-3 py-2">
+              <ToggleGroup type="single" value={width} onValueChange={(v) => v && setWidth(v as typeof width)} aria-label="Preview width" size="sm">
+                <ToggleGroupItem value="desktop" aria-label="Desktop width"><Monitor aria-hidden /><span className="hidden sm:inline">Desktop</span></ToggleGroupItem>
+                <ToggleGroupItem value="tablet" aria-label="Tablet width, 768 pixels"><Tablet aria-hidden /><span className="hidden sm:inline">Tablet</span></ToggleGroupItem>
+                <ToggleGroupItem value="phone" aria-label="Phone width, 390 pixels"><Smartphone aria-hidden /><span className="hidden sm:inline">Phone</span></ToggleGroupItem>
+              </ToggleGroup>
+              <span className="truncate text-xs text-muted-foreground">{plan.seo.title}</span>
+            </div>
+            <div className="overflow-hidden rounded-b-xl border border-border bg-muted/30 p-0 sm:p-4">
+              <div className={`mx-auto overflow-hidden shadow-xl transition-[max-width] duration-300 sm:rounded-lg ${frame}`} data-width={width}>
+                <SitePreview key={JSON.stringify(plan.pages.map((p) => p.key))} plan={plan} />
+              </div>
+            </div>
+          </div>
+
+          <aside className="space-y-4">
+            <div className="rounded-xl border border-border bg-card/70 p-4">
+              <h3 className="text-sm font-semibold">Search listing</h3>
+              <p className="mt-2 text-sm text-primary">{plan.seo.title}</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{plan.seo.description}</p>
+            </div>
+            {plan.warnings.length > 0 && (
+              <div className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-4" role="status">
+                <h3 className="text-sm font-semibold">Not met yet</h3>
+                <ul className="mt-2 space-y-1 text-xs text-muted-foreground">{plan.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+              </div>
+            )}
+            {report && (
+              <div className="rounded-xl border border-border bg-card/70 p-4">
+                <h3 className="text-sm font-semibold">Checks on this draft</h3>
+                <ul className="mt-2 space-y-1.5 text-xs text-muted-foreground">
+                  {report.checks.map((c) => <li key={c} className="flex gap-2"><Check className="size-3.5 shrink-0 text-success" aria-hidden />{c}</li>)}
+                  {report.fixes.map((f) => <li key={f} className="flex gap-2"><Wand2 className="size-3.5 shrink-0 text-primary" aria-hidden />{f}</li>)}
+                </ul>
+                {report.model && <p className="mt-3 text-[11px] text-muted-foreground">Written by Kilo's free model {report.model}. No paid model was used.</p>}
+              </div>
+            )}
+            <div className="rounded-xl border border-border bg-card/70 p-4 text-xs leading-relaxed text-muted-foreground">
+              <h3 className="text-sm font-semibold text-foreground">Pages</h3>
+              <ul className="mt-2 space-y-1">{plan.pages.map((p) => <li key={p.key}>{p.label} · {p.sections.length} {p.sections.length === 1 ? "section" : "sections"}</li>)}</ul>
+              {savedId && <p className="mt-3">Reopen it any time from <Link to="/projects" className="text-primary underline underline-offset-4">your projects</Link>.</p>}
+            </div>
+          </aside>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl border border-border bg-card/70 p-5 sm:p-8">
+      {stepper}
+
+      {step === 0 && (
+        <section className="mt-8" aria-labelledby="s1">
+          <h2 id="s1" className="text-xl font-semibold">Tell us about the business</h2>
+          <p className="mt-1 text-sm text-muted-foreground">The draft is written only from what you give here. Nothing is made up.</p>
+          <div className="mt-6 grid gap-5 md:grid-cols-2">
+            <Field id="w-name" label="Business name"><Input id="w-name" maxLength={TEXT_LIMITS.name} value={r.name} onChange={(e) => set("name", e.target.value)} placeholder="Northside Bike Works" /></Field>
+            <Field id="w-ind" label="Industry"><Input id="w-ind" maxLength={TEXT_LIMITS.industry} value={r.industry} onChange={(e) => set("industry", e.target.value)} placeholder="Bicycle repair" /></Field>
+            <div className="md:col-span-2">
+              <Field id="w-desc" label="What the business does" hint={`At least 10 characters. ${r.description.length}/${TEXT_LIMITS.description}`}>
+                <Textarea id="w-desc" rows={4} maxLength={TEXT_LIMITS.description} value={r.description} onChange={(e) => set("description", e.target.value)} placeholder="Same-day repairs and tune-ups for people who ride to work. Drop off before 9, ride home after 5." />
+              </Field>
+            </div>
+            <div className="md:col-span-2">
+              <Field id="w-aud" label="Target customers"><Input id="w-aud" maxLength={TEXT_LIMITS.audience} value={r.audience} onChange={(e) => set("audience", e.target.value)} placeholder="Commuters and e-bike riders in the city centre" /></Field>
+            </div>
+            <div className="md:col-span-2 space-y-2">
+              <Label id="w-pers">Brand personality <span className="font-normal text-muted-foreground">(up to 3)</span></Label>
+              <ToggleGroup type="multiple" aria-labelledby="w-pers" value={r.personality} onValueChange={(v) => set("personality", v.slice(0, 3))} className="flex flex-wrap justify-start gap-2">
+                {PERSONALITIES.map((p) => <ToggleGroupItem key={p} value={p} className={chip}>{p}</ToggleGroupItem>)}
+              </ToggleGroup>
+            </div>
+            <div className="md:col-span-2">
+              <Field id="w-ref" label="Existing website or references (optional)" hint="Kept as a note for context. ForgeAI never opens or copies these links.">
+                <Input id="w-ref" maxLength={TEXT_LIMITS.references} value={r.references} onChange={(e) => set("references", e.target.value)} placeholder="northsidebikes.example (current site)" />
+              </Field>
+            </div>
+          </div>
+          {nav(step1Ok, () => setStep(1))}
+        </section>
+      )}
+
+      {step === 1 && (
+        <section className="mt-8" aria-labelledby="s2">
+          <h2 id="s2" className="text-xl font-semibold">What the website needs to do</h2>
+          <div className="mt-6 space-y-7">
+            <div className="space-y-2">
+              <Label id="w-goal">Main purpose</Label>
+              <ToggleGroup type="single" aria-labelledby="w-goal" value={r.goal} onValueChange={(v) => v && set("goal", v)} className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {GOALS.map((g) => <ToggleGroupItem key={g.id} value={g.id} className={optionCard}><span className="font-medium text-foreground">{g.label}</span><span className="text-xs text-muted-foreground">{g.hint}</span></ToggleGroupItem>)}
+              </ToggleGroup>
+            </div>
+            <div className="space-y-2">
+              <Label id="w-pages">Pages <span className="font-normal text-muted-foreground">(Home is always included)</span></Label>
+              <ToggleGroup type="multiple" aria-labelledby="w-pages" value={r.pages} onValueChange={(v) => set("pages", v)} className="flex flex-wrap justify-start gap-2">
+                {PAGE_OPTIONS.map((p) => <ToggleGroupItem key={p.id} value={p.id} className={chip}>{p.label}</ToggleGroupItem>)}
+              </ToggleGroup>
+            </div>
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-medium">Features</legend>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {FEATURE_OPTIONS.map((f) => (
+                  <label key={f.id} className="flex items-center gap-3 rounded-lg border border-border bg-background/40 px-3 py-2.5 text-sm">
+                    <Checkbox checked={r.features.includes(f.id)} onCheckedChange={(c) => set("features", c ? [...r.features, f.id] : r.features.filter((x) => x !== f.id))} />
+                    {f.label}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+            <Field id="w-facts" label="Facts to use exactly (optional)" hint="Contact details, opening hours, prices or customer quotes. Only what you write here can appear on the site.">
+              <Textarea id="w-facts" rows={3} maxLength={TEXT_LIMITS.facts} value={r.facts} onChange={(e) => set("facts", e.target.value)} placeholder="Open Mon–Fri 7:30–18:00. Email hello@northsidebikes.example" />
+            </Field>
+            <label className="flex items-center justify-between gap-4 rounded-lg border border-border bg-background/40 px-4 py-3 text-sm">
+              <span><span className="font-medium">No prices anywhere</span><span className="block text-xs text-muted-foreground">Prices are only ever shown from your facts; this removes them all.</span></span>
+              <Switch checked={r.noPrices} onCheckedChange={(c) => set("noPrices", c)} aria-label="No prices anywhere" />
+            </label>
+          </div>
+          {nav(step2Ok, () => setStep(2))}
+        </section>
+      )}
+
+      {step === 2 && (
+        <section className="mt-8" aria-labelledby="s3">
+          <h2 id="s3" className="text-xl font-semibold">Design and preferences</h2>
+          <div className="mt-6 space-y-7">
+            <div className="space-y-2">
+              <Label id="w-style">Visual style</Label>
+              <ToggleGroup type="single" aria-labelledby="w-style" value={r.style} onValueChange={(v) => v && set("style", v)} className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {STYLE_OPTIONS.map((s) => <ToggleGroupItem key={s.id} value={s.id} className={optionCard}><span className="font-medium text-foreground">{s.label}</span><span className="text-xs text-muted-foreground">{s.hint}</span></ToggleGroupItem>)}
+              </ToggleGroup>
+            </div>
+            <div className="space-y-2">
+              <Label id="w-color">Main colour</Label>
+              <ToggleGroup type="single" aria-labelledby="w-color" value={r.accent} onValueChange={(v) => v && set("accent", v)} className="flex flex-wrap justify-start gap-2">
+                {COLOR_OPTIONS.map((c) => (
+                  <ToggleGroupItem key={c.id} value={c.id} className={chip}>
+                    {c.hex ? <span className="size-3.5 rounded-full" style={{ background: c.hex }} aria-hidden /> : <Wand2 aria-hidden />}{c.label}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </div>
+            <div className="grid gap-7 md:grid-cols-2">
+              <div className="space-y-2">
+                <Label id="w-layout">Layout</Label>
+                <ToggleGroup type="single" aria-labelledby="w-layout" value={r.layout} onValueChange={(v) => v && set("layout", v as WebsiteRequest["layout"])} className="grid grid-cols-2 items-stretch gap-3">
+                  <ToggleGroupItem value="multi" className={optionCard}><span className="font-medium text-foreground">Multi-page</span><span className="text-xs text-muted-foreground">A page per topic</span></ToggleGroupItem>
+                  <ToggleGroupItem value="single" className={optionCard}><span className="font-medium text-foreground">One page</span><span className="text-xs text-muted-foreground">Scrolling sections</span></ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+              <div className="space-y-2">
+                <Label id="w-density">Spacing</Label>
+                <ToggleGroup type="single" aria-labelledby="w-density" value={r.density} onValueChange={(v) => v && set("density", v as WebsiteRequest["density"])} className="grid grid-cols-2 items-stretch gap-3">
+                  <ToggleGroupItem value="spacious" className={optionCard}><span className="font-medium text-foreground">Spacious</span><span className="text-xs text-muted-foreground">Airy, editorial</span></ToggleGroupItem>
+                  <ToggleGroupItem value="compact" className={optionCard}><span className="font-medium text-foreground">Compact</span><span className="text-xs text-muted-foreground">More on screen</span></ToggleGroupItem>
+                </ToggleGroup>
+              </div>
+            </div>
+          </div>
+          {nav(true, () => setStep(3), "Review")}
+        </section>
+      )}
+
+      {(step === 3 || (step === 4 && !plan)) && (
+        <section className="mt-8" aria-labelledby="s4">
+          <h2 id="s4" className="text-xl font-semibold">Review before generating</h2>
+          <p className="mt-1 text-sm text-muted-foreground">ForgeAI will create a {r.layout === "multi" ? `${r.pages.length + 1}-page` : "one-page"} website draft for {r.name || "your business"}.</p>
+          <dl className="mt-6 grid gap-4 md:grid-cols-3">
+            {[
+              { t: "Business", s: 0, v: [r.name, r.industry, r.audience, r.personality.join(", ")].filter(Boolean).join(" · ") },
+              { t: "Goals & pages", s: 1, v: `${GOALS.find((g) => g.id === r.goal)?.label} · Home, ${r.pages.map((p) => PAGE_OPTIONS.find((o) => o.id === p)?.label).join(", ")}${r.features.length ? ` · ${r.features.map((f) => FEATURE_OPTIONS.find((o) => o.id === f)?.label).join(", ")}` : ""}${r.noPrices ? " · No prices" : ""}` },
+              { t: "Style", s: 2, v: `${STYLE_OPTIONS.find((s) => s.id === r.style)?.label} · ${COLOR_OPTIONS.find((c) => c.id === r.accent)?.label} · ${r.layout === "multi" ? "Multi-page" : "One page"} · ${r.density}` },
+            ].map((b) => (
+              <div key={b.t} className="rounded-xl border border-border bg-background/40 p-4">
+                <dt className="flex items-center justify-between text-sm font-semibold">{b.t}
+                  <Button variant="ghost" size="sm" onClick={() => setStep(b.s)} aria-label={`Edit ${b.t}`}><Pencil aria-hidden /> Edit</Button>
+                </dt>
+                <dd className="mt-1 text-sm leading-relaxed text-muted-foreground">{b.v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="mt-6 grid gap-5 md:grid-cols-2">
+            <Field id="w-desc2" label="What the business does"><Textarea id="w-desc2" rows={3} maxLength={TEXT_LIMITS.description} value={r.description} onChange={(e) => set("description", e.target.value)} /></Field>
+            <Field id="w-facts2" label="Facts to use exactly"><Textarea id="w-facts2" rows={3} maxLength={TEXT_LIMITS.facts} value={r.facts} onChange={(e) => set("facts", e.target.value)} placeholder="None: no contact details, hours or prices will be shown." /></Field>
+            <Field id="w-inc" label="Must include"><Textarea id="w-inc" rows={2} maxLength={TEXT_LIMITS.mustInclude} value={r.mustInclude} onChange={(e) => set("mustInclude", e.target.value)} placeholder="Mention free safety checks with every tune-up" /></Field>
+            <Field id="w-avoid" label="Must avoid" hint="Separate with commas. Each is checked in the draft after it is written."><Textarea id="w-avoid" rows={2} maxLength={TEXT_LIMITS.mustAvoid} value={r.mustAvoid} onChange={(e) => set("mustAvoid", e.target.value)} placeholder="testimonials, jargon" /></Field>
+          </div>
+          <p className="mt-4 text-xs text-muted-foreground">Uses Kilo's free model only, verified at zero cost before each run. {words}/2000 characters of brief.</p>
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
+            <Button variant="ghost" onClick={() => (plan ? setStep(4) : setStep(2))}><ArrowLeft aria-hidden /> {plan ? "Back to preview" : "Back"}</Button>
+            <Button variant="forge" size="lg" disabled={!step1Ok || !step2Ok || busy} onClick={() => void generate()}><Laptop aria-hidden /> {plan ? "Generate new draft" : "Generate website"}</Button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,30 @@
+{
+  "id": "forge-site-plan",
+  "name": "ForgeAI guided website generation",
+  "kind": "generator",
+  "job": "Improve existing structured website drafts from guided business requirements. Preserve custom server-side Kilo-first routing only, no Foundable AI, no silent paid fallback, no invented business facts or executing generated code.",
+  "audience": "signed_in",
+  "appears": "Studio",
+  "model": "default",
+  "tools": [],
+  "knows": [],
+  "memory": "none",
+  "files": [],
+  "makes": [
+    "text"
+  ],
+  "examples": [
+    {
+      "ask": "Bike repair shop for commuters; no prices; repair and contact pages",
+      "good": "Commuter-focused copy, requested pages and no invented prices or contacts",
+      "uses": [],
+      "avoids": []
+    },
+    {
+      "ask": "Wedding photographer with muted colors, portfolio and inquiry, no testimonials",
+      "good": "Portfolio-led layout, accessible navigation, no testimonials or invented claims",
+      "uses": [],
+      "avoids": []
+    }
+  ]
+}

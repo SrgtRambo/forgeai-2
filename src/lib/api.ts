@@ -50,3 +50,9 @@ export async function deleteProject(id: string): Promise<void> {
   const { error } = await backend.from("forge_projects").delete().eq("id", id);
   if (error) throw new Error(error.message);
 }
+
+export async function updateProjectDraft(id: string, input: { name: string; brief: string; plan: SitePlan }): Promise<ApiProject> {
+  const { data, error } = await backend.from("forge_projects").update({ ...input, updated_at: new Date().toISOString() }).eq("id", id).select(COLS).single();
+  if (error) throw new Error(error.message);
+  return data as ApiProject;
+}

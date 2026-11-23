@@ -1,35 +1,91 @@
 // The fixed shape of a generated site plan. The model's answer is parsed as data and cut down to this shape;
 // nothing it writes is ever run or rendered as markup.
-export const SECTION_TYPES = ["hero", "about", "services", "menu", "hours", "gallery", "testimonials", "faq", "contact", "cta"] as const;
-export const ACCENTS = ["amber", "blue", "green", "rose", "violet", "slate"] as const;
+import { cleanRequest, type WebsiteRequest } from "./website-request";
+
+export const SECTION_TYPES = ["hero", "about", "services", "menu", "portfolio", "process", "hours", "gallery", "testimonials", "faq", "contact", "cta"] as const;
+export const ACCENTS = ["amber", "blue", "green", "rose", "violet", "slate", "sage", "sand", "teal"] as const;
+export const STYLES = ["clean", "warm", "bold", "elegant", "muted"] as const;
 export type SectionType = (typeof SECTION_TYPES)[number];
 export type Accent = (typeof ACCENTS)[number];
+export type SiteStyle = (typeof STYLES)[number];
 export interface PlanItem { title: string; text: string; price: string | null }
 export interface PlanSection { type: SectionType; title: string; body: string; items: PlanItem[]; cta: string | null }
-export interface SitePlan { businessName: string; tagline: string; accent: Accent; sections: PlanSection[] }
+export interface PlanPage { key: string; label: string; sections: PlanSection[] }
+export interface SitePlan {
+  businessName: string;
+  tagline: string;
+  accent: Accent;
+  style: SiteStyle;
+  density: "spacious" | "compact";
+  contactForm: boolean;
+  seo: { title: string; description: string };
+  pages: PlanPage[];
+  /** Every section of every page, in order; kept for the projects list, dashboard and audit. */
+  sections: PlanSection[];
+  /** What the person asked for in the guided flow, so a saved draft reopens with its requirements. */
+  request: WebsiteRequest | null;
+  /** Requirements the checks could not meet, shown beside the preview. */
+  warnings: string[];
+}
 
-const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/<[^>]*>/g, "").trim().slice(0, max) : "");
+const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, max) : "");
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30);
 
-export function cleanPlan(raw: unknown): SitePlan | null {
-  if (!raw || typeof raw !== "object") return null;
-  const r = raw as Record<string, unknown>;
-  const sectionsRaw = Array.isArray(r.sections) ? r.sections.slice(0, 12) : [];
-  const sections: PlanSection[] = [];
-  for (const s of sectionsRaw) {
+function cleanSections(raw: unknown): PlanSection[] {
+  const out: PlanSection[] = [];
+  for (const s of Array.isArray(raw) ? raw.slice(0, 10) : []) {
     if (!s || typeof s !== "object") continue;
     const o = s as Record<string, unknown>;
     const type = SECTION_TYPES.find((t) => t === o.type);
     if (!type) continue;
     const items: PlanItem[] = (Array.isArray(o.items) ? o.items.slice(0, 8) : [])
       .filter((i): i is Record<string, unknown> => !!i && typeof i === "object")
-      .map((i) => ({ title: str(i.title, 120), text: str(i.text, 300), price: str(i.price, 40) || null }))
+      .map((i) => ({ title: str(i.title, 120), text: str(i.text, 320), price: str(i.price, 40) || null }))
       .filter((i) => i.title || i.text);
-    sections.push({ type, title: str(o.title, 120), body: str(o.body, 600), items, cta: str(o.cta, 60) || null });
+    out.push({ type, title: str(o.title, 120), body: str(o.body, 700), items, cta: str(o.cta, 60) || null });
+  }
+  return out;
+}
+
+export function cleanPlan(raw: unknown): SitePlan | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  let pages: PlanPage[] = [];
+  if (Array.isArray(r.pages)) {
+    const seen = new Set<string>();
+    for (const p of r.pages.slice(0, 8)) {
+      if (!p || typeof p !== "object") continue;
+      const o = p as Record<string, unknown>;
+      const label = str(o.label, 30);
+      let key = slug(str(o.key, 30) || label);
+      if (!key || seen.has(key)) key = `${key || "page"}-${seen.size + 1}`;
+      const sections = cleanSections(o.sections);
+      if (sections.length === 0) continue;
+      seen.add(key);
+      pages.push({ key, label: label || key.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()), sections });
+    }
+  }
+  if (pages.length === 0) {
+    const legacy = cleanSections(r.sections);
+    if (legacy.length) pages = [{ key: "home", label: "Home", sections: legacy }];
   }
   const businessName = str(r.businessName, 120);
-  if (!businessName || sections.length === 0) return null;
-  const accent = ACCENTS.find((a) => a === r.accent) ?? "slate";
-  return { businessName, tagline: str(r.tagline, 200), accent, sections };
+  if (!businessName || pages.length === 0) return null;
+  const seoRaw = (r.seo && typeof r.seo === "object" ? r.seo : {}) as Record<string, unknown>;
+  const tagline = str(r.tagline, 200);
+  return {
+    businessName,
+    tagline,
+    accent: ACCENTS.find((a) => a === r.accent) ?? "slate",
+    style: STYLES.find((s) => s === r.style) ?? "clean",
+    density: r.density === "compact" ? "compact" : "spacious",
+    contactForm: r.contactForm === true,
+    seo: { title: str(seoRaw.title, 70) || `${businessName}${tagline ? ` — ${tagline}` : ""}`.slice(0, 70), description: str(seoRaw.description, 170) || tagline },
+    pages,
+    sections: pages.flatMap((p) => p.sections),
+    request: cleanRequest(r.request),
+    warnings: (Array.isArray(r.warnings) ? r.warnings : []).map((w) => str(w, 200)).filter(Boolean).slice(0, 12),
+  };
 }
 
 export function parsePlan(text: string): SitePlan | null {

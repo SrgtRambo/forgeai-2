@@ -1,14 +1,12 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { toast } from "sonner";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 
+import { CATEGORIES, CategoryDashboard } from "@/components/studio/category-dashboard";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { SitePreview } from "@/components/site-preview";
-import { getProject, saveProject } from "@/lib/api";
-import { backend } from "@/lib/backend";
-import { cleanPlan, type SitePlan } from "@/lib/site-plan";
+import { WebsiteBuilder } from "@/components/studio/website-builder";
+import { getProject } from "@/lib/api";
+import type { SitePlan } from "@/lib/site-plan";
+import { emptyRequest, requestFromBrief, type WebsiteRequest } from "@/lib/website-request";
 
 export const Route = createFileRoute("/_authenticated/studio")({
   validateSearch: (search: Record<string, unknown>): { project?: string } =>
@@ -16,7 +14,7 @@ export const Route = createFileRoute("/_authenticated/studio")({
   head: () => ({
     meta: [
       { title: "Studio — Forge AI" },
-      { name: "description", content: "Describe your business and Forge AI drafts the sections and copy of its website." },
+      { name: "description", content: "Choose what to build, answer a short guided brief, and preview a website draft at every screen size before saving it." },
     ],
   }),
   component: StudioPage,
@@ -25,142 +23,82 @@ export const Route = createFileRoute("/_authenticated/studio")({
 function StudioPage() {
   const { project: projectId } = Route.useSearch();
   const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
-  const [errorText, setErrorText] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
-  const [name, setName] = useState("");
-  const [brief, setBrief] = useState("");
+  const [category, setCategory] = useState("website");
+  const [building, setBuilding] = useState(false);
+  const [request, setRequest] = useState<WebsiteRequest>(emptyRequest);
   const [plan, setPlan] = useState<SitePlan | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  const [loading, setLoading] = useState(false);
+  const [session, setSession] = useState(0);
 
   useEffect(() => {
     if (!projectId) return;
-    setLoadError(null);
+    if (projectId === savedId) return;
+    setLoadError(null); setLoading(true);
     getProject(projectId)
       .then((p) => {
         if (!p) { setLoadError("That project was not found in your account."); return; }
-        setName(p.name); setBrief(p.brief); setPlan(p.plan); setSavedId(p.id);
+        setRequest(p.plan.request ?? requestFromBrief(p.name, p.brief || p.plan.tagline || p.name));
+        setPlan(p.plan); setSavedId(p.id); setCategory("website"); setBuilding(true); setSession((n) => n + 1);
       })
-      .catch((e: Error) => setLoadError(e.message));
-  }, [projectId]);
+      .catch((e: Error) => setLoadError(e.message))
+      .finally(() => setLoading(false));
+  }, [projectId, savedId]);
 
-  const unreadable = false;
+  // Number keys 1–6 pick a category on the dashboard.
+  useEffect(() => {
+    if (building) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const n = Number(e.key);
+      if (n >= 1 && n <= CATEGORIES.length) setCategory(CATEGORIES[n - 1]!.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [building]);
 
-  async function generate(event?: FormEvent) {
-    event?.preventDefault();
-    setErrorText(null); setBusy(true);
-    const ctl = new AbortController(); abortRef.current = ctl;
-    try {
-      const { data } = await backend.auth.getSession();
-      const token = data.session?.access_token;
-      if (!token) throw new Error("Please sign in again to generate a draft.");
-      const res = await fetch("/api/ai/forge-site-plan", {
-        method: "POST", signal: ctl.signal,
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ name: name.trim(), brief: brief.trim() }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { plan?: unknown; error?: string };
-      if (!res.ok) throw new Error(body.error ?? "A draft could not be produced. Please try again.");
-      const next = cleanPlan(body.plan);
-      if (!next) throw new Error("The draft came back in a shape the preview cannot show. Please generate again.");
-      setPlan(next); setSavedId(null);
-    } catch (e) {
-      if (ctl.signal.aborted) return;
-      setErrorText(e instanceof Error ? e.message : "A draft could not be produced. Please try again.");
-    } finally {
-      setBusy(false);
-    }
+  function newProject() {
+    setRequest(emptyRequest()); setPlan(null); setSavedId(null); setBuilding(false); setSession((n) => n + 1);
+    if (projectId) void navigate({ to: "/studio", search: {}, replace: true });
   }
-
-  async function save() {
-    if (!plan) return;
-    setSaving(true);
-    try {
-      const saved = await saveProject({ name: name.trim() || plan.businessName, brief: brief.trim(), plan });
-      setSavedId(saved.id);
-      toast.success("Draft saved to your projects");
-      void navigate({ to: "/studio", search: { project: saved.id }, replace: true });
-    } catch (e) {
-      toast.error("Could not save: " + (e instanceof Error ? e.message : "try again"));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const canGenerate = hydrated && !busy && name.trim().length > 0 && brief.trim().length >= 10;
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-5 py-8">
-      <h1 className="text-3xl font-bold">Studio</h1>
-      <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-        Describe your business and what the site must include. Forge AI drafts its sections and copy, and shows a preview. Drafts stay private to your account.
-      </p>
-      {loadError && <p className="mt-4 text-sm text-destructive" role="alert">{loadError}</p>}
-
-      <div className="mt-6 grid gap-8 lg:grid-cols-[360px_1fr]">
-        <form onSubmit={generate} className="space-y-4 self-start rounded-2xl border border-border bg-card/80 p-5">
-          <div className="space-y-1.5">
-            <Label htmlFor="biz">Business name</Label>
-            <Input id="biz" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="Maple Street Bakery" />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="brief">Your brief</Label>
-            <textarea
-              id="brief" rows={8} maxLength={1700} value={brief} onChange={(e) => setBrief(e.target.value)}
-              placeholder="What you do, who it is for, sections you want, hours or days closed, anything the site must say or avoid."
-              className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-            />
-            <p className="text-xs text-muted-foreground">Contact details are never invented: the draft only uses what you write here.</p>
-          </div>
-          <div className="flex gap-2">
-            <Button type="submit" variant="forge" disabled={!canGenerate}>{busy ? "Generating…" : plan ? "Generate again" : "Generate site draft"}</Button>
-            {busy && <Button type="button" variant="outline" onClick={() => abortRef.current?.abort()}>Stop</Button>}
-          </div>
-        </form>
-
+    <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:py-12">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          {errorText && (
-            <div className="rounded-xl border border-border p-4" role="alert">
-              <p className="text-sm text-destructive">{errorText}</p>
-              <Button className="mt-3" variant="outline" size="sm" onClick={() => void generate()}>Try again</Button>
-            </div>
-          )}
-          {unreadable && (
-            <div className="rounded-xl border border-border p-4" role="alert">
-              <p className="text-sm">The draft came back in a shape the preview cannot show. Please generate again.</p>
-              <Button className="mt-3" variant="outline" size="sm" onClick={() => void generate()}>Generate again</Button>
-            </div>
-          )}
-          {busy && (
-            <div className="rounded-xl border border-border p-4 text-sm text-muted-foreground" role="status">
-              Drafting your site plan…
-              
-            </div>
-          )}
-          {plan && !busy && (
-            <div>
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-semibold">Preview</h2>
-                {savedId ? (
-                  <span className="text-sm text-muted-foreground">Saved as a draft · <Link to="/projects" className="underline">see projects</Link></span>
-                ) : (
-                  <Button variant="forge" size="sm" onClick={() => void save()} disabled={saving}>{saving ? "Saving…" : "Save draft"}</Button>
-                )}
-              </div>
-              <SitePreview plan={plan} />
-              <p className="mt-3 text-xs text-muted-foreground">Draft only. Nothing is published.</p>
-            </div>
-          )}
-          {!plan && !busy && !errorText && !unreadable && (
-            <div className="rounded-xl border border-dashed border-border p-10 text-center text-sm text-muted-foreground">
-              Your site preview will appear here.
-            </div>
-          )}
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Studio</p>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{building ? "Website Builder" : "What would you like to build today?"}</h1>
+          <p className="mt-2 max-w-prose text-sm text-muted-foreground">
+            {building
+              ? "Answer a short brief, review it, then preview and save a private draft. Nothing is published."
+              : "Pick a category to see what it makes. Website Builder walks you through a guided brief so the draft fits your business."}
+          </p>
         </div>
+        {building && (
+          <Button type="button" variant="outline" onClick={newProject} className="self-start sm:self-auto">
+            Start a new project
+          </Button>
+        )}
+      </div>
+      {loadError && <p className="mt-4 text-sm text-destructive" role="alert">{loadError}</p>}
+      {loading && <p className="mt-4 text-sm text-muted-foreground" role="status">Opening your draft…</p>}
+
+      <div className="mt-8">
+        {!building ? (
+          <CategoryDashboard selected={category} onSelect={setCategory} onStart={() => setBuilding(true)} />
+        ) : (
+          <WebsiteBuilder
+            key={session}
+            request={request} setRequest={setRequest}
+            plan={plan} setPlan={setPlan}
+            savedId={savedId}
+            onSaved={(id) => { setSavedId(id); void navigate({ to: "/studio", search: { project: id }, replace: true }); }}
+            onBack={() => setBuilding(false)}
+          />
+        )}
       </div>
     </div>
   );

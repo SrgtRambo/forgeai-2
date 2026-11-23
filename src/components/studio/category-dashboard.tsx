@@ -1,0 +1,78 @@
+import { BarChart3, Blocks, Globe, Megaphone, Sheet, Workflow, ArrowRight, Check } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+
+export interface Category { id: string; name: string; icon: LucideIcon; text: string; examples: string[]; available: boolean }
+
+export const CATEGORIES: Category[] = [
+  { id: "website", name: "Website Builder", icon: Globe, available: true,
+    text: "Professional business websites, landing pages, portfolios and multi-page service sites.", examples: ["Service business site", "Portfolio", "Landing page"] },
+  { id: "software", name: "Custom Software & Applications", icon: Blocks, available: false,
+    text: "Business applications such as CRMs, inventory, scheduling and customer portals.", examples: ["CRM", "Job tracker", "Customer portal"] },
+  { id: "spreadsheet", name: "Spreadsheet Builder", icon: Sheet, available: false,
+    text: "Excel workbooks with formulas, dashboards, charts and data validation.", examples: ["Budget workbook", "Stock tracker", "Quote calculator"] },
+  { id: "social", name: "Social Media Studio", icon: Megaphone, available: false,
+    text: "Strategies, content calendars, captions and post concepts for your brand.", examples: ["30-day calendar", "Caption kit", "Content pillars"] },
+  { id: "workflow", name: "Workflow Automation", icon: Workflow, available: false,
+    text: "Business workflows with triggers, conditions, actions and failure handling.", examples: ["Lead follow-up", "Order handling", "Onboarding"] },
+  { id: "dashboards", name: "Business Dashboards", icon: BarChart3, available: false,
+    text: "Reporting dashboards, KPI trackers and operational overviews.", examples: ["Sales KPIs", "Ops overview", "Marketing report"] },
+];
+
+export function CategoryDashboard({ selected, onSelect, onStart }: { selected: string; onSelect: (id: string) => void; onStart: () => void }) {
+  const current = CATEGORIES.find((c) => c.id === selected);
+  return (
+    <div>
+      <ToggleGroup
+        type="single"
+        value={selected}
+        onValueChange={(v) => v && onSelect(v)}
+        aria-label="What would you like to build?"
+        className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-3"
+      >
+        {CATEGORIES.map((c, i) => (
+          <ToggleGroupItem
+            key={c.id}
+            value={c.id}
+            onDoubleClick={() => c.available && onStart()}
+            onKeyDown={(e) => { if (e.key === "Enter" && c.available && selected === c.id) { e.preventDefault(); onStart(); } }}
+            className="group relative flex h-auto flex-col items-start justify-start gap-0 whitespace-normal rounded-2xl border border-border bg-card/70 p-5 text-left transition-all hover:border-primary/50 hover:bg-card data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:shadow-glow"
+          >
+            <div className="flex w-full items-start justify-between gap-3">
+              <span className="flex size-11 items-center justify-center rounded-xl bg-primary/15 text-primary ring-1 ring-primary/25">
+                <c.icon className="!size-5" aria-hidden />
+              </span>
+              <span className="flex items-center gap-2">
+                {c.available ? <Badge className="bg-success/15 text-success hover:bg-success/15">Ready</Badge> : <Badge variant="outline" className="text-muted-foreground">Coming later</Badge>}
+                <kbd className="hidden rounded border border-border px-1.5 text-[11px] text-muted-foreground sm:inline">{i + 1}</kbd>
+              </span>
+            </div>
+            <span className="mt-4 text-base font-semibold text-foreground">{c.name}</span>
+            <span className="mt-1.5 text-sm font-normal leading-relaxed text-muted-foreground">{c.text}</span>
+            <span className="mt-4 flex flex-wrap gap-1.5 pr-8">
+              {c.examples.map((e) => <span key={e} className="rounded-full bg-muted px-2.5 py-1 text-xs font-normal text-muted-foreground">{e}</span>)}
+            </span>
+            <span className="absolute right-4 bottom-4 hidden size-6 items-center justify-center rounded-full bg-primary text-primary-foreground group-data-[state=on]:flex">
+              <Check className="!size-3.5" aria-hidden />
+            </span>
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+
+      <div className="mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-card/60 p-5 sm:flex-row sm:items-center sm:justify-between" aria-live="polite">
+        {current?.available ? (
+          <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{current.name}</span> selected. A guided brief in four short steps, then a draft you can preview at phone, tablet and desktop widths and save.</p>
+        ) : current ? (
+          <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{current.name}</span> is not available yet, so nothing is generated for it. Website Builder is ready today.</p>
+        ) : (
+          <p className="text-sm text-muted-foreground">Choose a category to begin. Use the arrow keys to move between cards, Space to select, Enter to start.</p>
+        )}
+        <Button variant="forge" size="lg" className="shrink-0" disabled={!current?.available} onClick={onStart}>
+          Start building <ArrowRight aria-hidden />
+        </Button>
+      </div>
+    </div>
+  );
+}
