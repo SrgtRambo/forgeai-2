@@ -58,7 +58,7 @@ export function Hero() {
       <div className="mx-auto flex max-w-4xl flex-col items-center px-5 pb-24 pt-20 text-center md:pb-32 md:pt-32">
         <span className="animate-rise mb-6 inline-flex items-center gap-2 rounded-full border border-border bg-surface/60 px-3 py-1 text-xs text-muted-foreground">
           <Sparkles className="h-3.5 w-3.5 text-primary-glow" />
-          AI website generation for small businesses
+          AI software generation for small businesses
         </span>
         <h1 className="animate-rise text-4xl font-bold leading-[1.05] tracking-tight text-foreground [animation-delay:80ms] sm:text-5xl md:text-7xl">
           Your business, improved in <span className="text-accent-gradient">60 seconds</span>
