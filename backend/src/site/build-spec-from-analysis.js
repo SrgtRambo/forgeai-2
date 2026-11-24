@@ -1,37 +1,27 @@
 // Builds a valid site spec from a business analysis object.
 // Used by tests and by the mock model in the analyzer pipeline.
 
-import { defaultPresetFor, hasBrandColors, presetDesign } from "./design/presets.js";
-import { derivePalette } from "./design/palette.js";
+import { defaultPresetFor } from "./design/presets.js";
 
 /**
- * The spec's design. Presets rule by default: only colors the customer
- * actually supplied (analysis.brandColors, a role-keyed object) become the
- * palette, repaired for contrast by derivePalette. A palette the model
- * merely proposed is ignored — that is how sites ended up default-blue.
+ * The spec's design: the analysis palette when the model supplied one,
+ * otherwise the business type's preset design. (The stricter preset-first
+ * rule was rolled back on 2026-11-24 — Studio generations started failing
+ * right after it landed; see the commit message.)
  */
 function buildDesign(analysis, preset) {
-  if (hasBrandColors(analysis.brandColors) && !Array.isArray(analysis.brandColors)) {
-    const derived = derivePalette(analysis.brandColors);
-    if (derived) {
-      return {
-        palette: {
-          bg: derived.bg,
-          surface: derived.surface,
-          ink: derived.ink,
-          muted: derived.muted,
-          brand: derived.brand,
-          accent: derived.accent,
-        },
-        fonts: analysis.fonts || preset.fonts,
-        radius: analysis.radius || preset.radius,
-        density: analysis.density || preset.density,
-        motion: "subtle",
-        imageStyle: analysis.imageStyle || preset.imageStyle,
-      };
-    }
-  }
-  return presetDesign(preset);
+  const p = analysis.palette;
+  return {
+    palette:
+      p && p.bg
+        ? { bg: p.bg, surface: p.surface, ink: p.ink, muted: p.muted, brand: p.brand, accent: p.accent }
+        : { ...preset.palette },
+    fonts: analysis.fonts || preset.fonts,
+    radius: analysis.radius || preset.radius,
+    density: analysis.density || preset.density,
+    motion: "subtle",
+    imageStyle: analysis.imageStyle || preset.imageStyle,
+  };
 }
 
 export function buildSpecFromAnalysis(analysis) {

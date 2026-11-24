@@ -45,7 +45,6 @@ test("pipeline falls back to a deterministic spec when Step B never validates", 
     primaryAction: "book",
     tone: ["professional", "clear"],
     needs: { team: false, pricing: false, gallery: false, booking: true, testimonials: false, stats: false, faq: false, process: false },
-    palette: { bg: "#1e3a8a", surface: "#1d4ed8", ink: "#ffffff", muted: "#bfdbfe", brand: "#2563eb", accent: "#60a5fa", rationale: "model blue" },
     unknowns: [],
     imageSlots: [],
   };
