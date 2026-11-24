@@ -22,7 +22,7 @@ export function loadConfig() {
     storageBucket: read("STORAGE_BUCKET", "projects"),
     jobConcurrency: Math.max(1, Number(read("JOB_CONCURRENCY", "2")) || 2),
     allowFreeGeneration: read("ALLOW_FREE_GENERATION", "false") === "true",
-    analysisDailyLimit: Math.max(1, Number(read("ANALYSIS_DAILY_LIMIT", "5")) || 5),
+    analysisDailyLimit: Math.max(1, Number(read("ANALYSIS_DAILY_LIMIT", "50")) || 50),
     models: {
       standard: read("MODEL_STANDARD", "google/gemini-2.5-flash"),
       pro: read("MODEL_PRO", "anthropic/claude-sonnet-4.5"),
