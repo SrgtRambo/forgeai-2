@@ -9,6 +9,7 @@ import path from "node:path";
 import os from "node:os";
 
 const require = createRequire(import.meta.url);
+import { loadAxeSource, runAxeOnPage } from "./axe.js";
 
 let playwright;
 try {
@@ -100,6 +101,8 @@ export async function runQA({
     return { passed: false, report, screenshots: [], tmpDir };
   }
 
+  const axeSource = loadAxeSource();
+
   const { server, port, url } = await serveStatic(tmpDir);
   const browser = await playwright.chromium.launch({ headless: true });
 
@@ -114,6 +117,8 @@ export async function runQA({
         bannedText: [],
         overflow: false,
       };
+
+      let axeDone = false;
 
       for (const vp of VIEWPORTS) {
         const page = await browser.newPage();
@@ -148,6 +153,18 @@ export async function runQA({
         const visibleText = await page.evaluate(() => document.body.innerText || "");
         const bannedMatches = [...visibleText.matchAll(BANNED_PATTERNS_GLOBAL)].map((m) => m[0]);
         if (bannedMatches.length) pageResult.bannedText.push(...bannedMatches);
+
+        // Axe accessibility — once per page, on the first viewport.
+        // Violations land in pageResult.axeViolations, which the gate
+        // below already treats as needs-review.
+        if (!axeDone && axeSource) {
+          axeDone = true;
+          try {
+            pageResult.axeViolations.push(...(await runAxeOnPage(page, axeSource)));
+          } catch (err) {
+            pageResult.axeError = err.message;
+          }
+        }
 
         await page.close();
       }

@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  normalizeDomain,
+  isValidDomain,
   siteFileKey,
   contentTypeFor,
   publishedPathCandidates,
@@ -42,4 +44,21 @@ test("contentTypeFor covers the built file set", () => {
   assert.equal(contentTypeFor("js/app.js"), "text/javascript; charset=utf-8");
   assert.equal(contentTypeFor("photo.webp"), "image/webp");
   assert.equal(contentTypeFor("mystery.bin"), "application/octet-stream");
+});
+
+test("normalizeDomain strips scheme, path, port, trailing dot", () => {
+  assert.equal(normalizeDomain("https://www.Example.com/"), "www.example.com");
+  assert.equal(normalizeDomain("example.com:8080"), "example.com");
+  assert.equal(normalizeDomain("SHOP.example.com."), "shop.example.com");
+  assert.equal(normalizeDomain(""), "");
+});
+
+test("isValidDomain accepts real domains and rejects junk", () => {
+  assert.equal(isValidDomain("www.example.com"), true);
+  assert.equal(isValidDomain("shop.my-bakery.co"), true);
+  assert.equal(isValidDomain("localhost"), false);
+  assert.equal(isValidDomain("192.168.0.1"), false);
+  assert.equal(isValidDomain("-bad.com"), false);
+  assert.equal(isValidDomain("bad_domain.com"), false);
+  assert.equal(isValidDomain("example.c"), false);
 });

@@ -56,3 +56,20 @@ export async function persistBuiltFiles({ storagePut, briefId, files }) {
   }
   return entries.length;
 }
+
+// --- Custom domains -------------------------------------------------
+
+export function normalizeDomain(input) {
+  let d = String(input || "").trim().toLowerCase();
+  d = d.replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/:\d+$/, "").replace(/\.$/, "");
+  return d;
+}
+
+export function isValidDomain(domain) {
+  if (!domain || domain.length > 253) return false;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(domain)) return false;
+  const labels = String(domain).split(".");
+  if (labels.length < 2) return false;
+  const labelOk = (l) => /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(l) && l.length <= 63;
+  return labels.every(labelOk) && /^[a-z]{2,}$/.test(labels[labels.length - 1]);
+}
