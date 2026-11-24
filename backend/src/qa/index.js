@@ -210,10 +210,15 @@ export async function runQA({
 }
 
 /** Run the vision critic on screenshots. */
-async function runCritic({ chat, model, screenshots }) {
+export async function runCritic({ chat, model, screenshots }) {
+  // Screenshots are PNG file paths on disk; the chat client passes messages
+  // verbatim to an OpenAI-compatible endpoint, so encode each shot as a
+  // base64 data URL in the standard image_url part format. The previous
+  // { type: "image", image: { path } } shape is not a real API format and
+  // the provider rejected it, so the critic could never succeed.
   const imageParts = screenshots.map((s) => ({
-    type: "image",
-    image: { path: s },
+    type: "image_url",
+    image_url: { url: `data:image/png;base64,${fs.readFileSync(s).toString("base64")}` },
   }));
 
   const response = await chat({

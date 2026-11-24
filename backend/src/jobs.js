@@ -130,7 +130,7 @@ export function createJobRunner({ db, config, chat, log = console }) {
 
       const { files } = await buildSite(spec, images, { baseUrl: config.baseUrl });
 
-      const qaResult = await runQA({ files, chat, model: config.models.standard });
+      const qaResult = await runQA({ files, chat, modelCritic: config.modelCritic });
       const qaReportKey = `briefs/${briefId}/qa-report.json`;
       await storagePut(qaReportKey, Buffer.from(JSON.stringify(qaResult.report, null, 2)), "application/json");
 

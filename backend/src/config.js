@@ -33,7 +33,7 @@ export function loadConfig() {
     modelAnalysis: read("MODEL_ANALYSIS", read("MODEL_STANDARD", "google/gemini-2.5-flash")),
     modelSpec: read("MODEL_SPEC", read("MODEL_STANDARD", "google/gemini-2.5-flash")),
     modelCopy: read("MODEL_COPY", read("MODEL_STANDARD", "google/gemini-2.5-flash")),
-    modelCritic: read("MODEL_CRITIC", ""),
+    modelCritic: read("MODEL_CRITIC", read("MODEL_STANDARD", "google/gemini-2.5-flash")),
   };
   config.paymentsEnabled = Boolean(config.stripeSecretKey && config.stripeWebhookSecret);
   config.aiConfigured = Boolean(
