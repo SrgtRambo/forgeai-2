@@ -82,6 +82,7 @@ export function buildSpecFromAnalysis(analysis) {
   ];
 
   const team = [];
+  const galleryImageIds = new Set();
   let sectionIndex = 3;
   if (analysis.needs?.team) {
     team.push({ name: "Founder", role: "Owner", bio: "", photoImageId: null });
@@ -116,6 +117,24 @@ export function buildSpecFromAnalysis(analysis) {
       variant: "categories-tabs",
       content: { heading: "Menu", body: "Our dishes." },
     });
+  }
+
+  if (analysis.needs?.gallery) {
+    const gallerySlots = (Array.isArray(analysis.imageSlots) ? analysis.imageSlots : [])
+      .filter((slot) => slot.slot && slot.slot.includes("gallery"))
+      .slice(0, 6);
+    if (gallerySlots.length) {
+      for (const slot of gallerySlots) galleryImageIds.add(slot.id);
+      pages[0].sections.splice(pages[0].sections.length - 1, 0, {
+        type: "gallery",
+        variant: "carousel",
+        content: {
+          heading: "Our work",
+          body: "",
+          items: gallerySlots.map((slot) => ({ imageId: slot.id, alt: slot.alt || "", caption: "" })),
+        },
+      });
+    }
   }
 
   if (analysis.needs?.testimonials) {
@@ -158,7 +177,7 @@ export function buildSpecFromAnalysis(analysis) {
     nav: [{ label: "Home", href: "/" }],
     pages,
     images: (Array.isArray(analysis.imageSlots) ? analysis.imageSlots : [])
-      .filter((slot) => referencedIds.has(slot.id))
+      .filter((slot) => referencedIds.has(slot.id) || galleryImageIds.has(slot.id))
       .map((slot) => ({
         ...slot,
         source: "stock",

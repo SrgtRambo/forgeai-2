@@ -13,6 +13,16 @@ function sectionId(content) {
   return `stats-${esc((content.sectionId || "stats").toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`;
 }
 
+function countAttrs(item) {
+  const raw = String(item.value || item.number || "").trim();
+  const m = raw.match(/^([\d,]+(?:\.\d+)?)(.*)$/);
+  if (!m) return "";
+  const num = m[1].replace(/,/g, "");
+  if (!num || Number.isNaN(Number(num))) return "";
+  const decimals = (m[1].split(".")[1] || "").length;
+  return ` data-count="${num}" data-decimals="${decimals}" data-suffix="${esc(m[2] || "")}"`;
+}
+
 export const type = "stats";
 export const variants = {
   row: {
@@ -30,7 +40,7 @@ export const variants = {
               .map(
                 (item) => `
               <div class="stat-item">
-                <div class="stat-value">${esc(item.value || item.number || "")}</div>
+                <div class="stat-value"${countAttrs(item)}>${esc(item.value || item.number || "")}</div>
                 <div class="stat-label">${esc(item.label || "")}</div>
               </div>
             `,
@@ -65,7 +75,7 @@ export const variants = {
               .map(
                 (item) => `
               <div class="stat-item">
-                <div class="stat-value">${esc(item.value || item.number || "")}</div>
+                <div class="stat-value"${countAttrs(item)}>${esc(item.value || item.number || "")}</div>
                 <div class="stat-label">${esc(item.label || "")}</div>
               </div>
             `,

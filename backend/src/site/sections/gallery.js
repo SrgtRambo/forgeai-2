@@ -56,6 +56,38 @@ export const variants = {
       @media (min-width:700px) { .gallery-masonry { column-count:3; } }
     `,
   },
+  carousel: {
+    render(ctx) {
+      const { content, images, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "Gallery");
+      const items = Array.isArray(content.items) ? content.items : [];
+      const id = sectionId(content);
+      return `
+        <section class="gallery carousel" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          <h2 id="${id}-heading">${heading}</h2>
+          <div class="gallery-carousel">
+            ${items
+              .map((item) => {
+                const url = imgUrl(ctx, item.imageId);
+                const alt = esc(item.alt || "");
+                return `<figure class="gallery-slide"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async"><figcaption>${esc(item.caption || "")}</figcaption>${itemCredit(ctx, item.imageId)}</figure>`;
+              })
+              .join("")}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .gallery.carousel { padding:calc(var(--space-unit) * 3) 0; background:var(--bg); color:var(--ink); }
+      .gallery.carousel > * { max-width:1120px; margin:0 auto; padding:0 var(--space-unit); }
+      .gallery-carousel { display:flex; gap:calc(var(--space-unit) * 1); overflow-x:auto; scroll-snap-type:x mandatory; padding-bottom:calc(var(--space-unit) * 0.5); }
+      .gallery-slide { flex:0 0 78%; scroll-snap-align:start; margin:0; }
+      .gallery-slide img { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; border-radius:var(--radius); background:var(--surface); }
+      .gallery-slide figcaption { font-family:var(--font-body); margin:calc(var(--space-unit) * 0.5) 0 0; font-size:clamp(0.85rem,1vw + 0.25rem,0.95rem); color:var(--muted); }
+      @media (min-width:700px) { .gallery-slide { flex-basis:46%; } }
+      @media (min-width:1024px) { .gallery-slide { flex-basis:31%; } }
+    `,
+  },
   grid: {
     render(ctx) {
       const { content, images, density, radius: rad } = ctx;

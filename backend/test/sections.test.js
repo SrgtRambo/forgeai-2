@@ -18,6 +18,8 @@ import { variants as contactVariants } from "../src/site/sections/contact.js";
 import { variants as bookingVariants } from "../src/site/sections/booking.js";
 import { variants as ctaVariants } from "../src/site/sections/cta.js";
 import { variants as footerVariants } from "../src/site/sections/footer.js";
+import { variants as beforeAfterVariants } from "../src/site/sections/before-after.js";
+import { variants as proofVariants } from "../src/site/sections/proof.js";
 
 const VARIANTS = {
   nav: navVariants,
@@ -36,6 +38,8 @@ const VARIANTS = {
   booking: bookingVariants,
   cta: ctaVariants,
   footer: footerVariants,
+  "before-after": beforeAfterVariants,
+  proof: proofVariants,
 };
 
 const CTX = {
@@ -248,4 +252,46 @@ test("feature bento: renders items with a large first cell", () => {
 test("feature bento: no items renders empty string", () => {
   const html = featureVariants.bento.render({ ...CTX, content: { heading: "Only a heading" } });
   assert.equal(html, "");
+});
+
+test("before-after slider renders both photos and the range control", () => {
+  const html = beforeAfterVariants.slider.render(CTX);
+  assert.ok(html.includes("ba-range"), "slider has a range input");
+  assert.ok(html.includes("ba-after"), "slider has the clipped after layer");
+  assert.ok(isWellFormed(html), "slider html is well-formed");
+});
+
+test("proof strip renders supplied names and nothing when empty", () => {
+  const html = proofVariants.strip.render(CTX);
+  assert.ok(html.includes("Item one"), "strip renders item names");
+  const empty = proofVariants.strip.render({ ...CTX, content: { ...CTX.content, items: [] } });
+  assert.equal(empty, "");
+});
+
+test("testimonials rating renders five stars per quote", () => {
+  const html = testimonialsVariants.rating.render(CTX);
+  assert.equal((html.match(/<svg/g) || []).length, 5, "one quote, five stars");
+  assert.ok(isWellFormed(html), "rating html is well-formed");
+});
+
+test("gallery carousel renders slides", () => {
+  const html = galleryVariants.carousel.render(CTX);
+  assert.ok(html.includes("gallery-slide"), "carousel renders slides");
+  assert.ok(isWellFormed(html), "carousel html is well-formed");
+});
+
+test("hero centered renders an h1 without an image requirement", () => {
+  const html = heroVariants.centered.render(CTX);
+  assert.equal(h1Count(html), 1, "centered hero has exactly one h1");
+});
+
+test("stats values carry count-up data for numeric values", () => {
+  const ctx = {
+    ...CTX,
+    content: { heading: "Numbers", items: [{ value: "1,200+", label: "Jobs" }, { value: "Five", label: "Stars" }] },
+  };
+  const html = statsVariants.row.render(ctx);
+  assert.ok(html.includes('data-count="1200"'), "numeric value gets data-count");
+  assert.ok(html.includes('data-suffix="+"'), "suffix is preserved");
+  assert.ok(!html.includes('data-count="Five"'), "non-numeric value gets no data-count");
 });

@@ -20,6 +20,32 @@ function imageCredit(ctx, id) {
 
 export const type = "hero";
 export const variants = {
+  centered: {
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "Your business, online.");
+      const body = esc(content.body || "");
+      const imageId = content.imageId || "";
+      const url = imgUrl(ctx, imageId);
+      const alt = esc(content.imageAlt || "");
+      const hasImage = Boolean(url && alt);
+      return `
+        <section class="hero centered" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="hero-heading">
+          <h1 id="hero-heading">${heading}</h1>
+          ${body ? `<p class="hero-body">${body}</p>` : ""}
+          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+        </section>
+      `;
+    },
+    css: `
+      .hero.centered { padding:calc(var(--space-unit) * 4) 0 calc(var(--space-unit) * 3); text-align:center; color:var(--ink); background:radial-gradient(ellipse 70% 55% at 50% -5%, color-mix(in srgb, var(--brand) 22%, transparent), transparent 70%), var(--bg); }
+      .hero.centered > * { max-width:880px; margin:0 auto; padding:0 var(--space-unit); }
+      .hero.centered h1 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 1.25); font-size:clamp(2.6rem,6vw,5rem); line-height:1.05; color:var(--ink); }
+      .hero.centered .hero-body { margin:0 auto calc(var(--space-unit) * 2); max-width:56ch; }
+      .hero.centered .hero-image { margin-top:calc(var(--space-unit) * 2); border-radius:var(--radius); overflow:hidden; background:var(--surface); }
+      .hero.centered .hero-image img { width:100%; height:auto; display:block; border-radius:var(--radius); }
+    `,
+  },
   "split-image": {
     render(ctx) {
       const { content, palette, density, radius: rad, motion } = ctx;

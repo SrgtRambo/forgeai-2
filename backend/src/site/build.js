@@ -223,6 +223,39 @@ function buildJs(spec) {
     });
   }
 
+  // Before/after sliders: the range input drives the reveal clip.
+  document.querySelectorAll('.ba-range').forEach((input) => {
+    const wrap = input.closest('.ba-wrap');
+    if (!wrap) return;
+    const update = () => wrap.style.setProperty('--pos', input.value + '%');
+    input.addEventListener('input', update);
+    update();
+  });
+
+  // Animated stat counters (respects reduced motion; final value is in the HTML).
+  const counters = document.querySelectorAll('[data-count]');
+  if (counters.length && 'IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const counterObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const el = entry.target;
+        counterObserver.unobserve(el);
+        const target = parseFloat(el.getAttribute('data-count'));
+        const decimals = parseInt(el.getAttribute('data-decimals') || '0', 10);
+        const suffix = el.getAttribute('data-suffix') || '';
+        const start = performance.now();
+        const tick = (now) => {
+          const p = Math.min((now - start) / 1200, 1);
+          const eased = 1 - Math.pow(1 - p, 3);
+          el.textContent = (target * eased).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }) + suffix;
+          if (p < 1) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+    }, { threshold: 0.4 });
+    counters.forEach((el) => counterObserver.observe(el));
+  }
+
   // FAQ accordion
   document.querySelectorAll('.faq-question').forEach((button) => {
     button.addEventListener('click', () => {

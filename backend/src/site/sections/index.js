@@ -14,6 +14,8 @@ export { type as faqType, variants as faqVariants } from "./faq.js";
 export { type as contactType, variants as contactVariants } from "./contact.js";
 export { type as bookingType, variants as bookingVariants } from "./booking.js";
 export { type as ctaType, variants as ctaVariants } from "./cta.js";
+export { type as beforeAfterType, variants as beforeAfterVariants } from "./before-after.js";
+export { type as proofType, variants as proofVariants } from "./proof.js";
 export { type as footerType, variants as footerVariants } from "./footer.js";
 
 import * as nav from "./nav.js";
@@ -31,6 +33,8 @@ import * as faq from "./faq.js";
 import * as contact from "./contact.js";
 import * as booking from "./booking.js";
 import * as cta from "./cta.js";
+import * as beforeAfter from "./before-after.js";
+import * as proof from "./proof.js";
 import * as footer from "./footer.js";
 
 export const SECTION_MODULES = [
@@ -49,5 +53,7 @@ export const SECTION_MODULES = [
   { type: "contact", variants: contact.variants },
   { type: "booking", variants: booking.variants },
   { type: "cta", variants: cta.variants },
+  { type: "before-after", variants: beforeAfter.variants },
+  { type: "proof", variants: proof.variants },
   { type: "footer", variants: footer.variants },
 ];
