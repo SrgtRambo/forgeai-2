@@ -183,9 +183,11 @@ function buildCss(spec, usedSections) {
   lines.push(".form-message { min-height: 1.2em; }");
   lines.push(".success-message { font-weight: 600; color: var(--brand); }");
   lines.push(
-    ".btn { display: inline-block; background: var(--brand); color: #ffffff; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; }",
+    ".btn { display: inline-block; background: var(--brand); color: #ffffff; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; transition: filter 0.15s ease, transform 0.15s ease; }",
   );
   lines.push(".btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }");
+  lines.push(".btn:hover { filter: brightness(1.08); transform: translateY(-1px); }");
+  lines.push("::selection { background: var(--brand); color: #ffffff; }");
   lines.push(
     "@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }",
     "@media print { body { background: #fff; color: #000; } .nav-section, .nav-toggle { display: none; } a { text-decoration: underline; } }",
