@@ -21,6 +21,8 @@ import { put as storagePut, get as storageGet, remove as storageRemove } from ".
 import { requireUser } from "./infra/auth.js";
 import { createAnalyzer } from "./site/analyze.js";
 import { applyAspectChange, parseAspectInstruction } from "./site/revise.js";
+import { collectBriefImages } from "./site/brief-images.js";
+import { buildZip } from "./packager.js";
 import { buildSite } from "./site/build.js";
 import { enforcePresetDesign } from "./site/design/presets.js";
 import { validateByType, validateSocialKit, validateWorkflow, validateSpreadsheet } from "./qa/validator.js";
@@ -1347,6 +1349,43 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
       const spec = rows[0].spec;
       // Return spec and a flag indicating preview is available
       res.json({ briefId: req.params.id, spec, previewAvailable: true });
+    }),
+  );
+
+  // Download the built site as a ZIP — the transfer path. The customer
+  // can host these files anywhere (Netlify, Cloudflare Pages, their own
+  // host) with no Forge lock-in.
+  app.get(
+    "/api/site/briefs/:id/export.zip",
+    requireUser,
+    handle(async (req, res) => {
+      const rows = await db.query(
+        `select spec from site_briefs where id = $1 and user_id = $2`,
+        [req.params.id, req.user.id],
+      );
+      if (!rows[0]) return res.status(404).json({ error: "Brief not found." });
+      const spec = rows[0].spec;
+
+      const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
+      const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
+      const images = await collectBriefImages({
+        db,
+        briefId: req.params.id,
+        spec,
+        unsplash: unsplashProvider,
+        pexels: pexelsProvider,
+        storageGet,
+      });
+
+      const { files } = await buildSite(spec, images, { baseUrl: config.baseUrl });
+      const zip = await buildZip(spec.meta?.businessName || "website", files);
+
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${(spec.meta?.businessName || "website").replace(/[^a-z0-9]/gi, "_")}-site.zip"`,
+      );
+      res.send(zip);
     }),
   );
 
