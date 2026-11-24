@@ -39,6 +39,12 @@ export function buildSpecFromAnalysis(analysis) {
   const businessName = analysis.businessName || "Test Business";
   const primaryAction = analysis.primaryAction || "contact";
   const preset = defaultPresetFor({ businessType });
+  // The hero may only reference an image that actually exists in the
+  // analysis slots. Hardcoding "hero-1" produced specs that failed
+  // validation whenever the slots used different ids (or there were none).
+  const slots = Array.isArray(analysis.imageSlots) ? analysis.imageSlots : [];
+  const heroSlot = slots.find((s) => s.slot === "hero") || slots[0] || null;
+  const heroImageId = heroSlot ? heroSlot.id : null;
 
   const pages = [
     {
@@ -53,8 +59,7 @@ export function buildSpecFromAnalysis(analysis) {
           content: {
             heading: businessName,
             body: analysis.businessSummary || "Welcome.",
-            imageId: "hero-1",
-            imageAlt: "Hero image",
+            ...(heroImageId ? { imageId: heroImageId, imageAlt: heroSlot.alt || "Hero image" } : {}),
           },
         },
         {
@@ -150,7 +155,7 @@ export function buildSpecFromAnalysis(analysis) {
   }
 
   // Collect image ids referenced in the spec.
-  const referencedIds = new Set(["hero-1"]);
+  const referencedIds = new Set(heroImageId ? [heroImageId] : []);
   for (const member of team) {
     if (member.photoImageId) referencedIds.add(member.photoImageId);
   }

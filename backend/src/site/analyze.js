@@ -5,6 +5,7 @@
 import { createMultiProviderChat } from "../ai-client.js";
 import { validateSpec } from "./spec.js";
 import { enforcePresetDesign } from "./design/presets.js";
+import { buildSpecFromAnalysis } from "./build-spec-from-analysis.js";
 import { findBannedPhrase, scanBanned } from "./design/banned.js";
 import { SECTION_TYPES, sectionVariants } from "./catalog.js";
 import { extractJson } from "../text.js";
@@ -383,7 +384,18 @@ export function createAnalyzer({ chat, modelAnalysis, modelSpec, modelCopy }) {
     }
     const analysis = await stepA(input);
     if (input.brandColors) analysis.brandColors = input.brandColors;
-    const spec = await stepB(analysis, catalog);
+    // A model that cannot produce a valid spec must not sink the whole
+    // generation: fall back to building the spec deterministically from
+    // the analysis. The result is plainer, but it validates by
+    // construction and the customer still gets a draft.
+    let spec;
+    let usedFallback = false;
+    try {
+      spec = await stepB(analysis, catalog);
+    } catch (err) {
+      spec = buildSpecFromAnalysis(analysis);
+      usedFallback = true;
+    }
     // Copy repair pass over all section content.
     let copyFixes = 0;
     for (const page of spec.pages) {
@@ -400,11 +412,18 @@ export function createAnalyzer({ chat, modelAnalysis, modelSpec, modelCopy }) {
     // Re-validate after copy repairs.
     const final = validateSpec(spec);
     if (!final.ok) {
-      // Re-run step B once with the repaired content as a hint.
-      const repaired = await stepB(analysis, catalog);
-      return { analysis, spec: repaired, copyFixes };
+      // Re-run step B once with the repaired content as a hint; if the
+      // model fails again, the deterministic build is the last resort.
+      let repaired;
+      try {
+        repaired = await stepB(analysis, catalog);
+      } catch (err) {
+        repaired = buildSpecFromAnalysis(analysis);
+        usedFallback = true;
+      }
+      return { analysis, spec: repaired, copyFixes, usedFallback };
     }
-    return { analysis, spec, copyFixes };
+    return { analysis, spec, copyFixes, usedFallback };
   }
 
   return { stepA, stepB, stepC, run };
