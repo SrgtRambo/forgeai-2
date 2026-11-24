@@ -101,8 +101,14 @@ test("build-spec: a tech business with no design input gets the app-dashboard pr
   assert.equal(spec.design.fonts.mono, "jetbrains-mono");
 });
 
-test("build-spec: an analysis palette is kept, not replaced by a preset", () => {
-  const palette = { bg: "#101010", surface: "#1a1a1a", ink: "#f5f5f5", muted: "#aaaaaa", brand: "#ff5500", accent: "#00ccff" };
+test("build-spec: a model-proposed palette is NOT kept; the preset wins", () => {
+  const palette = { bg: "#1e3a8a", surface: "#1d4ed8", ink: "#ffffff", muted: "#bfdbfe", brand: "#2563eb", accent: "#60a5fa" };
   const spec = buildSpecFromAnalysis({ businessType: "restaurant", businessName: "Testaurant", palette });
-  assert.deepEqual(spec.design.palette, palette);
+  assert.deepEqual(spec.design.palette, DESIGN_PRESETS["warm-local"].palette);
+});
+
+test("build-spec: customer brand colors become the palette", () => {
+  const brandColors = { bg: "#101010", surface: "#1a1a1a", ink: "#f5f5f5", muted: "#aaaaaa", brand: "#ff5500", accent: "#00ccff" };
+  const spec = buildSpecFromAnalysis({ businessType: "restaurant", businessName: "Testaurant", brandColors });
+  assert.deepEqual(spec.design.palette, brandColors);
 });

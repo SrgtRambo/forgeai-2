@@ -1,7 +1,38 @@
 // Builds a valid site spec from a business analysis object.
 // Used by tests and by the mock model in the analyzer pipeline.
 
-import { defaultPresetFor } from "./design/presets.js";
+import { defaultPresetFor, hasBrandColors, presetDesign } from "./design/presets.js";
+import { derivePalette } from "./design/palette.js";
+
+/**
+ * The spec's design. Presets rule by default: only colors the customer
+ * actually supplied (analysis.brandColors, a role-keyed object) become the
+ * palette, repaired for contrast by derivePalette. A palette the model
+ * merely proposed is ignored — that is how sites ended up default-blue.
+ */
+function buildDesign(analysis, preset) {
+  if (hasBrandColors(analysis.brandColors) && !Array.isArray(analysis.brandColors)) {
+    const derived = derivePalette(analysis.brandColors);
+    if (derived) {
+      return {
+        palette: {
+          bg: derived.bg,
+          surface: derived.surface,
+          ink: derived.ink,
+          muted: derived.muted,
+          brand: derived.brand,
+          accent: derived.accent,
+        },
+        fonts: analysis.fonts || preset.fonts,
+        radius: analysis.radius || preset.radius,
+        density: analysis.density || preset.density,
+        motion: "subtle",
+        imageStyle: analysis.imageStyle || preset.imageStyle,
+      };
+    }
+  }
+  return presetDesign(preset);
+}
 
 export function buildSpecFromAnalysis(analysis) {
   const businessType = analysis.businessType || "service";
@@ -123,24 +154,7 @@ export function buildSpecFromAnalysis(analysis) {
       avoid: [],
     },
     unknowns: Array.isArray(analysis.unknowns) ? analysis.unknowns : [],
-    design: {
-      palette:
-        analysis.palette && analysis.palette.bg
-          ? {
-              bg: analysis.palette.bg,
-              surface: analysis.palette.surface,
-              ink: analysis.palette.ink,
-              muted: analysis.palette.muted,
-              brand: analysis.palette.brand,
-              accent: analysis.palette.accent,
-            }
-          : { ...preset.palette },
-      fonts: analysis.fonts || preset.fonts,
-      radius: analysis.radius || preset.radius,
-      density: analysis.density || preset.density,
-      motion: "subtle",
-      imageStyle: analysis.imageStyle || preset.imageStyle,
-    },
+    design: buildDesign(analysis, preset),
     nav: [{ label: "Home", href: "/" }],
     pages,
     images: (Array.isArray(analysis.imageSlots) ? analysis.imageSlots : [])

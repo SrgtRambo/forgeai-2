@@ -59,3 +59,35 @@ export function defaultPresetFor({ businessType, archetype } = {}) {
   if (businessType === "fitness" || businessType === "creative") return DESIGN_PRESETS["midnight-bold"];
   return DESIGN_PRESETS["warm-local"];
 }
+
+/** The design a preset contributes to a spec, as a fresh copy. */
+export function presetDesign(preset) {
+  return {
+    palette: { ...preset.palette },
+    fonts: { ...preset.fonts },
+    radius: preset.radius,
+    density: preset.density,
+    motion: preset.motion || "subtle",
+    imageStyle: preset.imageStyle,
+  };
+}
+
+/** True when the customer actually supplied brand colors of their own. */
+export function hasBrandColors(brandColors) {
+  if (!brandColors || typeof brandColors !== "object") return false;
+  if (Array.isArray(brandColors)) return brandColors.length > 0;
+  return Object.keys(brandColors).length > 0;
+}
+
+/**
+ * Presets rule by default. Unless the customer supplied brand colors, the
+ * spec's design is replaced with the business type's preset design, whatever
+ * the model proposed — a model-chosen palette is how generated sites end up
+ * default-blue. Returns the original spec when brand colors are present.
+ */
+export function enforcePresetDesign(spec, { businessType, brandColors } = {}) {
+  if (hasBrandColors(brandColors)) return spec;
+  if (!spec || typeof spec !== "object" || !spec.design) return spec;
+  const preset = defaultPresetFor({ businessType: businessType || spec.meta?.businessType });
+  return { ...spec, design: presetDesign(preset) };
+}

@@ -4,6 +4,7 @@
 
 import { createMultiProviderChat } from "../ai-client.js";
 import { validateSpec } from "./spec.js";
+import { enforcePresetDesign } from "./design/presets.js";
 import { findBannedPhrase, scanBanned } from "./design/banned.js";
 import { SECTION_TYPES, sectionVariants } from "./catalog.js";
 import { extractJson } from "../text.js";
@@ -309,7 +310,14 @@ export function createAnalyzer({ chat, modelAnalysis, modelSpec, modelCopy }) {
         continue;
       }
       const result = validateSpec(parsed);
-      if (result.ok) return parsed;
+      if (result.ok) {
+        // Presets rule by default: replace the model's design with the
+        // business type's preset unless the customer supplied brand colors.
+        return enforcePresetDesign(parsed, {
+          businessType: analysis.businessType,
+          brandColors: analysis.brandColors,
+        });
+      }
       lastError = new Error("Validation errors: " + result.errors.join("; "));
     }
     throw new AnalysisError(
@@ -371,6 +379,7 @@ export function createAnalyzer({ chat, modelAnalysis, modelSpec, modelCopy }) {
       catalog[type] = sectionVariants(type);
     }
     const analysis = await stepA(input);
+    if (input.brandColors) analysis.brandColors = input.brandColors;
     const spec = await stepB(analysis, catalog);
     // Copy repair pass over all section content.
     let copyFixes = 0;

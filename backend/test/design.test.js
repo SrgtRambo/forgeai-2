@@ -11,7 +11,7 @@ import {
 import { findBannedPhrase, isCleanCopy, scanBanned } from "../src/site/design/banned.js";
 import { isValidFontPairing, findFontPairing, FONT_PAIRING_IDS, isValidMonoFont } from "../src/site/design/fonts.js";
 import { rootVariables, radiusToken, spaceToken, radiusScale } from "../src/site/design/tokens.js";
-import { DESIGN_PRESETS, defaultPresetFor } from "../src/site/design/presets.js";
+import { DESIGN_PRESETS, defaultPresetFor, presetDesign, hasBrandColors, enforcePresetDesign } from "../src/site/design/presets.js";
 
 test("contrast ratio: black on white is 21:1", () => {
   const ratio = contrastRatio("#000000", "#ffffff");
@@ -283,4 +283,40 @@ test("isValidMonoFont: known ids only", () => {
   assert.equal(isValidMonoFont("jetbrains-mono"), true);
   assert.equal(isValidMonoFont("system-mono"), true);
   assert.equal(isValidMonoFont("comic-mono"), false);
+});
+
+test("enforcePresetDesign replaces a model palette with the type preset", () => {
+  const spec = {
+    meta: { businessType: "service" },
+    design: {
+      palette: { bg: "#1e3a8a", surface: "#1d4ed8", ink: "#ffffff", muted: "#bfdbfe", brand: "#2563eb", accent: "#60a5fa" },
+      fonts: { display: "geometric", body: "Outfit" },
+      radius: "sharp",
+      density: "compact",
+      motion: "none",
+      imageStyle: "bright",
+    },
+  };
+  const out = enforcePresetDesign(spec, { businessType: "service" });
+  assert.deepEqual(out.design, presetDesign(DESIGN_PRESETS["warm-local"]));
+});
+
+test("enforcePresetDesign keeps the design when brand colors were supplied", () => {
+  const spec = { meta: { businessType: "service" }, design: { palette: { brand: "#123456" } } };
+  const out = enforcePresetDesign(spec, {
+    businessType: "service",
+    brandColors: { brand: "#123456" },
+  });
+  assert.equal(out, spec);
+});
+
+test("presetDesign returns a copy and hasBrandColors reads the shapes", () => {
+  const d = presetDesign(DESIGN_PRESETS["warm-local"]);
+  d.palette.brand = "#000000";
+  assert.notEqual(DESIGN_PRESETS["warm-local"].palette.brand, "#000000");
+  assert.equal(hasBrandColors(null), false);
+  assert.equal(hasBrandColors({}), false);
+  assert.equal(hasBrandColors([]), false);
+  assert.equal(hasBrandColors({ brand: "#123456" }), true);
+  assert.equal(hasBrandColors(["#123456"]), true);
 });
