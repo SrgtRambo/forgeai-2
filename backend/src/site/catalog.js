@@ -14,6 +14,7 @@ export const SECTION_CATALOG = {
   gallery: ["masonry", "grid", "carousel"],
   "before-after": ["slider"],
   proof: ["strip"],
+  logos: ["marquee"],
   menu: ["categories-tabs", "two-column-list"],
   pricing: ["three-tier", "single-plan"],
   faq: ["accordion"],

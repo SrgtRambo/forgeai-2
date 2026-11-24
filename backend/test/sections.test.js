@@ -20,6 +20,7 @@ import { variants as ctaVariants } from "../src/site/sections/cta.js";
 import { variants as footerVariants } from "../src/site/sections/footer.js";
 import { variants as beforeAfterVariants } from "../src/site/sections/before-after.js";
 import { variants as proofVariants } from "../src/site/sections/proof.js";
+import { variants as logosVariants } from "../src/site/sections/logos.js";
 
 const VARIANTS = {
   nav: navVariants,
@@ -40,6 +41,7 @@ const VARIANTS = {
   footer: footerVariants,
   "before-after": beforeAfterVariants,
   proof: proofVariants,
+  logos: logosVariants,
 };
 
 const CTX = {
@@ -294,4 +296,14 @@ test("stats values carry count-up data for numeric values", () => {
   assert.ok(html.includes('data-count="1200"'), "numeric value gets data-count");
   assert.ok(html.includes('data-suffix="+"'), "suffix is preserved");
   assert.ok(!html.includes('data-count="Five"'), "non-numeric value gets no data-count");
+});
+
+test("logos marquee renders names twice for the loop and nothing when empty", () => {
+  const ctx = { ...CTX, content: { items: [{ name: "Acme Co" }, { name: "Globex", tagline: "Partner" }] } };
+  const html = logosVariants.marquee.render(ctx);
+  assert.ok(html.includes("logos-track"), "marquee track rendered");
+  assert.ok(html.includes('aria-hidden="true"'), "duplicate list is hidden from AT");
+  assert.equal(html.split("Acme Co").length - 1, 2, "each name renders twice for the seamless loop");
+  const empty = logosVariants.marquee.render({ ...CTX, content: { items: [] } });
+  assert.equal(empty, "");
 });
