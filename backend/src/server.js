@@ -21,6 +21,7 @@ import { put as storagePut, get as storageGet, remove as storageRemove } from ".
 import { requireUser } from "./infra/auth.js";
 import { createAnalyzer } from "./site/analyze.js";
 import { buildSite } from "./site/build.js";
+import { enforcePresetDesign } from "./site/design/presets.js";
 import { validateByType, validateSocialKit, validateWorkflow, validateSpreadsheet } from "./qa/validator.js";
 import { buildWorkbook, workbookToBuffer, createDefaultWorkbook } from "./spreadsheet.js";
 import { generateSpreadsheetSpec } from "./spreadsheet-ai.js";
@@ -273,7 +274,17 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
       });
 
       const input = { description, businessName, industry, location, brandColors };
-      const { analysis, spec } = await modelAnalyzer.run(input);
+      const { analysis, spec: modelSpec } = await modelAnalyzer.run(input);
+      // Presets rule here, at the route — not inside the analyzer. Unless
+      // the customer supplied brand colors, the model's design is replaced
+      // with the business type's preset before the brief is saved, so a
+      // model-chosen palette can't ship a default-blue site. Keeping this
+      // out of the analyzer matters: behavior changes inside the model
+      // path are what broke Studio generation on Nov 24.
+      const spec = enforcePresetDesign(modelSpec, {
+        businessType: modelSpec?.meta?.businessType,
+        brandColors,
+      });
 
       let briefId;
       const briefRows = await db.query(
