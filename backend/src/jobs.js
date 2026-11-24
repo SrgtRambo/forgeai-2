@@ -9,6 +9,7 @@ import { resolveAndDownload } from "./images/resolve.js";
 import { createUnsplashProvider } from "./images/unsplash.js";
 import { createPexelsProvider } from "./images/pexels.js";
 import { put as storagePut, get as storageGet } from "./infra/storage.js";
+import { persistBuiltFiles } from "./site/published.js";
 
 export function createJobRunner({ db, config, chat, log = console }) {
   const queue = [];
@@ -145,6 +146,12 @@ export function createJobRunner({ db, config, chat, log = console }) {
       }
 
       log.info?.(`[rebuild] brief ${briefId} QA status: ${qaResult.qaStatus}`);
+
+      // Persist the built files so published URLs can serve real HTML.
+      // A failed build never overwrites the last good copy.
+      if (qaResult.qaStatus !== "failed") {
+        await persistBuiltFiles({ storagePut, briefId, files });
+      }
     } catch (err) {
       log.error?.(`[rebuild] brief ${briefId} failed:`, err);
     }
