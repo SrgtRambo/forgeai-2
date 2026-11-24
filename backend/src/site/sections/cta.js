@@ -147,4 +147,37 @@ export const variants = {
       .cta-glass-card .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
     `,
   },
+  backdrop: {
+    // Blurred-photo backdrop, from Charles Liu's background list:
+    // the section's own photo, blurred and darkened behind the pitch —
+    // the glass CTA's backdrop generalized to a full section. Without
+    // a photo it falls back to the brand gradient.
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "Get started today");
+      const body = esc(content.body || "");
+      const imageId = content.imageId || "";
+      const url = imgUrl(ctx, imageId);
+      const id = sectionId(content);
+      return `
+        <section class="cta backdrop" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          ${url ? `<div class="cta-backdrop-bg"><img src="${esc(url)}" alt="" loading="lazy" decoding="async"></div>` : ""}
+          <div class="cta-inner backdrop-inner">
+            <h2 id="${id}-heading">${heading}</h2>
+            ${body ? `<p>${body}</p>` : ""}
+            ${content.buttonLabel ? `<a href="${esc(content.buttonHref || "#")}" class="btn">${esc(content.buttonLabel)}</a>` : ""}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .cta.backdrop { position:relative; overflow:hidden; padding:calc(var(--space-unit) * 4) 0; background:linear-gradient(140deg, color-mix(in srgb, var(--brand) 82%, #000000), color-mix(in srgb, var(--accent) 68%, #000000)); color:#ffffff; text-align:center; }
+      .cta-backdrop-bg { position:absolute; inset:0; }
+      .cta-backdrop-bg img { width:100%; height:100%; object-fit:cover; display:block; filter:blur(7px) brightness(0.66); transform:scale(1.12); }
+      .cta.backdrop .backdrop-inner { position:relative; z-index:1; max-width:760px; margin:0 auto; padding:0 var(--space-unit); display:flex; flex-direction:column; align-items:center; gap:calc(var(--space-unit) * 1.25); }
+      .cta.backdrop h2 { font-family:var(--font-display); margin:0; font-size:clamp(1.75rem,3vw + 0.75rem,2.75rem); color:#ffffff; }
+      .cta.backdrop p { font-family:var(--font-body); margin:0; font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:#ffffff; opacity:0.92; }
+      .cta.backdrop .btn { background:#ffffff; color:var(--brand); }
+    `,
+  },
 };

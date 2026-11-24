@@ -4,14 +4,14 @@
 
 export const SECTION_CATALOG = {
   nav: ["split", "centered", "minimal"],
-  hero: ["split-image", "full-bleed", "editorial", "centered", "particles", "scenes"],
+  hero: ["split-image", "full-bleed", "editorial", "centered", "particles", "scenes", "display"],
   services: ["grid-cards", "numbered-list", "alternating-rows"],
-  feature: ["image-left", "image-right", "stacked", "bento"],
+  feature: ["image-left", "image-right", "stacked", "bento", "editorial"],
   testimonials: ["quote-large", "cards", "rating"],
   stats: ["row", "band"],
   process: ["steps-horizontal", "steps-vertical"],
   team: ["initial-cards", "photo-cards"],
-  gallery: ["masonry", "grid", "carousel"],
+  gallery: ["masonry", "grid", "carousel", "arc"],
   "before-after": ["slider"],
   proof: ["strip"],
   logos: ["marquee"],
@@ -20,8 +20,8 @@ export const SECTION_CATALOG = {
   faq: ["accordion"],
   contact: ["form-split", "form-centered"],
   booking: ["inline-form"],
-  cta: ["band", "card", "split-image", "glass"],
-  footer: ["columns", "minimal"],
+  cta: ["band", "card", "split-image", "glass", "backdrop"],
+  footer: ["columns", "minimal", "large-type"],
 };
 
 export const SECTION_TYPES = Object.keys(SECTION_CATALOG);

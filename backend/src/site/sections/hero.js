@@ -242,4 +242,40 @@ export const variants = {
       .scene-dot.active { background:#ffffff; transform:scale(1.3); }
     `,
   },
+  display: {
+    // Cinematic luxury hero, after Zakaria Ourhou's layout formulas:
+    // dark composition, one big product image, and a headline at fluid
+    // display scale overlapping the image edge. Same content shape as
+    // the other heroes.
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "");
+      const body = esc(content.body || "");
+      const imageId = content.imageId || "";
+      const url = imgUrl(ctx, imageId);
+      const alt = esc(content.imageAlt || "");
+      const hasImage = Boolean(url && alt);
+      return `
+        <section class="hero display" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="hero-heading">
+          <div class="display-inner">
+            <h1 id="hero-heading">${heading}</h1>
+            ${body ? `<p class="display-body">${body}</p>` : ""}
+            ${hasImage ? `<div class="display-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .hero.display { padding:calc(var(--space-unit) * 4) 0 calc(var(--space-unit) * 3); background:var(--ink); color:#ffffff; overflow:hidden; }
+      .display-inner { max-width:1240px; margin:0 auto; padding:0 var(--space-unit); }
+      .hero.display h1 { font-family:var(--font-display); font-size:clamp(3.2rem,12.5vw,11rem); line-height:0.95; letter-spacing:-0.02em; color:#ffffff; margin:0; position:relative; z-index:2; }
+      .display-body { font-family:var(--font-body); font-size:clamp(1.05rem,1.4vw + 0.5rem,1.35rem); line-height:1.6; color:#ffffff; opacity:0.85; max-width:52ch; margin:calc(var(--space-unit) * 1.5) 0 0; position:relative; z-index:2; }
+      .display-image { margin-top:calc(var(--space-unit) * 2); border-radius:var(--radius); }
+      .display-image img { width:100%; height:auto; max-height:560px; object-fit:cover; display:block; border-radius:var(--radius); }
+      .display-image .image-credit { color:#ffffff; opacity:0.7; }
+      @media (min-width:900px) {
+        .display-image { width:72%; margin-left:auto; margin-top:-4.5vw; }
+      }
+    `,
+  },
 };

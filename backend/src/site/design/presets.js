@@ -15,6 +15,7 @@ export const DESIGN_PRESETS = {
     density: "airy",
     motion: "subtle",
     imageStyle: "moody",
+    texture: "grain",
   },
   // Professional services, clinics, finance, B2B: light and trustworthy.
   "clean-studio": {
@@ -24,6 +25,7 @@ export const DESIGN_PRESETS = {
     density: "airy",
     motion: "subtle",
     imageStyle: "bright",
+    texture: "none",
   },
   // Cafes, bakeries, salons, shops, trades: warm cream instead of white.
   "warm-local": {
@@ -33,6 +35,7 @@ export const DESIGN_PRESETS = {
     density: "regular",
     motion: "subtle",
     imageStyle: "warm",
+    texture: "paper",
   },
   // Dashboards and CRUD tools: dense, dark, functional, mono for numbers.
   "app-dashboard": {
@@ -42,6 +45,7 @@ export const DESIGN_PRESETS = {
     density: "compact",
     motion: "subtle",
     imageStyle: "natural",
+    texture: "blueprint",
   },
 };
 
@@ -69,6 +73,7 @@ export function presetDesign(preset) {
     density: preset.density,
     motion: preset.motion || "subtle",
     imageStyle: preset.imageStyle,
+    texture: preset.texture || "none",
   };
 }
 

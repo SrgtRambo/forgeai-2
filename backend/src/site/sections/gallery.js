@@ -120,4 +120,40 @@ export const variants = {
       .image-credit { font-family:var(--font-body); font-size:clamp(0.75rem,0.8vw + 0.2rem,0.8rem); color:var(--muted); margin-top:calc(var(--space-unit) * 0.5); }
     `,
   },
+  arc: {
+    // Warped gallery, after Zakaria Ourhou's "premium studio" formula:
+    // a CSS-only perspective fan — items rotate and rise toward the
+    // center. Flattens to a plain row on mobile, under reduced motion,
+    // or when the spec's motion is off. Zero JS.
+    render(ctx) {
+      const { content, density, radius: rad, motion } = ctx;
+      const heading = esc(content.heading || "Gallery");
+      const items = (Array.isArray(content.items) ? content.items : []).filter((it) => imgUrl(ctx, it.imageId));
+      if (!items.length) return "";
+      const id = sectionId(content);
+      return `
+        <section class="gallery arc${motion === "subtle" ? "" : " arc-flat"}" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          <h2 id="${id}-heading">${heading}</h2>
+          <div class="gallery-arc-row">
+            ${items.map((item) => `<figure class="gallery-item"><img src="${esc(imgUrl(ctx, item.imageId))}" alt="${esc(item.alt || "")}" loading="lazy" decoding="async"><figcaption>${esc(item.caption || "")}</figcaption>${itemCredit(ctx, item.imageId)}</figure>`).join("")}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .gallery.arc { padding:calc(var(--space-unit) * 3) 0; background:var(--bg); color:var(--ink); overflow:hidden; }
+      .gallery.arc > * { max-width:1240px; margin:0 auto; padding:0 var(--space-unit); }
+      .gallery.arc h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 2); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); text-align:center; }
+      .gallery-arc-row { display:flex; gap:calc(var(--space-unit) * 1); justify-content:center; align-items:flex-start; flex-wrap:wrap; perspective:900px; }
+      .gallery.arc .gallery-item { flex:0 1 210px; border-radius:var(--radius); overflow:hidden; background:var(--surface); margin:0; }
+      .gallery.arc .gallery-item img { width:100%; height:auto; display:block; border-radius:var(--radius); }
+      .gallery.arc .gallery-item figcaption { font-family:var(--font-body); margin:calc(var(--space-unit) * 0.5); font-size:clamp(0.85rem,1vw + 0.25rem,0.95rem); color:var(--muted); }
+      @media (min-width:900px) and (prefers-reduced-motion: no-preference) {
+        .gallery.arc:not(.arc-flat) .gallery-item:nth-child(5n+1) { transform:translateY(16px) rotate(-5deg); }
+        .gallery.arc:not(.arc-flat) .gallery-item:nth-child(5n+2) { transform:translateY(6px) rotate(-2.5deg); }
+        .gallery.arc:not(.arc-flat) .gallery-item:nth-child(5n+4) { transform:translateY(6px) rotate(2.5deg); }
+        .gallery.arc:not(.arc-flat) .gallery-item:nth-child(5n) { transform:translateY(16px) rotate(5deg); }
+      }
+    `,
+  },
 };

@@ -12,6 +12,7 @@ const RADIUS_VALUES = new Set(["sharp", "soft", "round"]);
 const DENSITY_VALUES = new Set(["compact", "regular", "airy"]);
 const MOTION_VALUES = new Set(["none", "subtle"]);
 const TONE_VALUES = new Set(["brand", "accent", "dark", "surface"]);
+const TEXTURE_VALUES = new Set(["none", "grain", "paper", "halftone", "dotgrid", "blueprint", "contour", "fluted"]);
 const IMAGE_STYLE_VALUES = new Set(["natural", "warm", "bright", "moody", "monochrome"]);
 const IMAGE_ASPECT_VALUES = new Set(["landscape", "portrait", "square"]);
 const IMAGE_SOURCE_VALUES = new Set(["stock", "upload", "url", "none"]);
@@ -252,6 +253,9 @@ export function validateSpec(spec) {
     if (design.density && !DENSITY_VALUES.has(design.density)) {
       errors.push(`design.density "${design.density}" is not valid.`);
     }
+    if (design.texture && !TEXTURE_VALUES.has(design.texture)) {
+      errors.push(`design.texture "${design.texture}" is not valid.`);
+    }
     if (design.motion && !MOTION_VALUES.has(design.motion)) {
       errors.push(`design.motion "${design.motion}" is not valid.`);
     }
@@ -321,6 +325,9 @@ export function validateSpec(spec) {
         }
         if (section.motion !== undefined && !MOTION_VALUES.has(section.motion)) {
           errors.push(`${sp}.motion "${section.motion}" is not valid.`);
+        }
+        if (section.texture !== undefined && !TEXTURE_VALUES.has(section.texture)) {
+          errors.push(`${sp}.texture "${section.texture}" is not valid.`);
         }
         // Content strings: headings <= 300, body <= 1200, banned phrases.
         if (isPlainObject(section.content)) {

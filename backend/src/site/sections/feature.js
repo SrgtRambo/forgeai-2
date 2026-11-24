@@ -205,5 +205,52 @@ export const variants = {
       }
     `,
   },
-
+  editorial: {
+    // Editorial e-commerce layout, after Zakaria Ourhou: headline and
+    // body copy set in columns, the main product image on the right,
+    // a rail of small image cards on the left. Without cards it reads
+    // as a magazine frame — one image, big title, lots of air.
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "");
+      const body = esc(content.body || "");
+      const imageId = content.imageId || "";
+      const url = imgUrl(ctx, imageId);
+      const alt = esc(content.imageAlt || "");
+      const hasImage = Boolean(url && alt);
+      const cards = (Array.isArray(content.items) ? content.items : []).filter((it) => imgUrl(ctx, it.imageId));
+      if (!heading && !hasImage) return "";
+      const id = sectionId(content);
+      return `
+        <section class="feature editorial" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          <div class="editorial-grid${cards.length ? "" : " no-rail"}">
+            ${cards.length ? `<div class="editorial-rail">${cards.map((it) => `<figure class="editorial-card"><img src="${esc(imgUrl(ctx, it.imageId))}" alt="${esc(it.imageAlt || it.alt || "")}" loading="lazy" decoding="async">${it.name ? `<figcaption>${esc(it.name)}</figcaption>` : ""}</figure>`).join("")}</div>` : ""}
+            <div class="editorial-text">
+              <h2 id="${id}-heading">${heading}</h2>
+              ${body ? `<p class="editorial-body">${body}</p>` : ""}
+            </div>
+            ${hasImage ? `<div class="editorial-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .feature.editorial { padding:calc(var(--space-unit) * 4) 0; background:var(--bg); color:var(--ink); }
+      .feature.editorial > * { max-width:1240px; margin:0 auto; padding:0 var(--space-unit); }
+      .editorial-grid { display:grid; grid-template-columns:1fr; gap:calc(var(--space-unit) * 2); align-items:start; }
+      @media (min-width:1024px) {
+        .editorial-grid { grid-template-columns:230px 1fr 1.05fr; }
+        .editorial-grid.no-rail { grid-template-columns:1fr 1.05fr; }
+      }
+      .editorial-rail { display:flex; flex-direction:column; gap:calc(var(--space-unit) * 1); }
+      .editorial-card { margin:0; border-radius:var(--radius); overflow:hidden; background:var(--surface); }
+      .editorial-card img { width:100%; height:auto; display:block; }
+      .editorial-card figcaption { font-family:var(--font-body); font-size:clamp(0.85rem,1vw + 0.25rem,0.95rem); color:var(--muted); margin:calc(var(--space-unit) * 0.5); }
+      .editorial-text h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 1.5); font-size:clamp(2rem,3.5vw + 0.75rem,3.25rem); line-height:1.08; color:var(--ink); }
+      .editorial-body { font-family:var(--font-body); font-size:clamp(1rem,1.15vw + 0.4rem,1.15rem); line-height:1.75; color:var(--ink); margin:0; }
+      @media (min-width:700px) { .editorial-body { columns:2; column-gap:calc(var(--space-unit) * 2); } }
+      .editorial-image img { width:100%; height:auto; display:block; border-radius:var(--radius); }
+      .image-credit { font-family:var(--font-body); font-size:clamp(0.75rem,0.8vw + 0.2rem,0.8rem); color:var(--muted); margin-top:calc(var(--space-unit) * 0.5); }
+    `,
+  },
 };

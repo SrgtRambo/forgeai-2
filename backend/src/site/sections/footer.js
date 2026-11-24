@@ -72,4 +72,30 @@ export const variants = {
       .footer-notice { font-family:var(--font-body); font-size:clamp(0.85rem,1vw + 0.25rem,0.95rem); color:var(--muted); }
     `,
   },
+  "large-type": {
+    // The business name set at giant fluid type across the footer
+    // base — the one clean steal from Zakaria Ourhou's footer survey.
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const brand = esc(content.brand || ctx.content.businessName || "Forge AI");
+      const notice = esc(content.notice || "");
+      const id = sectionId(content);
+      return `
+        <footer class="footer large-type" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          <h2 id="${id}-heading" class="sr-only">Footer</h2>
+          <div class="footer-inner large-type-inner">
+            ${notice ? `<div class="footer-notice">${notice}</div>` : ""}
+            <div class="footer-giant" aria-hidden="true">${brand}</div>
+          </div>
+        </footer>
+      `;
+    },
+    css: `
+      .footer.large-type { padding:calc(var(--space-unit) * 3) 0 0; background:var(--ink); color:#ffffff; overflow:hidden; }
+      .footer.large-type > * { max-width:1240px; margin:0 auto; padding:0 var(--space-unit); }
+      .large-type-inner { display:flex; flex-direction:column; gap:calc(var(--space-unit) * 1.5); }
+      .footer.large-type .footer-notice { font-family:var(--font-body); font-size:clamp(0.85rem,1vw + 0.25rem,0.95rem); color:#ffffff; opacity:0.75; text-align:center; }
+      .footer-giant { font-family:var(--font-display); font-weight:700; font-size:clamp(2.6rem,11.5vw,9.5rem); line-height:0.95; letter-spacing:-0.02em; text-align:center; white-space:nowrap; color:#ffffff; opacity:0.94; transform:translateY(0.12em); }
+    `,
+  },
 };
