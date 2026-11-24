@@ -230,6 +230,27 @@ export function WebsiteBuilder(props: {
           </div>
         </div>
 
+        <div className="mt-6 rounded-xl border border-border bg-card/60 p-4 sm:flex sm:items-center sm:justify-between sm:gap-4">
+          <div>
+            <h3 id="website-composition-label" className="text-sm font-semibold">Page composition</h3>
+            <p className="mt-1 text-xs text-muted-foreground">Switch layouts without rewriting or losing your draft.</p>
+          </div>
+          <ToggleGroup
+            type="single"
+            value={plan.composition}
+            aria-labelledby="website-composition-label"
+            onValueChange={(value) => {
+              if (value !== "editorial" && value !== "showcase") return;
+              setPlan({ ...plan, composition: value });
+              setDirty(true);
+            }}
+            className="mt-3 grid grid-cols-2 sm:mt-0"
+          >
+            <ToggleGroupItem value="editorial" aria-label="Editorial composition">Editorial</ToggleGroupItem>
+            <ToggleGroupItem value="showcase" aria-label="Showcase composition">Showcase</ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+
         <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_300px]">
           <div className="min-w-0">
             <div className="flex items-center justify-between gap-3 rounded-t-xl border border-b-0 border-border bg-card/80 px-3 py-2">

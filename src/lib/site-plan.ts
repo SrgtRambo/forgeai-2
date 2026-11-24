@@ -1,6 +1,9 @@
 // The fixed shape of a generated site plan. The model's answer is parsed as data and cut down to this shape;
 // nothing it writes is ever run or rendered as markup.
 import { cleanRequest, type WebsiteRequest } from "./website-request";
+import {
+  cleanSiteDesign, defaultComposition, type SiteComposition, type SiteDesignPlan,
+} from "./site-design";
 
 export const SECTION_TYPES = ["hero", "about", "services", "menu", "portfolio", "process", "hours", "gallery", "testimonials", "faq", "contact", "cta"] as const;
 export const ACCENTS = ["amber", "blue", "green", "rose", "violet", "slate", "sage", "sand", "teal"] as const;
@@ -17,6 +20,10 @@ export interface SitePlan {
   accent: Accent;
   style: SiteStyle;
   density: "spacious" | "compact";
+  /** Safe visual choices; older saved drafts receive deterministic local defaults. */
+  design: SiteDesignPlan;
+  /** The selected locally composed candidate. */
+  composition: SiteComposition;
   contactForm: boolean;
   seo: { title: string; description: string };
   pages: PlanPage[];
@@ -73,23 +80,43 @@ export function cleanPlan(raw: unknown): SitePlan | null {
   if (!businessName || pages.length === 0) return null;
   const seoRaw = (r.seo && typeof r.seo === "object" ? r.seo : {}) as Record<string, unknown>;
   const tagline = str(r.tagline, 200);
+  const request = cleanRequest(r.request);
+  const style = STYLES.find((s) => s === r.style) ?? "clean";
+  const accent = ACCENTS.find((a) => a === r.accent) ?? "slate";
+  const density = r.density === "compact" ? "compact" : "spacious";
+  const design = cleanSiteDesign(r.design, request ?? {
+    name: businessName, industry: "", description: "", audience: "", personality: [], references: "",
+    goal: "leads", pages: [], features: [], facts: "", noPrices: false, mustInclude: "", mustAvoid: "",
+    style, accent, layout: "multi", density,
+  });
+  const hasPortfolio = pages.some((p) => p.sections.some((s) => s.type === "portfolio" || s.type === "gallery"));
   return {
     businessName,
     tagline,
-    accent: ACCENTS.find((a) => a === r.accent) ?? "slate",
-    style: STYLES.find((s) => s === r.style) ?? "clean",
-    density: r.density === "compact" ? "compact" : "spacious",
+    accent,
+    style,
+    density,
+    design,
+    composition: r.composition === "showcase" || r.composition === "editorial"
+      ? r.composition
+      : defaultComposition(design, hasPortfolio),
     contactForm: r.contactForm === true,
     seo: { title: str(seoRaw.title, 70) || `${businessName}${tagline ? ` — ${tagline}` : ""}`.slice(0, 70), description: str(seoRaw.description, 170) || tagline },
     pages,
     sections: pages.flatMap((p) => p.sections),
-    request: cleanRequest(r.request),
+    request,
     warnings: (Array.isArray(r.warnings) ? r.warnings : []).map((w) => str(w, 200)).filter(Boolean).slice(0, 12),
   };
 }
 
-export function parsePlan(text: string): SitePlan | null {
+export function parsePlan(text: string, requestOverride?: WebsiteRequest): SitePlan | null {
   const a = text.indexOf("{"), b = text.lastIndexOf("}");
   if (a < 0 || b <= a) return null;
-  try { return cleanPlan(JSON.parse(text.slice(a, b + 1))); } catch { return null; }
+  try {
+    const parsed: unknown = JSON.parse(text.slice(a, b + 1));
+    const compatible = requestOverride && parsed && typeof parsed === "object"
+      ? { ...(parsed as Record<string, unknown>), request: requestOverride }
+      : parsed;
+    return cleanPlan(compatible);
+  } catch { return null; }
 }

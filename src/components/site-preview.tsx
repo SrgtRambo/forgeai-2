@@ -1,5 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ImageIcon, Menu, X } from "lucide-react";
+import { composeSections, type SiteDesignPlan, type SiteComposition } from "@/lib/site-design";
 import type { Accent, PlanSection, SitePlan, SiteStyle } from "@/lib/site-plan";
 
 // A fixed renderer: the draft is data, shown through these components only. Layout follows the preview frame's own
@@ -26,24 +28,49 @@ const LOOK: Record<SiteStyle, { page: string; alt: string; heading: string; card
 
 type C = (typeof ACCENT)[Accent];
 type L = (typeof LOOK)[SiteStyle];
+const SITE_PALETTE = {
+  light: { page: "#ffffff", alt: "#f8fafc", text: "#0f172a", muted: "#475569" },
+  warm: { page: "#fffaf2", alt: "#f2e8da", text: "#342a20", muted: "#65584b" },
+  dark: { page: "#11161a", alt: "#1a2228", text: "#f5f4f0", muted: "#c1c8ca" },
+  muted: { page: "#f4f5f2", alt: "#e8ece7", text: "#29352f", muted: "#56625b" },
+} as const;
+type SitePalette = (typeof SITE_PALETTE)[keyof typeof SITE_PALETTE];
 
-function Hero({ s, c, l, pad, name }: { s: PlanSection; c: C; l: L; pad: string; name: string }) {
+const siteHeadingFont = (design: SiteDesignPlan) =>
+  design.typography === "serif" ? "var(--font-site-editorial)" : "var(--font-site-body)";
+
+function Hero({ s, c, l, name, design, composition }: {
+  s: PlanSection; c: C; l: L; name: string; design: SiteDesignPlan; composition: SiteComposition;
+}) {
   const dark = l.heroDark;
+  const split = composition === "showcase" || design.layout === "split";
+  const pad = design.spacing === "compact" ? "clamp(2rem, 6cqi, 3.5rem)" : "clamp(3.5rem, 9cqi, 6.5rem)";
+  const headingFont = siteHeadingFont(design);
   return (
-    <section style={{ background: dark ? c.text : c.soft, color: dark ? "#fff" : c.text }} className={`px-6 ${pad} @3xl:px-12`}>
-      <div className={`max-w-2xl ${l.center ? "mx-auto text-center" : ""}`}>
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] opacity-80">{name}</p>
-        <h2 className={`mt-3 text-3xl leading-tight @3xl:text-5xl ${l.heading}`}>{s.title}</h2>
-        {s.body && <p className="mt-4 text-base leading-relaxed opacity-90 @3xl:text-lg">{s.body}</p>}
-        {s.cta && (
-          <span style={{ background: dark ? "#fff" : c.bg, color: dark ? c.text : "#fff" }} className={`mt-7 inline-block px-6 py-3 text-sm font-semibold ${l.radius}`}>{s.cta}</span>
+    <section style={{ background: dark ? c.text : c.soft, color: dark ? "#fff" : c.text, paddingBlock: pad }} className="px-6 @3xl:px-12">
+      <div className={`${split ? "grid gap-8 @2xl:grid-cols-[minmax(0,1.25fr)_minmax(14rem,0.75fr)] @2xl:items-end" : "max-w-4xl"} ${l.center && !split ? "mx-auto text-center" : ""}`}>
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] opacity-80">{name}</p>
+          <h2 style={{ fontFamily: headingFont }} className={`mt-3 text-[clamp(2.25rem,8cqi,5.5rem)] leading-[1.04] ${l.heading}`}>{s.title}</h2>
+          {!split && s.body && <p className="mt-5 max-w-[62ch] text-base leading-relaxed opacity-90 @3xl:text-lg">{s.body}</p>}
+          {!split && s.cta && (
+            <span style={{ background: dark ? "#fff" : c.bg, color: dark ? c.text : "#fff" }} className={`mt-7 inline-block px-6 py-3 text-sm font-semibold ${l.radius}`}>{s.cta}</span>
+          )}
+        </div>
+        {split && (s.body || s.cta) && (
+          <div className="border-l-2 pl-5 @2xl:pl-7" style={{ borderColor: dark ? "#ffffff80" : c.bg }}>
+            {s.body && <p className="max-w-[48ch] text-base leading-relaxed opacity-90 @3xl:text-lg">{s.body}</p>}
+            {s.cta && <span style={{ background: dark ? "#fff" : c.bg, color: dark ? c.text : "#fff" }} className={`mt-6 inline-block px-6 py-3 text-sm font-semibold ${l.radius}`}>{s.cta}</span>}
+          </div>
         )}
       </div>
     </section>
   );
 }
 
-function Items({ s, c, l }: { s: PlanSection; c: C; l: L }) {
+function Items({ s, c, l, composition, design, palette }: {
+  s: PlanSection; c: C; l: L; composition: SiteComposition; design: SiteDesignPlan; palette: SitePalette;
+}) {
   if (s.items.length === 0) return null;
   if (s.type === "hours" || s.type === "menu") {
     return (
@@ -52,7 +79,7 @@ function Items({ s, c, l }: { s: PlanSection; c: C; l: L }) {
           <li key={n} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3 text-sm">
             <span className="font-semibold">{i.title}</span>
             {i.price && <span style={{ color: c.bg }} className="font-semibold">{i.price}</span>}
-            {i.text && <span className="w-full text-slate-600">{i.text}</span>}
+            {i.text && <span style={{ color: palette.muted }} className="w-full">{i.text}</span>}
           </li>
         ))}
       </ul>
@@ -60,14 +87,14 @@ function Items({ s, c, l }: { s: PlanSection; c: C; l: L }) {
   }
   if (s.type === "portfolio" || s.type === "gallery") {
     return (
-      <ul className="mt-6 grid grid-cols-1 gap-4 @md:grid-cols-2 @3xl:grid-cols-3">
+      <ul data-image-direction={design.imagery} className={`mt-6 grid grid-cols-1 gap-4 @md:grid-cols-2 ${composition === "showcase" || design.layout === "gallery" ? "@2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]" : design.layout === "grid" ? "@3xl:grid-cols-3" : ""}`}>
         {s.items.map((i, n) => (
-          <li key={n}>
-            <div style={{ background: c.soft, color: c.bg }} className={`flex aspect-[4/3] items-center justify-center ${l.radius}`}>
+          <li key={n} className={composition === "showcase" && n === 0 ? "@2xl:row-span-2" : ""}>
+            <div style={{ background: c.soft, color: c.bg }} className={`flex ${design.imagery === "product" ? "aspect-square" : design.imagery === "workspace" ? "aspect-[3/2]" : "aspect-[4/3]"} items-center justify-center ${l.radius}`}>
               <ImageIcon aria-hidden className="size-8 opacity-60" />
             </div>
             <p className="mt-2 text-sm font-semibold">{i.title}</p>
-            {i.text && <p className="text-sm text-slate-600">{i.text}</p>}
+            {i.text && <p style={{ color: palette.muted }} className="text-sm">{i.text}</p>}
           </li>
         ))}
       </ul>
@@ -80,7 +107,7 @@ function Items({ s, c, l }: { s: PlanSection; c: C; l: L }) {
           <li key={n} className={`p-5 ${l.card} ${l.radius}`}>
             <span style={{ background: c.bg }} className="inline-flex size-7 items-center justify-center rounded-full text-xs font-bold text-white">{n + 1}</span>
             <p className="mt-3 font-semibold">{i.title}</p>
-            {i.text && <p className="mt-1 text-sm text-slate-600">{i.text}</p>}
+            {i.text && <p style={{ color: palette.muted }} className="mt-1 text-sm">{i.text}</p>}
           </li>
         ))}
       </ol>
@@ -103,7 +130,7 @@ function Items({ s, c, l }: { s: PlanSection; c: C; l: L }) {
       {s.items.map((i, n) => (
         <li key={n} className={`p-5 ${l.card} ${l.radius}`}>
           <p className="font-semibold">{s.type === "testimonials" ? `“${i.text}”` : i.title}</p>
-          {s.type === "testimonials" ? <p className="mt-2 text-sm text-slate-600">— {i.title}</p> : i.text && <p className="mt-1 text-sm text-slate-600">{i.text}</p>}
+            {s.type === "testimonials" ? <p style={{ color: palette.muted }} className="mt-2 text-sm">— {i.title}</p> : i.text && <p style={{ color: palette.muted }} className="mt-1 text-sm">{i.text}</p>}
           {i.price && <p style={{ color: c.bg }} className="mt-2 text-sm font-semibold">{i.price}</p>}
         </li>
       ))}
@@ -124,21 +151,26 @@ function ContactForm({ c, l }: { c: C; l: L }) {
   );
 }
 
-function Section({ s, c, l, pad, alt, form }: { s: PlanSection; c: C; l: L; pad: string; alt: boolean; form: boolean }) {
+function Section({ s, c, l, alt, form, design, composition, palette }: {
+  s: PlanSection; c: C; l: L; alt: boolean; form: boolean; design: SiteDesignPlan; composition: SiteComposition;
+  palette: SitePalette;
+}) {
+  const pad = design.spacing === "compact" ? "clamp(2rem, 5cqi, 3.5rem)" : "clamp(3rem, 7cqi, 5.5rem)";
+  const headingFont = siteHeadingFont(design);
   if (s.type === "cta") {
     return (
-      <section style={{ background: c.bg }} className={`px-6 ${pad} text-white @3xl:px-12`}>
-        <h3 className={`text-2xl @3xl:text-3xl ${l.heading}`}>{s.title}</h3>
+      <section style={{ background: c.bg, paddingBlock: pad }} className="px-6 text-white @3xl:px-12">
+        <h3 style={{ fontFamily: headingFont }} className={`text-[clamp(1.75rem,4cqi,3rem)] ${l.heading}`}>{s.title}</h3>
         {s.body && <p className="mt-2 max-w-xl opacity-90">{s.body}</p>}
         {s.cta && <span className={`mt-5 inline-block bg-white px-5 py-2.5 text-sm font-semibold ${l.radius}`} style={{ color: c.bg }}>{s.cta}</span>}
       </section>
     );
   }
   return (
-    <section id={`sec-${s.type}`} style={{ background: alt ? l.alt : l.page }} className={`px-6 ${pad} text-slate-800 @3xl:px-12`}>
-      <h3 style={{ color: c.text }} className={`text-2xl @3xl:text-3xl ${l.heading}`}>{s.title}</h3>
-      {s.body && <p className="mt-3 max-w-[65ch] leading-relaxed text-slate-600">{s.body}</p>}
-      <Items s={s} c={c} l={l} />
+    <section id={`sec-${s.type}`} style={{ background: alt ? l.alt : l.page, color: palette.text, paddingBlock: pad }} className="px-6 @3xl:px-12">
+      <h3 style={{ color: c.text, fontFamily: headingFont }} className={`text-[clamp(1.5rem,4cqi,2.5rem)] ${l.heading}`}>{s.title}</h3>
+      {s.body && <p style={{ color: palette.muted }} className="mt-3 max-w-[65ch] leading-relaxed">{s.body}</p>}
+      <Items s={s} c={c} l={l} composition={composition} design={design} palette={palette} />
       {s.type === "contact" && form && <ContactForm c={c} l={l} />}
       {s.cta && <span style={{ background: c.bg }} className={`mt-6 inline-block px-5 py-2.5 text-sm font-semibold text-white ${l.radius}`}>{s.cta}</span>}
     </section>
@@ -147,26 +179,43 @@ function Section({ s, c, l, pad, alt, form }: { s: PlanSection; c: C; l: L; pad:
 
 export function SitePreview({ plan }: { plan: SitePlan }) {
   const c = ACCENT[plan.accent];
-  const l = LOOK[plan.style];
-  const pad = plan.density === "compact" ? "py-10" : "py-16 @3xl:py-20";
+  const palette = SITE_PALETTE[plan.design.palette];
+  const l = { ...LOOK[plan.style], page: palette.page, alt: palette.alt };
+  const prefersReducedMotion = useReducedMotion() === true;
+  const hasRendered = useRef(false);
+  useEffect(() => { hasRendered.current = true; }, []);
+  const animate = !prefersReducedMotion && plan.design.motion !== "none";
+  const nativeTransitions = typeof document !== "undefined"
+    && "startViewTransition" in document
+    && animate;
+  const animatePage = animate && !nativeTransitions;
+  const motionDuration = plan.design.motion === "expressive" ? 0.28 : 0.16;
   const [pageKey, setPageKey] = useState(plan.pages[0]?.key ?? "home");
   const [menuOpen, setMenuOpen] = useState(false);
   const page = plan.pages.find((p) => p.key === pageKey) ?? plan.pages[0]!;
   const single = plan.pages.length === 1;
+  const sections = composeSections(page.sections, plan.composition, plan.design.primaryAction);
   const navItems = single
     ? page.sections.filter((s) => s.type !== "hero" && s.type !== "cta").map((s) => ({ key: s.type, label: s.title.split(" ").slice(0, 2).join(" ") }))
     : plan.pages.map((p) => ({ key: p.key, label: p.label }));
   const go = (key: string) => {
     setMenuOpen(false);
-    if (single) document.getElementById(`sec-${key}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
-    else setPageKey(key);
+    if (single) document.getElementById(`sec-${key}`)?.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "start" });
+    else {
+      const update = () => setPageKey(key);
+      const doc = document as Document & { startViewTransition?: (callback: () => void) => unknown };
+      if (nativeTransitions && typeof doc.startViewTransition === "function") {
+        try { doc.startViewTransition(update); } catch { update(); }
+      } else update();
+    }
   };
 
   return (
-    <div className="@container overflow-hidden bg-white text-slate-900" data-testid="site-preview">
+    <div className="@container overflow-hidden" data-testid="site-preview" data-composition={plan.composition} data-palette={plan.design.palette}
+      style={{ background: palette.page, color: palette.text, fontFamily: "var(--font-site-body)" }}>
       <header style={{ background: l.page }} className="relative border-b border-slate-200 px-6 @3xl:px-12">
         <nav aria-label={`${plan.businessName} main`} className="flex h-16 items-center justify-between gap-4">
-          <span style={{ color: c.text }} className={`truncate text-lg ${l.heading}`}>{plan.businessName}</span>
+          <span style={{ color: c.text, fontFamily: siteHeadingFont(plan.design) }} className={`truncate text-lg ${l.heading}`}>{plan.businessName}</span>
           <ul className="hidden items-center gap-6 @2xl:flex">
             {navItems.map((n) => (
               <li key={n.key}>
@@ -178,30 +227,38 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
               </li>
             ))}
           </ul>
-          <button type="button" className="inline-flex size-10 items-center justify-center rounded-md text-slate-800 @2xl:hidden" aria-expanded={menuOpen} aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen((o) => !o)}>
+          <button type="button" className="inline-flex size-10 items-center justify-center rounded-md text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 @2xl:hidden" aria-expanded={menuOpen} aria-controls="site-mobile-navigation" aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen((o) => !o)}>
             {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
           </button>
         </nav>
+        <AnimatePresence initial={false}>
         {menuOpen && (
-          <ul className="border-t border-slate-200 py-2 @2xl:hidden">
+          <motion.ul id="site-mobile-navigation" initial={animate ? { opacity: 0, height: 0 } : false}
+            animate={{ opacity: 1, height: "auto" }} exit={animate ? { opacity: 0, height: 0 } : undefined}
+            transition={{ duration: motionDuration }} className="border-t border-slate-200 py-2 @2xl:hidden">
             {navItems.map((n) => (
               <li key={n.key}>
                 <button type="button" onClick={() => go(n.key)} aria-current={!single && n.key === page.key ? "page" : undefined}
-                  className="block w-full py-3 text-left text-sm font-medium text-slate-800">{n.label}</button>
+                  className="block min-h-11 w-full py-3 text-left text-sm font-medium text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2">{n.label}</button>
               </li>
             ))}
-          </ul>
+          </motion.ul>
         )}
+        </AnimatePresence>
       </header>
-      <div>
-        {page.sections.map((s, i) =>
-          i === 0 && (s.type === "hero" || page.key === plan.pages[0]?.key)
-            ? <Hero key={i} s={s} c={c} l={l} pad={pad} name={plan.businessName} />
-            : <Section key={i} s={s} c={c} l={l} pad={pad} alt={i % 2 === 0} form={plan.contactForm} />,
-        )}
-      </div>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={page.key} initial={hasRendered.current && animatePage ? { opacity: 0, y: 8 } : false}
+          animate={{ opacity: 1, y: 0 }} exit={animatePage ? { opacity: 0, y: -4 } : undefined}
+          transition={{ duration: motionDuration }} onAnimationComplete={() => { hasRendered.current = true; }}>
+          {sections.map((s, i) =>
+            i === 0 && (s.type === "hero" || page.key === plan.pages[0]?.key)
+              ? <Hero key={`${page.key}-${i}`} s={s} c={c} l={l} name={plan.businessName} design={plan.design} composition={plan.composition} />
+              : <Section key={`${page.key}-${i}`} s={s} c={c} l={l} alt={i % 2 === 0} form={plan.contactForm} design={plan.design} composition={plan.composition} palette={palette} />,
+          )}
+        </motion.div>
+      </AnimatePresence>
       <footer style={{ background: c.text }} className="px-6 py-8 text-sm text-white/80 @3xl:px-12">
-        <p className="font-semibold text-white">{plan.businessName}</p>
+        <p style={{ fontFamily: siteHeadingFont(plan.design) }} className="font-semibold text-white">{plan.businessName}</p>
         {plan.tagline && <p className="mt-1">{plan.tagline}</p>}
       </footer>
     </div>
