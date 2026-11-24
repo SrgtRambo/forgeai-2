@@ -4,7 +4,7 @@
 
 export const SECTION_CATALOG = {
   nav: ["split", "centered", "minimal"],
-  hero: ["split-image", "full-bleed", "editorial", "centered"],
+  hero: ["split-image", "full-bleed", "editorial", "centered", "particles"],
   services: ["grid-cards", "numbered-list", "alternating-rows"],
   feature: ["image-left", "image-right", "stacked", "bento"],
   testimonials: ["quote-large", "cards", "rating"],
@@ -20,7 +20,7 @@ export const SECTION_CATALOG = {
   faq: ["accordion"],
   contact: ["form-split", "form-centered"],
   booking: ["inline-form"],
-  cta: ["band", "card", "split-image"],
+  cta: ["band", "card", "split-image", "glass"],
   footer: ["columns", "minimal"],
 };
 

@@ -112,4 +112,39 @@ export const variants = {
       .cta.split-image .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
     `,
   },
+  glass: {
+    // Frosted-glass card over a photo (or a brand gradient without one):
+    // translucent surface + backdrop blur, glow-tinted shadow. Technique
+    // adapted from a Code Wars CSS reel.
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "Get started today");
+      const body = esc(content.body || "");
+      const id = sectionId(content);
+      const imageId = content.imageId || "";
+      const url = imgUrl(ctx, imageId);
+      const alt = esc(content.imageAlt || "");
+      return `
+        <section class="cta glass" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          ${url ? `<div class="cta-glass-bg"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async"></div>` : ""}
+          <div class="cta-glass-card">
+            <h2 id="${id}-heading">${heading}</h2>
+            ${body ? `<p>${body}</p>` : ""}
+            ${content.buttonLabel ? `<a href="${esc(content.buttonHref || "#")}" class="btn">${esc(content.buttonLabel)}</a>` : ""}
+            ${imageCredit(ctx, imageId)}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .cta.glass { position:relative; padding:calc(var(--space-unit) * 4) var(--space-unit); overflow:hidden; background:linear-gradient(135deg, color-mix(in srgb, var(--brand) 82%, #000000), color-mix(in srgb, var(--accent) 70%, #000000)); color:var(--ink); }
+      .cta-glass-bg { position:absolute; inset:0; z-index:0; }
+      .cta-glass-bg img { width:100%; height:100%; object-fit:cover; display:block; }
+      .cta-glass-card { position:relative; z-index:1; max-width:560px; margin:0 auto; text-align:center; padding:calc(var(--space-unit) * 2); border-radius:var(--radius); background:color-mix(in srgb, var(--surface) 76%, transparent); -webkit-backdrop-filter:blur(14px) saturate(1.3); backdrop-filter:blur(14px) saturate(1.3); border:1px solid color-mix(in srgb, var(--surface) 65%, transparent); box-shadow:0 24px 60px -24px var(--glow); }
+      .cta-glass-card h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.75); font-size:clamp(1.5rem,2vw + 0.75rem,2.25rem); color:var(--ink); }
+      .cta-glass-card p { font-family:var(--font-body); margin:0 0 calc(var(--space-unit) * 1.5); font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:var(--ink); }
+      .cta-glass-card .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
+      .cta-glass-card .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+    `,
+  },
 };

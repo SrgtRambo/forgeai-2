@@ -268,6 +268,58 @@ function buildJs(spec) {
     counters.forEach((el) => counterObserver.observe(el));
   }
 
+  // Hero particles: slow floating dust tinted by the brand/accent CSS
+  // variables. The canvas exists only when a particles hero shipped with
+  // motion allowed; this also honors reduced motion and pauses offscreen.
+  const particleCanvas = document.querySelector('.hero-particles');
+  if (particleCanvas && 'IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const pctx = particleCanvas.getContext('2d');
+    const rootStyles = getComputedStyle(document.documentElement);
+    const colors = [rootStyles.getPropertyValue('--brand').trim(), rootStyles.getPropertyValue('--accent').trim()].filter(Boolean);
+    let parts = [];
+    let rafId = 0;
+    const seed = () => {
+      const rect = particleCanvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      particleCanvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      particleCanvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      const count = Math.min(42, Math.floor(rect.width / 28));
+      parts = Array.from({ length: count }, () => ({
+        x: Math.random() * particleCanvas.width,
+        y: Math.random() * particleCanvas.height,
+        r: 0.8 + Math.random() * 1.9,
+        vx: (Math.random() - 0.5) * 0.16 * dpr,
+        vy: -(0.05 + Math.random() * 0.22) * dpr,
+        a: 0.25 + Math.random() * 0.5,
+        c: colors[Math.floor(Math.random() * colors.length)] || '#ffffff',
+      }));
+    };
+    const step = () => {
+      pctx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
+      parts.forEach((pt) => {
+        pt.x += pt.vx;
+        pt.y += pt.vy;
+        if (pt.y < -4) { pt.y = particleCanvas.height + 4; pt.x = Math.random() * particleCanvas.width; }
+        if (pt.x < -4) pt.x = particleCanvas.width + 4;
+        if (pt.x > particleCanvas.width + 4) pt.x = -4;
+        pctx.globalAlpha = pt.a;
+        pctx.fillStyle = pt.c;
+        pctx.beginPath();
+        pctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+        pctx.fill();
+      });
+      pctx.globalAlpha = 1;
+      rafId = requestAnimationFrame(step);
+    };
+    const start = () => { if (!rafId) rafId = requestAnimationFrame(step); };
+    const stop = () => { cancelAnimationFrame(rafId); rafId = 0; };
+    seed();
+    window.addEventListener('resize', seed);
+    new IntersectionObserver((entries) => {
+      entries.forEach((entry) => { if (entry.isIntersecting) start(); else stop(); });
+    }, { threshold: 0.05 }).observe(particleCanvas);
+  }
+
   // FAQ accordion
   document.querySelectorAll('.faq-question').forEach((button) => {
     button.addEventListener('click', () => {

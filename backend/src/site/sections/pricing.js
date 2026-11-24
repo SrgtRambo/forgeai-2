@@ -137,7 +137,7 @@ export const variants = {
       .pricing.compare .compare-body { text-align:center; color:var(--muted); font-family:var(--font-body); font-size:clamp(0.95rem,1.1vw + 0.4rem,1.1rem); margin-top:calc(var(--space-unit) * -1); margin-bottom:calc(var(--space-unit) * 2); }
       .compare-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:calc(var(--space-unit) * 1.5); align-items:stretch; }
       .compare-card { position:relative; background:var(--surface); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 1.5); text-align:center; display:flex; flex-direction:column; }
-      .compare-card.featured { border:2px solid var(--brand); box-shadow:0 0 20px rgba(0,0,0,0.08); }
+      .compare-card.featured { border:2px solid transparent; background:linear-gradient(var(--surface), var(--surface)) padding-box, conic-gradient(from var(--angle), var(--brand), var(--accent), var(--brand)) border-box; box-shadow:0 18px 44px -18px var(--glow); animation:compare-angle 7s linear infinite; }
       .compare-badge { position:absolute; top:-0.75rem; right:var(--space-unit); background:var(--brand); color:#ffffff; font-family:var(--font-body); font-size:0.75rem; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; padding:0.2rem 0.6rem; border-radius:var(--radius); }
       .compare-card h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.75); font-size:clamp(1.25rem,1.5vw + 0.5rem,1.5rem); color:var(--ink); }
       .compare-card .price { font-family:var(--font-display); font-weight:700; font-size:clamp(1.75rem,3vw + 0.5rem,2.5rem); color:var(--brand); margin:0 0 calc(var(--space-unit) * 1); }
@@ -148,6 +148,8 @@ export const variants = {
       .compare-card .btn { margin-top:auto; }
       .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
       .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+      @property --angle { syntax:'<angle>'; initial-value:0deg; inherits:false; }
+      @keyframes compare-angle { to { --angle:360deg; } }
       @media (min-width:1024px) { .compare-card.featured { transform:scale(1.04); } }
     `,
   },

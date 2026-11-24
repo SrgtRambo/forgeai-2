@@ -85,6 +85,7 @@ export function rootVariables(design) {
     lines.push(`  --muted: ${palette.muted || FALLBACK_PALETTE.muted};`);
     lines.push(`  --brand: ${palette.brand || FALLBACK_PALETTE.brand};`);
     lines.push(`  --accent: ${palette.accent || FALLBACK_PALETTE.accent};`);
+    lines.push(`  --glow: color-mix(in srgb, var(--brand) 45%, transparent);`);
   }
   if (radius) {
     const scale = radiusScale(radius);
