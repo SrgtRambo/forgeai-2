@@ -1,4 +1,20 @@
 // AI-enhanced workflow generator.
+import { generateJsonSpec, isPlainObject } from "./ai-spec.js";
+
+function validateWorkflow(spec) {
+  const errors = [];
+  if (!Array.isArray(spec.steps) || spec.steps.length === 0) {
+    errors.push("steps must be a non-empty array");
+    return errors;
+  }
+  spec.steps.forEach((s, i) => {
+    if (!isPlainObject(s) || typeof s.name !== "string" || !s.name) {
+      errors.push(`steps[${i}] needs a name`);
+    }
+  });
+  return errors;
+}
+
 export async function generateWorkflowAI(chat, model, name, description) {
   const prompt = `Generate a detailed business workflow automation for: ${name}
 Description: ${description || "A business workflow"}
@@ -15,13 +31,13 @@ Return a JSON object with:
 
 Include 4-8 steps with triggers, conditions, and error handling. Return ONLY valid JSON.`;
 
-  try {
-    const result = await chat({ model, messages: [{ role: "system", content: "You are a business process analyst. Return only valid JSON." }, { role: "user", content: prompt }], max_tokens: 3000 });
-    const content = result.content || result;
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (jsonMatch) return JSON.parse(jsonMatch[0]);
-  } catch (e) {
-    console.error("[workflow-ai] failed:", e.message);
-  }
-  return null;
+  return generateJsonSpec({
+    chat,
+    model,
+    system: "You are a business process analyst. Return only valid JSON.",
+    prompt,
+    maxTokens: 4000,
+    validate: validateWorkflow,
+    label: "workflow-ai",
+  });
 }

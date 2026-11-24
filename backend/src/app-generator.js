@@ -17,7 +17,7 @@ export function createAppSpec({ name, description, entities, features }) {
   };
 
   app.files["package.json"] = JSON.stringify({
-    name: name.toLowerCase().replace(/[^a-z0-9]/g, "-"),
+    name: (app.name || "business-app").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "business-app",
     version: "1.0.0",
     type: "module",
     scripts: { start: "node src/server.js", dev: "node --watch src/server.js", test: "node --test" },

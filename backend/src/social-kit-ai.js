@@ -1,4 +1,13 @@
 // AI-enhanced social media kit generator.
+import { generateJsonSpec, isPlainObject } from "./ai-spec.js";
+
+function validateSocialKit(spec) {
+  const errors = [];
+  if (!isPlainObject(spec.profiles)) errors.push("profiles must be an object");
+  if (!Array.isArray(spec.posts) || spec.posts.length === 0) errors.push("posts must be a non-empty array");
+  return errors;
+}
+
 export async function generateSocialKitAI(chat, model, businessName, industry, description) {
   const prompt = `Generate a comprehensive social media starter kit for: ${businessName}
 Industry: ${industry || "General"}
@@ -16,13 +25,13 @@ Return a JSON object with:
 
 Include 6-8 posts across platforms, a 7-day content calendar, and platform-specific bios. Return ONLY valid JSON.`;
 
-  try {
-    const result = await chat({ model, messages: [{ role: "system", content: "You are a social media strategist. Return only valid JSON." }, { role: "user", content: prompt }], max_tokens: 3000 });
-    const content = result.content || result;
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (jsonMatch) return JSON.parse(jsonMatch[0]);
-  } catch (e) {
-    console.error("[social-kit-ai] failed:", e.message);
-  }
-  return null;
+  return generateJsonSpec({
+    chat,
+    model,
+    system: "You are a social media strategist. Return only valid JSON.",
+    prompt,
+    maxTokens: 4000,
+    validate: validateSocialKit,
+    label: "social-kit-ai",
+  });
 }

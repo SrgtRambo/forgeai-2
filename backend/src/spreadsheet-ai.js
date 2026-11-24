@@ -1,5 +1,23 @@
 // AI-enhanced spreadsheet generator.
 // Takes a business description and generates a customized workbook spec.
+import { generateJsonSpec, isPlainObject } from "./ai-spec.js";
+
+function validateWorkbookSpec(spec) {
+  const errors = [];
+  if (!Array.isArray(spec.sheets) || spec.sheets.length === 0) {
+    errors.push("sheets must be a non-empty array");
+    return errors;
+  }
+  spec.sheets.forEach((s, i) => {
+    if (!isPlainObject(s) || typeof s.name !== "string" || !s.name) {
+      errors.push(`sheets[${i}] needs a name`);
+    } else if (!Array.isArray(s.columns) || s.columns.length === 0) {
+      errors.push(`sheets[${i}] needs a non-empty columns array`);
+    }
+  });
+  return errors;
+}
+
 export async function generateSpreadsheetSpec(chat, model, businessName, description) {
   const prompt = `You are an Excel expert. Generate a professional Excel workbook specification for: ${businessName}.
 Description: ${description || "A business workbook"}
@@ -24,22 +42,13 @@ Use realistic sample data (5-10 rows). Include real formulas (SUM, AVERAGE, COUN
 
 Return ONLY valid JSON, no markdown.`;
 
-  try {
-    const result = await chat({
-      model,
-      messages: [
-        { role: "system", content: "You are an Excel workbook generator. Return only valid JSON." },
-        { role: "user", content: prompt },
-      ],
-      max_tokens: 4000,
-    });
-    const content = result.content || result;
-    const jsonMatch = content.match(/\{[\s\S]*\}/);
-    if (jsonMatch) {
-      return JSON.parse(jsonMatch[0]);
-    }
-  } catch (e) {
-    console.error("[spreadsheet-ai] failed:", e.message);
-  }
-  return null;
+  return generateJsonSpec({
+    chat,
+    model,
+    system: "You are an Excel workbook generator. Return only valid JSON.",
+    prompt,
+    maxTokens: 8000,
+    validate: validateWorkbookSpec,
+    label: "spreadsheet-ai",
+  });
 }
