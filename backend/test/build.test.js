@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildSite } from "../src/site/build.js";
 import { buildSpecFromAnalysis } from "../src/site/build-spec-from-analysis.js";
+import { DESIGN_PRESETS } from "../src/site/design/presets.js";
 
 const FIXTURE_DIR = path.join(process.cwd(), "test", "fixtures");
 const FIXTURE_FILES = [
@@ -84,3 +85,24 @@ for (const file of FIXTURE_FILES) {
     }
   });
 }
+
+test("build-spec: a business with no design input gets its type preset design", () => {
+  const spec = buildSpecFromAnalysis({ businessType: "restaurant", businessName: "Testaurant", businessSummary: "Food." });
+  const preset = DESIGN_PRESETS["warm-local"];
+  assert.deepEqual(spec.design.palette, preset.palette);
+  assert.deepEqual(spec.design.fonts, preset.fonts);
+  assert.equal(spec.design.radius, preset.radius);
+  assert.equal(spec.design.density, preset.density);
+});
+
+test("build-spec: a tech business with no design input gets the app-dashboard preset", () => {
+  const spec = buildSpecFromAnalysis({ businessType: "tech", businessName: "Toolify", businessSummary: "Software." });
+  assert.deepEqual(spec.design.palette, DESIGN_PRESETS["app-dashboard"].palette);
+  assert.equal(spec.design.fonts.mono, "jetbrains-mono");
+});
+
+test("build-spec: an analysis palette is kept, not replaced by a preset", () => {
+  const palette = { bg: "#101010", surface: "#1a1a1a", ink: "#f5f5f5", muted: "#aaaaaa", brand: "#ff5500", accent: "#00ccff" };
+  const spec = buildSpecFromAnalysis({ businessType: "restaurant", businessName: "Testaurant", palette });
+  assert.deepEqual(spec.design.palette, palette);
+});

@@ -1,12 +1,13 @@
 // Builds a valid site spec from a business analysis object.
 // Used by tests and by the mock model in the analyzer pipeline.
 
-import { DESIGN_PRESETS } from "./design/presets.js";
+import { defaultPresetFor } from "./design/presets.js";
 
 export function buildSpecFromAnalysis(analysis) {
   const businessType = analysis.businessType || "service";
   const businessName = analysis.businessName || "Test Business";
   const primaryAction = analysis.primaryAction || "contact";
+  const preset = defaultPresetFor({ businessType });
 
   const pages = [
     {
@@ -133,12 +134,12 @@ export function buildSpecFromAnalysis(analysis) {
               brand: analysis.palette.brand,
               accent: analysis.palette.accent,
             }
-          : { ...DESIGN_PRESETS["warm-local"].palette },
-      fonts: analysis.fonts || { display: "modern-grotesk", body: "Inter" },
-      radius: analysis.radius || "soft",
-      density: analysis.density || "regular",
+          : { ...preset.palette },
+      fonts: analysis.fonts || preset.fonts,
+      radius: analysis.radius || preset.radius,
+      density: analysis.density || preset.density,
       motion: "subtle",
-      imageStyle: analysis.imageStyle || "natural",
+      imageStyle: analysis.imageStyle || preset.imageStyle,
     },
     nav: [{ label: "Home", href: "/" }],
     pages,
