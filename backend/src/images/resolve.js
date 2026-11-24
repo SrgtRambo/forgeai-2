@@ -77,6 +77,7 @@ export function createImageResolver({ unsplash, pexels }) {
     if (pexels) providers.push(pexels);
 
     let lastError = null;
+    let widest = null;
     for (const provider of providers) {
       try {
         const results = await provider.search({ query, orientation: aspect });
@@ -84,11 +85,21 @@ export function createImageResolver({ unsplash, pexels }) {
         if (usable) {
           return { provider, photo: usable };
         }
+        for (const photo of results) {
+          if (photo.width && (!widest || photo.width > widest.photo.width)) {
+            widest = { provider, photo };
+          }
+        }
       } catch (err) {
         lastError = err;
         continue;
       }
     }
+
+    // A smaller real photo beats a designed placeholder: downloads are
+    // capped at DOWNLOAD_WIDTH wide anyway, so a mid-size original is
+    // still perfectly usable. Only give up when nothing came back at all.
+    if (widest) return widest;
 
     return { provider: null, photo: null, error: lastError };
   }

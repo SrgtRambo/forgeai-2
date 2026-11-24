@@ -137,6 +137,7 @@ function buildCss(spec, usedSections) {
     moody: "saturate(0.82) contrast(1.06) brightness(0.94)",
     warm: "saturate(1.07) contrast(1.02) sepia(0.12)",
     bright: "saturate(1.03) contrast(1.01) brightness(1.05)",
+    monochrome: "grayscale(1) contrast(1.05)",
   };
   if (imgFilters[imageStyle]) lines.push(`main img { filter: ${imgFilters[imageStyle]}; }`);
   lines.push("h1, h2, h3, h4 { font-family: var(--font-display); margin-top: 0; line-height: 1.25; }");
