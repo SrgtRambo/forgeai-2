@@ -180,4 +180,66 @@ export const variants = {
       }
     `,
   },
+  scenes: {
+    // Scroll-scrubbed storybook hero, adapted from a SmartDuke Studio
+    // demo: a tall section with a sticky stage; scrolling crossfades
+    // between scenes (image + headline per stage). content.items[] =
+    // { heading, body, imageId, imageAlt }; without items it falls back
+    // to a single scene from the hero content. Motion off (or a single
+    // scene) renders just the first scene at normal hero height.
+    render(ctx) {
+      const { content, density, radius: rad, motion } = ctx;
+      const rawItems = Array.isArray(content.items) && content.items.length ? content.items : [content];
+      const stages = rawItems
+        .map((item) => {
+          const imageId = item.imageId || "";
+          const url = imgUrl(ctx, imageId);
+          const alt = esc(item.imageAlt || "");
+          return { heading: esc(item.heading || ""), body: esc(item.body || ""), url, alt, hasImage: Boolean(url && alt) };
+        })
+        .filter((s) => s.heading || s.hasImage);
+      if (!stages.length) return "";
+      const scrub = motion === "subtle" && stages.length > 1;
+      const shown = scrub ? stages : stages.slice(0, 1);
+      return `
+        <section class="hero scenes${scrub ? " scrub" : ""}" style="--space-unit:${space(density)};--radius:${radius(rad)};${scrub ? `--stages:${stages.length};` : ""}" aria-labelledby="hero-heading">
+          <div class="scenes-stage">
+            ${shown
+              .map(
+                (s, i) => `
+            <div class="scene${i === 0 ? " active" : ""}">
+              ${s.hasImage ? `<div class="scene-bg"><img src="${esc(s.url)}" alt="${s.alt}" loading="lazy" decoding="async"></div>` : ""}
+              <div class="scene-content">
+                ${i === 0 ? `<h1 id="hero-heading">${s.heading}</h1>` : `<p class="scene-heading">${s.heading}</p>`}
+                ${s.body ? `<p class="scene-body">${s.body}</p>` : ""}
+              </div>
+            </div>`,
+              )
+              .join("")}
+            ${scrub ? `<div class="scenes-dots">${stages.map((_, i) => `<span class="scene-dot${i === 0 ? " active" : ""}"></span>`).join("")}</div>` : ""}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .hero.scenes { position:relative; padding:0; background:var(--surface); color:var(--ink); }
+      .hero.scenes.scrub { height:calc(var(--stages, 2) * 100vh); }
+      .scenes-stage { position:sticky; top:0; height:100vh; overflow:hidden; }
+      .hero.scenes:not(.scrub) .scenes-stage { position:relative; height:auto; min-height:70vh; }
+      .scene { position:absolute; inset:0; opacity:0; transform:scale(1.05); transition:opacity 0.6s ease, transform 1.4s ease; pointer-events:none; background:linear-gradient(150deg, color-mix(in srgb, var(--brand) 88%, #000000), color-mix(in srgb, var(--accent) 72%, #000000)); }
+      .scene:nth-child(3n+2) { background:linear-gradient(150deg, color-mix(in srgb, var(--accent) 80%, #000000), color-mix(in srgb, var(--brand) 78%, #000000)); }
+      .scene:nth-child(3n) { background:linear-gradient(150deg, color-mix(in srgb, var(--ink) 88%, #000000), color-mix(in srgb, var(--brand) 65%, #000000)); }
+      .scene.active { opacity:1; transform:scale(1); pointer-events:auto; }
+      .hero.scenes:not(.scrub) .scene { position:relative; opacity:1; transform:none; }
+      .scene-bg { position:absolute; inset:0; }
+      .scene-bg img { width:100%; height:100%; object-fit:cover; display:block; }
+      .scene-bg::after { content:''; position:absolute; inset:0; background:rgba(0,0,0,0.38); }
+      .scene-content { position:relative; z-index:1; height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; padding:calc(var(--space-unit) * 3) var(--space-unit); }
+      .scene-content h1, .scene-heading { font-family:var(--font-display); font-size:clamp(2.25rem,5vw + 1rem,4.5rem); line-height:1.05; color:#ffffff; margin:0 0 calc(var(--space-unit) * 1); }
+      .scene-body { font-family:var(--font-body); font-size:clamp(1rem,1.25vw + 0.5rem,1.3rem); line-height:1.6; color:#ffffff; max-width:56ch; margin:0; }
+      .scenes-dots { position:absolute; bottom:calc(var(--space-unit) * 1.5); left:50%; transform:translateX(-50%); display:flex; gap:0.5rem; z-index:2; }
+      .scene-dot { width:0.55rem; height:0.55rem; border-radius:999px; background:rgba(255,255,255,0.4); transition:background 0.3s ease, transform 0.3s ease; }
+      .scene-dot.active { background:#ffffff; transform:scale(1.3); }
+    `,
+  },
 };

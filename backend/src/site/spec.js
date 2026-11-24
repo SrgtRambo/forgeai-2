@@ -11,6 +11,7 @@ const PRIMARY_ACTIONS = new Set(["book", "buy", "apply", "contact", "enquire", "
 const RADIUS_VALUES = new Set(["sharp", "soft", "round"]);
 const DENSITY_VALUES = new Set(["compact", "regular", "airy"]);
 const MOTION_VALUES = new Set(["none", "subtle"]);
+const TONE_VALUES = new Set(["brand", "accent", "dark", "surface"]);
 const IMAGE_STYLE_VALUES = new Set(["natural", "warm", "bright", "moody", "monochrome"]);
 const IMAGE_ASPECT_VALUES = new Set(["landscape", "portrait", "square"]);
 const IMAGE_SOURCE_VALUES = new Set(["stock", "upload", "url", "none"]);
@@ -314,6 +315,12 @@ export function validateSpec(spec) {
           errors.push(
             `${sp}: variant "${section.variant}" is not valid for type "${section.type}".`,
           );
+        }
+        if (section.tone !== undefined && !TONE_VALUES.has(section.tone)) {
+          errors.push(`${sp}.tone "${section.tone}" is not valid.`);
+        }
+        if (section.motion !== undefined && !MOTION_VALUES.has(section.motion)) {
+          errors.push(`${sp}.motion "${section.motion}" is not valid.`);
         }
         // Content strings: headings <= 300, body <= 1200, banned phrases.
         if (isPlainObject(section.content)) {

@@ -94,19 +94,53 @@ function buildPage(page, spec, images, baseUrl) {
         fonts: spec.design.fonts,
         density: spec.design.density,
         radius: spec.design.radius,
-        motion: spec.design.motion,
+        motion: section.motion || spec.design.motion,
         imageStyle: spec.design.imageStyle,
       };
       const rendered = variant.render(ctx);
       if (!rendered) return "";
-      return rendered;
+      let out = rendered;
+      if (["brand", "accent", "dark", "surface"].includes(section.tone)) {
+        out = out.replace(/<section class="/, `<section class="tone-${section.tone} `);
+      }
+      if (section.motion === "none") {
+        out = out.replace(/<section /, `<section data-motion="none" `);
+      }
+      return out;
     })
     .filter(Boolean)
     .join("\n");
 
+  const dedupedBody = dedupeIds(bodySections);
+
   const scripts = `<script defer src="js/app.js"></script>`;
 
-  return [head, bodySections, scripts, `</main>`, `</body>`, `</html>`].join("\n");
+  return [head, dedupedBody, scripts, `</main>`, `</body>`, `</html>`].join("\n");
+}
+
+/**
+ * Section renderers derive element ids from the section type, so two
+ * sections of one type on a page (say a menu list plus a menu showcase)
+ * would emit duplicate ids and break their aria references. Rename the
+ * 2nd, 3rd, ... occurrence of every duplicated id, and the reference
+ * (aria-labelledby / aria-controls / for) with the same ordinal, so
+ * each pair stays pointed at its own element.
+ */
+export function dedupeIds(html) {
+  const idCounts = new Map();
+  for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+    idCounts.set(m[1], (idCounts.get(m[1]) || 0) + 1);
+  }
+  const dupes = new Set([...idCounts.entries()].filter(([, c]) => c > 1).map(([id]) => id));
+  if (!dupes.size) return html;
+  const seen = new Map();
+  return html.replace(/\b(id|aria-labelledby|aria-controls|for)="([^"]+)"/g, (match, attr, id) => {
+    if (!dupes.has(id)) return match;
+    const key = attr + ":" + id;
+    const n = (seen.get(key) || 0) + 1;
+    seen.set(key, n);
+    return n === 1 ? match : `${attr}="${id}-${n}"`;
+  });
 }
 
 /** Build the full CSS: tokens + base + section CSS + app CSS. */
@@ -188,6 +222,13 @@ function buildCss(spec, usedSections) {
   lines.push(".btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }");
   lines.push(".btn:hover { filter: brightness(1.08); transform: translateY(-1px); }");
   lines.push("::selection { background: var(--brand); color: #ffffff; }");
+  lines.push("/* Per-section scene tones (spec section.tone) */");
+  lines.push(".tone-brand { background: var(--brand) !important; }");
+  lines.push(".tone-accent { background: var(--accent) !important; }");
+  lines.push(".tone-dark { background: color-mix(in srgb, var(--ink) 90%, #000000) !important; }");
+  lines.push(".tone-surface { background: var(--surface) !important; }");
+  lines.push(".tone-brand :is(h1, h2, h3, p, li), .tone-accent :is(h1, h2, h3, p, li), .tone-dark :is(h1, h2, h3, p, li) { color: #ffffff !important; }");
+  lines.push(".tone-brand .btn, .tone-accent .btn { background: #ffffff !important; color: var(--brand) !important; }");
   lines.push(
     "@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }",
     "@media print { body { background: #fff; color: #000; } .nav-section, .nav-toggle { display: none; } a { text-decoration: underline; } }",
@@ -198,6 +239,11 @@ function buildCss(spec, usedSections) {
     lines.push("html.motion-ready main section { opacity: 0; transform: translateY(14px); transition: opacity 0.6s ease, transform 0.6s ease; }");
     lines.push("html.motion-ready main section.revealed { opacity: 1; transform: none; }");
     lines.push("@media (prefers-reduced-motion: reduce) { html.motion-ready main section { opacity: 1; transform: none; } }");
+    lines.push("html.motion-ready main section[data-motion=\"none\"] { opacity: 1; transform: none; }");
+    lines.push("/* Kinetic headlines: word spans rise in when their section reveals */");
+    lines.push("html.motion-ready .hero h1 .w { display: inline-block; opacity: 0; transform: translateY(0.35em); transition: opacity 0.5s ease, transform 0.5s ease; }");
+    lines.push("html.motion-ready main section.revealed h1 .w { opacity: 1; transform: none; }");
+    lines.push("@media (prefers-reduced-motion: reduce) { html.motion-ready .hero h1 .w { opacity: 1; transform: none; } }");
   }
 
   return lines.join("\n") + "\n";
@@ -213,6 +259,17 @@ function buildJs(spec) {
   // ship only when the spec asks for motion; without them this is a no-op.
   if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) {
     document.documentElement.classList.add('motion-ready');
+    // Kinetic headlines: split hero H1s into word spans (screen readers
+    // get the full text via aria-label; the spans are decorative).
+    document.querySelectorAll('.hero h1').forEach((h1) => {
+      const text = (h1.textContent || '').trim();
+      if (!text) return;
+      h1.setAttribute('aria-label', text);
+      h1.innerHTML = text.split(/\s+/).map((word, i) => {
+        const safe = word.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return '<span class="w" aria-hidden="true" style="transition-delay:' + i * 55 + 'ms">' + safe + '</span>';
+      }).join(' ');
+    });
     const revealObserver = new IntersectionObserver((entries) => {
       entries.forEach((entry) => {
         if (entry.isIntersecting) {
@@ -319,6 +376,41 @@ function buildJs(spec) {
       entries.forEach((entry) => { if (entry.isIntersecting) start(); else stop(); });
     }, { threshold: 0.05 }).observe(particleCanvas);
   }
+
+  // Scroll-scrubbed scenes: a tall hero whose sticky stage crossfades
+  // between scenes as scroll progress advances.
+  document.querySelectorAll('.hero.scenes').forEach((hero) => {
+    const scenes = hero.querySelectorAll('.scene');
+    const dots = hero.querySelectorAll('.scene-dot');
+    if (scenes.length < 2) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let ticking = false;
+    const update = () => {
+      ticking = false;
+      const rect = hero.getBoundingClientRect();
+      const total = rect.height - window.innerHeight;
+      const progress = total > 0 ? Math.min(Math.max(-rect.top / total, 0), 1) : 0;
+      const active = Math.min(scenes.length - 1, Math.floor(progress * scenes.length));
+      scenes.forEach((s, i) => s.classList.toggle('active', i === active));
+      dots.forEach((d, i) => d.classList.toggle('active', i === active));
+    };
+    window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
+    window.addEventListener('resize', update);
+    update();
+  });
+
+  // Showcase switcher: tabs swap the featured item's panel.
+  document.querySelectorAll('.menu.showcase').forEach((section) => {
+    const tabs = section.querySelectorAll('.showcase-tab');
+    const panels = section.querySelectorAll('.showcase-panel');
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const idx = tab.getAttribute('data-index');
+        tabs.forEach((tb) => { tb.classList.toggle('active', tb === tab); tb.setAttribute('aria-selected', tb === tab ? 'true' : 'false'); });
+        panels.forEach((panel) => { panel.hidden = panel.getAttribute('data-index') !== idx; });
+      });
+    });
+  });
 
   // FAQ accordion
   document.querySelectorAll('.faq-question').forEach((button) => {

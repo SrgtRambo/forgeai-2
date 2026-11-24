@@ -4,7 +4,7 @@
 
 export const SECTION_CATALOG = {
   nav: ["split", "centered", "minimal"],
-  hero: ["split-image", "full-bleed", "editorial", "centered", "particles"],
+  hero: ["split-image", "full-bleed", "editorial", "centered", "particles", "scenes"],
   services: ["grid-cards", "numbered-list", "alternating-rows"],
   feature: ["image-left", "image-right", "stacked", "bento"],
   testimonials: ["quote-large", "cards", "rating"],
@@ -15,7 +15,7 @@ export const SECTION_CATALOG = {
   "before-after": ["slider"],
   proof: ["strip"],
   logos: ["marquee"],
-  menu: ["categories-tabs", "two-column-list"],
+  menu: ["categories-tabs", "two-column-list", "showcase"],
   pricing: ["three-tier", "single-plan", "compare"],
   faq: ["accordion"],
   contact: ["form-split", "form-centered"],
