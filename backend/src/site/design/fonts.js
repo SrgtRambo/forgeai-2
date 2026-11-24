@@ -104,3 +104,36 @@ export function isValidFontPairing(display, body) {
   const p = findFontPairing(display);
   return Boolean(p && p.body === body);
 }
+
+// Optional mono fonts for numbers, prices, and code-like details.
+// Independent of the pairings above: design.fonts.mono may name one of these.
+export const MONO_FONTS = [
+  {
+    id: "jetbrains-mono",
+    name: "JetBrains Mono",
+    stack: '"JetBrains Mono", ui-monospace, monospace',
+    googleUrl: "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap",
+  },
+  {
+    id: "ibm-plex-mono",
+    name: "IBM Plex Mono",
+    stack: '"IBM Plex Mono", ui-monospace, monospace',
+    googleUrl: "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&display=swap",
+  },
+  {
+    id: "system-mono",
+    name: "System Mono",
+    stack: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    googleUrl: null,
+  },
+];
+
+export const MONO_FONT_IDS = new Set(MONO_FONTS.map((f) => f.id));
+
+export function findMonoFont(id) {
+  return MONO_FONTS.find((f) => f.id === id);
+}
+
+export function isValidMonoFont(id) {
+  return MONO_FONT_IDS.has(id);
+}

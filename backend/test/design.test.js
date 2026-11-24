@@ -9,8 +9,9 @@ import {
   derivePalette,
 } from "../src/site/design/palette.js";
 import { findBannedPhrase, isCleanCopy, scanBanned } from "../src/site/design/banned.js";
-import { isValidFontPairing, findFontPairing, FONT_PAIRING_IDS } from "../src/site/design/fonts.js";
-import { rootVariables, radiusToken, spaceToken } from "../src/site/design/tokens.js";
+import { isValidFontPairing, findFontPairing, FONT_PAIRING_IDS, isValidMonoFont } from "../src/site/design/fonts.js";
+import { rootVariables, radiusToken, spaceToken, radiusScale } from "../src/site/design/tokens.js";
+import { DESIGN_PRESETS, defaultPresetFor } from "../src/site/design/presets.js";
 
 test("contrast ratio: black on white is 21:1", () => {
   const ratio = contrastRatio("#000000", "#ffffff");
@@ -234,4 +235,52 @@ test("spaceToken: maps density values", () => {
   assert.equal(spaceToken("regular"), "1rem");
   assert.equal(spaceToken("airy"), "1.25rem");
   assert.equal(spaceToken("unknown"), "1rem");
+});
+
+test("design presets: every preset palette passes validatePalette", () => {
+  for (const [id, preset] of Object.entries(DESIGN_PRESETS)) {
+    const result = validatePalette(preset.palette);
+    assert.equal(result.ok, true, `${id}: ${(result.errors || []).join("; ")}`);
+    assert.equal(isValidFontPairing(preset.fonts.display, preset.fonts.body), true, `${id} fonts`);
+  }
+});
+
+test("design presets: defaultPresetFor picks by business type", () => {
+  assert.equal(defaultPresetFor({ businessType: "restaurant" }), DESIGN_PRESETS["warm-local"]);
+  assert.equal(defaultPresetFor({ businessType: "health" }), DESIGN_PRESETS["clean-studio"]);
+  assert.equal(defaultPresetFor({ archetype: "saas" }), DESIGN_PRESETS["app-dashboard"]);
+  assert.equal(defaultPresetFor({ businessType: "fitness" }), DESIGN_PRESETS["midnight-bold"]);
+  assert.equal(defaultPresetFor({}), DESIGN_PRESETS["warm-local"]);
+});
+
+test("radiusScale: differentiates sm/md/lg around the base radius", () => {
+  assert.deepEqual(radiusScale("soft"), { sm: "0.375rem", md: "0.75rem", lg: "1.5rem" });
+  assert.deepEqual(radiusScale("sharp"), { sm: "0.125rem", md: "0.25rem", lg: "0.5rem" });
+});
+
+test("rootVariables: radius tokens differ and body font name resolves to a stack", () => {
+  const css = rootVariables({
+    palette: { bg: "#ffffff", surface: "#f6f6f3", ink: "#131311", muted: "#5c5c58", brand: "#1e4d3b", accent: "#b07d2b" },
+    fonts: { display: "modern-grotesk", body: "Inter" },
+    radius: "soft",
+    density: "regular",
+  });
+  assert.ok(css.includes("--radius-sm: 0.375rem;"));
+  assert.ok(css.includes("--radius-md: 0.75rem;"));
+  assert.ok(css.includes("--radius-lg: 1.5rem;"));
+  assert.ok(css.includes("--font-body: Inter, system-ui, sans-serif;"));
+});
+
+test("rootVariables: emits --font-mono only when fonts.mono is set", () => {
+  const withMono = rootVariables({ fonts: { display: "refined-sans", body: "Manrope", mono: "jetbrains-mono" } });
+  assert.ok(withMono.includes("--font-mono:"));
+  assert.ok(withMono.includes("JetBrains Mono"));
+  const without = rootVariables({ fonts: { display: "refined-sans", body: "Manrope" } });
+  assert.ok(!without.includes("--font-mono:"));
+});
+
+test("isValidMonoFont: known ids only", () => {
+  assert.equal(isValidMonoFont("jetbrains-mono"), true);
+  assert.equal(isValidMonoFont("system-mono"), true);
+  assert.equal(isValidMonoFont("comic-mono"), false);
 });

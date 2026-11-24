@@ -235,3 +235,17 @@ test("booking form has labels for every field", () => {
     assert.ok(new RegExp(`for="${fieldId}"`).test(html), `label for=${fieldId} should exist`);
   }
 });
+
+test("feature bento: renders items with a large first cell", () => {
+  const html = featureVariants.bento.render(CTX);
+  assert.ok(html.includes("feature bento"));
+  assert.ok(html.includes("bento-cell-large"));
+  assert.ok(html.includes("Item one"));
+  assert.ok(html.includes("Item two"));
+  assert.ok(isWellFormed(html));
+});
+
+test("feature bento: no items renders empty string", () => {
+  const html = featureVariants.bento.render({ ...CTX, content: { heading: "Only a heading" } });
+  assert.equal(html, "");
+});

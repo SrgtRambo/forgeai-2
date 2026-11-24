@@ -180,6 +180,13 @@ function buildCss(spec, usedSections) {
     "@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }",
     "@media print { body { background: #fff; color: #000; } .nav-section, .nav-toggle { display: none; } a { text-decoration: underline; } }",
   );
+  if (spec.design.motion === "subtle") {
+    lines.push("");
+    lines.push("/** Scroll reveal (motion: subtle; app.js adds .motion-ready only when motion is allowed) */");
+    lines.push("html.motion-ready main section { opacity: 0; transform: translateY(14px); transition: opacity 0.6s ease, transform 0.6s ease; }");
+    lines.push("html.motion-ready main section.revealed { opacity: 1; transform: none; }");
+    lines.push("@media (prefers-reduced-motion: reduce) { html.motion-ready main section { opacity: 1; transform: none; } }");
+  }
 
   return lines.join("\n") + "\n";
 }
@@ -189,6 +196,21 @@ function buildJs(spec) {
   return `// Forge AI site app: mobile nav, FAQ accordion, form handling, booking storage.
 (function () {
   'use strict';
+
+  // Scroll reveal: sections fade/slide in once visible. The matching styles
+  // ship only when the spec asks for motion; without them this is a no-op.
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && 'IntersectionObserver' in window) {
+    document.documentElement.classList.add('motion-ready');
+    const revealObserver = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('revealed');
+          revealObserver.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.1 });
+    document.querySelectorAll('main section').forEach((el) => revealObserver.observe(el));
+  }
 
   // Mobile nav toggle
   const navToggle = document.querySelector('.nav-toggle');

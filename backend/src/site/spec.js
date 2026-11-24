@@ -2,7 +2,7 @@
 // A site.json spec must pass validateSpec() before it is built.
 // Rules are strict: invalid specs never reach the renderer.
 
-import { isValidFontPairing } from "./design/fonts.js";
+import { isValidFontPairing, isValidMonoFont } from "./design/fonts.js";
 import { isValidSection, sectionVariants } from "./catalog.js";
 
 export const SPEC_VERSION = 1;
@@ -240,6 +240,9 @@ export function validateSpec(spec) {
         errors.push(
           `design.fonts: "${fonts.display}" / "${fonts.body}" is not a valid font pairing.`,
         );
+      }
+      if (fonts.mono && !isValidMonoFont(fonts.mono)) {
+        errors.push(`design.fonts.mono "${fonts.mono}" is not a valid mono font.`);
       }
     }
     if (design.radius && !RADIUS_VALUES.has(design.radius)) {

@@ -13,7 +13,15 @@ passes all of its contrast rules (ink on bg ≥ 4.5, ink on surface ≥ 4.5,
 muted on bg ≥ 4.5, brand on bg ≥ 3, bg ≠ surface). Ratios are listed per preset.
 
 Suggested home: `backend/src/site/design/presets.js`, selected at the
-analysis/spec step. The analyzer's free-form palette proposal stays available
+analysis/spec step.
+
+**Status (2026-11-23): implemented.** presets.js ships the four presets;
+build-spec-from-analysis.js falls back to warm-local; the analyzer prompts
+steer the model to start from a preset; hero type scale is raised;
+`feature: bento` exists; scroll-reveal motion is implemented in build.js;
+tokens.js differentiates the radius scale, resolves body font names to real
+stacks, and picks the shadow by palette darkness; `design.fonts.mono` is
+validated in spec.js. Site test files: 117/117 passing. The analyzer's free-form palette proposal stays available
 for customers who bring their own brand colors (`derivePalette` already
 handles that path); presets are the default when they don't.
 
@@ -80,7 +88,7 @@ services → clean-studio, saas → app-dashboard.
 | CTA band | cta: band (default), card | |
 | Footer | footer: columns (default), minimal | Local businesses: hours/address belong here as real content |
 
-## Gaps found while mapping (in priority order)
+## Gaps found while mapping (all fixed 2026-11-23)
 
 1. **Hero type scale is capped low.** `sections/hero.js` tops out at
    `clamp(1.75rem, 3vw + 1rem, 3rem)` (3.5rem for editorial). The designed

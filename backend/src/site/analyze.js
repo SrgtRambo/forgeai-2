@@ -56,7 +56,7 @@ function stepASystemPrompt() {
           accent: "#hex",
           rationale: "string",
         },
-        fonts: { display: "pairing id", body: "pairing id" },
+        fonts: { display: "pairing id", body: "body font name of that pairing (e.g. Inter)" },
         density: "compact|regular|airy",
         radius: "sharp|soft|round",
         imageStyle: "natural|warm|bright|moody|monochrome",
@@ -81,6 +81,7 @@ function stepASystemPrompt() {
     '- Stock search queries describe the scene, not the brand name. Example: "chef plating dessert in kitchen", not "Pinecone Catering".',
     "- Never invent prices, credentials, awards, addresses, phone numbers, hours, years in business, reviews, or client names. Anything not stated by the customer goes in unknowns.",
     "- Choose font pairing ids from this list: editorial-serif, warm-serif, modern-grotesk, humanist-sans, geometric, condensed-bold, refined-sans, classic-book, tech-mono-accent, soft-rounded.",
+    "- Start from a design preset and name it in palette.rationale: midnight-bold (dark and bold; fitness, food and drink, consumer brands), clean-studio (light and trustworthy; professional services, health, finance), warm-local (warm cream; cafes, salons, shops, trades, restaurants), app-dashboard (dark and dense; tech and tools). Adapt a preset's colors only while keeping WCAG contrast: ink on bg at least 4.5:1, muted on bg at least 4.5:1, brand on bg at least 3:1.",
   ].join("\n");
 }
 
@@ -135,7 +136,7 @@ function stepBSystemPrompt() {
             brand: "#hex",
             accent: "#hex",
           },
-          fonts: { display: "pairing id", body: "pairing id" },
+          fonts: { display: "pairing id", body: "body font name of that pairing (e.g. Inter)" },
           radius: "sharp|soft|round",
           density: "compact|regular|airy",
           motion: "none|subtle",
@@ -187,6 +188,8 @@ function stepBSystemPrompt() {
     "",
     "Requirements:",
     "- Pick section variants that fit the business analysis. Vary variant choice across sections. Do not use the same variant for two consecutive sections of the same type.",
+    "- Feature sections: use the bento variant for 4 to 6 short benefit points (content.items with heading, body, and an icon name from: check, bolt, shield, star, chart, chat, clock, leaf; the first item may carry an imageId). Use image-left or image-right for a single story with one photo.",
+    "- Hero variant: editorial for bold consumer brands, split-image when a strong photo exists, full-bleed for restaurants and hospitality.",
     "- Home page order: nav, hero, then 3 to 6 content sections chosen from the needs flags and the analysis, then contact or cta, then footer.",
     "- Write all copy for this business. Headings are specific to the offer. Body copy is 1 to 3 sentences.",
     "- Images are referenced by id. Each image slot must have an alt written for the specific picture.",
