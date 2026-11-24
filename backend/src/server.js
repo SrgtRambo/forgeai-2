@@ -20,6 +20,7 @@ import { query, transaction } from "./infra/db.js";
 import { put as storagePut, get as storageGet, remove as storageRemove } from "./infra/storage.js";
 import { requireUser } from "./infra/auth.js";
 import { createAnalyzer } from "./site/analyze.js";
+import { applyAspectChange, parseAspectInstruction } from "./site/revise.js";
 import { buildSite } from "./site/build.js";
 import { enforcePresetDesign } from "./site/design/presets.js";
 import { validateByType, validateSocialKit, validateWorkflow, validateSpreadsheet } from "./qa/validator.js";
@@ -428,6 +429,77 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
       );
 
       res.json({ briefId: req.params.id, spec: storedSpec });
+    }),
+  );
+
+  // Talk to the site: change aspects from a plain instruction without
+  // regenerating. Deterministic changes (presets, colors, corners,
+  // spacing, motion, section variants) apply instantly with no model
+  // call; anything else falls back to the AI revision path. Either way
+  // the result must pass validateSpec before it is saved, and a rebuild
+  // (images + build + QA only, no generation) refreshes the preview.
+  app.post(
+    "/api/site/briefs/:id/talk",
+    requireUser,
+    handle(async (req, res) => {
+      const { instruction, change: rawChange } = req.body || {};
+      if (!instruction && !rawChange) {
+        return res.status(400).json({ error: "instruction or change is required." });
+      }
+
+      const rows = await db.query(
+        `select spec from site_briefs where id = $1 and user_id = $2`,
+        [req.params.id, req.user.id],
+      );
+      if (!rows[0]) return res.status(404).json({ error: "Brief not found." });
+      const spec = rows[0].spec;
+
+      let nextSpec = null;
+      let applied = null;
+
+      const change = rawChange || (instruction ? parseAspectInstruction(instruction) : null);
+      if (change) {
+        try {
+          const out = applyAspectChange(spec, change);
+          nextSpec = out.spec;
+          applied = out.applied;
+        } catch (err) {
+          return res.status(422).json({ error: err.message });
+        }
+      } else if (instruction) {
+        const modelChat = chat ?? createMultiProviderChat({ referer: config.frontendUrl });
+        const aiResult = await applyRevisionAI(
+          modelChat,
+          config.models?.standard || config.modelStandard,
+          spec,
+          instruction,
+        );
+        if (aiResult) {
+          nextSpec = aiResult;
+          applied = "AI revision applied.";
+        }
+      }
+
+      if (!nextSpec) {
+        return res
+          .status(422)
+          .json({ error: "That instruction could not be applied. Try a design change (preset, color, corners, spacing) or a clearer edit." });
+      }
+
+      const check = validateSpec(nextSpec);
+      if (!check.ok) {
+        return res
+          .status(422)
+          .json({ error: "The change would make the site invalid, so it was not applied.", errors: check.errors });
+      }
+
+      await db.query(
+        `update site_briefs set spec = $1, updated_at = now() where id = $2 and user_id = $3`,
+        [JSON.stringify(nextSpec), req.params.id, req.user.id],
+      );
+      jobs.enqueueRebuild(req.params.id);
+
+      res.json({ briefId: req.params.id, applied, spec: nextSpec });
     }),
   );
 
