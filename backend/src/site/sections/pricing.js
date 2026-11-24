@@ -1,5 +1,5 @@
 // Pricing section.
-// Variants: three-tier, single-plan.
+// Variants: three-tier, single-plan, compare.
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
@@ -93,6 +93,62 @@ export const variants = {
       .plan-features li { font-family:var(--font-body); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); margin:0 0 calc(var(--space-unit) * 0.5); color:var(--ink); }
       .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
       .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+    `,
+  },
+  compare: {
+    // Comparison grid drafted with a free Claude (Haiku, via Duck.ai) in a
+    // parallel-coder experiment, then adapted to this module's content
+    // shape (plans / featured / buttonLabel) and house CSS conventions.
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "Pricing");
+      const plans = (Array.isArray(content.plans) ? content.plans : []).filter((p) => p && p.name);
+      if (!plans.length) return "";
+      const id = sectionId(content);
+      return `
+        <section class="pricing compare" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          <h2 id="${id}-heading">${heading}</h2>
+          ${content.body ? `<p class="compare-body">${esc(content.body)}</p>` : ""}
+          <div class="compare-grid">
+            ${plans
+              .map(
+                (plan) => `
+              <div class="compare-card${plan.featured ? " featured" : ""}">
+                ${plan.featured ? `<span class="compare-badge">Most popular</span>` : ""}
+                <h3>${esc(plan.name)}</h3>
+                <div class="price">${esc(plan.price || "")}${plan.period ? `<span class="period">${esc(plan.period)}</span>` : ""}</div>
+                ${plan.description ? `<p>${esc(plan.description)}</p>` : ""}
+                <ul class="plan-features">
+                  ${Array.isArray(plan.features) ? plan.features.map((f) => `<li>✓ ${esc(f)}</li>`).join("") : ""}
+                </ul>
+                ${plan.buttonLabel ? `<a href="${esc(plan.buttonHref || "#contact")}" class="btn">${esc(plan.buttonLabel)}</a>` : ""}
+              </div>
+            `,
+              )
+              .join("")}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .pricing.compare { padding:calc(var(--space-unit) * 3) 0; background:var(--bg); color:var(--ink); }
+      .pricing.compare > * { max-width:1120px; margin:0 auto; padding:0 var(--space-unit); }
+      .pricing h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 2); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); text-align:center; }
+      .pricing.compare .compare-body { text-align:center; color:var(--muted); font-family:var(--font-body); font-size:clamp(0.95rem,1.1vw + 0.4rem,1.1rem); margin-top:calc(var(--space-unit) * -1); margin-bottom:calc(var(--space-unit) * 2); }
+      .compare-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:calc(var(--space-unit) * 1.5); align-items:stretch; }
+      .compare-card { position:relative; background:var(--surface); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 1.5); text-align:center; display:flex; flex-direction:column; }
+      .compare-card.featured { border:2px solid var(--brand); box-shadow:0 0 20px rgba(0,0,0,0.08); }
+      .compare-badge { position:absolute; top:-0.75rem; right:var(--space-unit); background:var(--brand); color:#ffffff; font-family:var(--font-body); font-size:0.75rem; font-weight:700; letter-spacing:0.05em; text-transform:uppercase; padding:0.2rem 0.6rem; border-radius:var(--radius); }
+      .compare-card h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.75); font-size:clamp(1.25rem,1.5vw + 0.5rem,1.5rem); color:var(--ink); }
+      .compare-card .price { font-family:var(--font-display); font-weight:700; font-size:clamp(1.75rem,3vw + 0.5rem,2.5rem); color:var(--brand); margin:0 0 calc(var(--space-unit) * 1); }
+      .compare-card .period { font-size:1rem; font-weight:400; color:var(--muted); }
+      .compare-card p { font-family:var(--font-body); margin:0 0 calc(var(--space-unit) * 1); font-size:clamp(0.95rem,1.1vw + 0.4rem,1.1rem); line-height:1.5; color:var(--ink); }
+      .compare-card .plan-features { list-style:none; margin:0 0 calc(var(--space-unit) * 1.5); padding:0; text-align:left; flex:1; }
+      .compare-card .plan-features li { font-family:var(--font-body); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); margin:0 0 calc(var(--space-unit) * 0.5); color:var(--ink); }
+      .compare-card .btn { margin-top:auto; }
+      .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
+      .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+      @media (min-width:1024px) { .compare-card.featured { transform:scale(1.04); } }
     `,
   },
 };

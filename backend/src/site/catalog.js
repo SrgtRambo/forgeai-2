@@ -16,7 +16,7 @@ export const SECTION_CATALOG = {
   proof: ["strip"],
   logos: ["marquee"],
   menu: ["categories-tabs", "two-column-list"],
-  pricing: ["three-tier", "single-plan"],
+  pricing: ["three-tier", "single-plan", "compare"],
   faq: ["accordion"],
   contact: ["form-split", "form-centered"],
   booking: ["inline-form"],
