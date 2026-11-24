@@ -19,7 +19,7 @@ export const SECTION_CATALOG = {
   faq: ["accordion"],
   contact: ["form-split", "form-centered"],
   booking: ["inline-form"],
-  cta: ["band", "card"],
+  cta: ["band", "card", "split-image"],
   footer: ["columns", "minimal"],
 };
 

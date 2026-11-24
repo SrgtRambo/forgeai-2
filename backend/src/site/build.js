@@ -111,7 +111,7 @@ function buildPage(page, spec, images, baseUrl) {
 
 /** Build the full CSS: tokens + base + section CSS + app CSS. */
 function buildCss(spec, usedSections) {
-  const { palette, fonts, radius, density } = spec.design;
+  const { palette, fonts, radius, density, imageStyle } = spec.design;
   const lines = [];
   lines.push("/** Forge AI design tokens */");
   lines.push(rootVariables({ palette, fonts, radius, density }));
@@ -130,6 +130,15 @@ function buildCss(spec, usedSections) {
   );
   lines.push("button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }");
   lines.push("img { max-width: 100%; height: auto; display: block; }");
+  // Photo grading: one consistent treatment per design imageStyle, so the
+  // stock photos on a generated site look art-directed rather than random.
+  // "natural" deliberately adds no filter.
+  const imgFilters = {
+    moody: "saturate(0.82) contrast(1.06) brightness(0.94)",
+    warm: "saturate(1.07) contrast(1.02) sepia(0.12)",
+    bright: "saturate(1.03) contrast(1.01) brightness(1.05)",
+  };
+  if (imgFilters[imageStyle]) lines.push(`main img { filter: ${imgFilters[imageStyle]}; }`);
   lines.push("h1, h2, h3, h4 { font-family: var(--font-display); margin-top: 0; line-height: 1.25; }");
   lines.push("h1 { font-size: clamp(2rem, 4vw + 1rem, 3.5rem); }");
   lines.push("h2 { font-size: clamp(1.5rem, 3vw + 0.5rem, 2.5rem); }");

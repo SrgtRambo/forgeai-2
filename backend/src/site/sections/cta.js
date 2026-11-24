@@ -1,5 +1,5 @@
 // CTA section.
-// Variants: band, card.
+// Variants: band, card, split-image.
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
@@ -11,6 +11,15 @@ function esc(s) {
 }
 function sectionId(content) {
   return `cta-${esc((content.sectionId || "cta").toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`;
+}
+
+function imgUrl(ctx, id) {
+  return (ctx.images && ctx.images[id]) || "";
+}
+function imageCredit(ctx, id) {
+  const c = (ctx.imageCredits && ctx.imageCredits[id]) || {};
+  if (!c.photographer) return "";
+  return `<p class="image-credit">Photo by ${esc(c.photographer)} on ${c.provider === "unsplash" ? "Unsplash" : c.provider || "Stock"}</p>`;
 }
 
 export const type = "cta";
@@ -67,6 +76,40 @@ export const variants = {
       .cta-card p { font-family:var(--font-body); margin:0 0 calc(var(--space-unit) * 1.5); font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:var(--ink); }
       .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
       .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+    `,
+  },
+  "split-image": {
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "Get started today");
+      const body = esc(content.body || "");
+      const id = sectionId(content);
+      const imageId = content.imageId || "";
+      const url = imgUrl(ctx, imageId);
+      const alt = esc(content.imageAlt || "");
+      return `
+        <section class="cta split-image" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          <div class="cta-split">
+            <div class="cta-text">
+              <h2 id="${id}-heading">${heading}</h2>
+              ${body ? `<p>${body}</p>` : ""}
+              ${content.buttonLabel ? `<a href="${esc(content.buttonHref || "#")}" class="btn">${esc(content.buttonLabel)}</a>` : ""}
+            </div>
+            ${url ? `<div class="cta-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .cta.split-image { padding:calc(var(--space-unit) * 3) 0; background:var(--bg); color:var(--ink); }
+      .cta.split-image > * { max-width:1120px; margin:0 auto; padding:0 var(--space-unit); }
+      .cta-split { display:grid; grid-template-columns:1fr; gap:calc(var(--space-unit) * 2); align-items:center; }
+      @media (min-width: 768px) { .cta-split { grid-template-columns:1.1fr 1fr; } }
+      .cta.split-image .cta-text h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.75); font-size:clamp(1.5rem,2vw + 0.75rem,2.25rem); color:var(--ink); }
+      .cta.split-image .cta-text p { font-family:var(--font-body); margin:0 0 calc(var(--space-unit) * 1.5); font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:var(--ink); }
+      .cta-image img { width:100%; height:100%; max-height:420px; object-fit:cover; border-radius:var(--radius); }
+      .cta.split-image .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
+      .cta.split-image .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
     `,
   },
 };

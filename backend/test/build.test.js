@@ -106,3 +106,15 @@ test("build-spec: an analysis palette is kept, not replaced by a preset", () => 
   const spec = buildSpecFromAnalysis({ businessType: "restaurant", businessName: "Testaurant", palette });
   assert.deepEqual(spec.design.palette, palette);
 });
+
+test("build: moody imageStyle grades every photo in the CSS", async () => {
+  const spec = buildSpecFromAnalysis({ businessType: "fitness", businessName: "Iron Works", businessSummary: "A gym." });
+  const { files } = await buildSite(spec, spec.images, {});
+  assert.ok(files["css/site.css"].includes("saturate(0.82)"), "moody filter present");
+});
+
+test("build: natural imageStyle adds no photo filter", async () => {
+  const spec = buildSpecFromAnalysis({ businessType: "tech", businessName: "Toolify", businessSummary: "Software." });
+  const { files } = await buildSite(spec, spec.images, {});
+  assert.ok(!files["css/site.css"].includes("main img { filter:"), "no filter for natural");
+});
