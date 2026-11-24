@@ -46,3 +46,22 @@ test("validateSpreadsheet fails with empty buffer", () => {
   const r = validateSpreadsheet(Buffer.alloc(0));
   assert.equal(r.passed, false);
 });
+
+test("validateWebsite warns (but still passes) when a site has no photography", () => {
+  const files = { "index.html": "<html><body><p>Text only</p></body></html>", "styles.css": "body{}", "app.js": "console.log(1)" };
+  const r = validateWebsite(files);
+  assert.equal(r.passed, true);
+  assert.equal(r.checks.find((c) => c.name === "Site includes photography").status, "warn");
+});
+
+test("validateWebsite warns when the hero section has no visual", () => {
+  const files = {
+    "index.html": '<html><body><section class="s-hero"><h1>Hi</h1></section><section class="s-gallery"><img src="https://x/y.jpg" alt="Y"></section></body></html>',
+    "styles.css": "body{}",
+    "app.js": "console.log(1)",
+  };
+  const r = validateWebsite(files);
+  assert.equal(r.checks.find((c) => c.name === "Hero has a visual").status, "warn");
+  assert.equal(r.checks.find((c) => c.name === "Site includes photography").status, "pass");
+  assert.equal(r.checks.find((c) => c.name === "Images have alt text").status, "pass");
+});

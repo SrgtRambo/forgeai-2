@@ -39,6 +39,35 @@ export function validateWebsite(files) {
   }
   checks.push({ name: "Images present", status: "pass" });
 
+  // Imagery quality (advisory only — these warn, they never fail a build).
+  // Text-only generated sites read as basic; a visual in the hero and
+  // photos across the page are the cheapest quality signal there is.
+  const htmlAll = Object.entries(files)
+    .filter(([name]) => name.endsWith(".html"))
+    .map(([, content]) => String(content))
+    .join("\n");
+  const allImgs = htmlAll.match(/<img\b[^>]*>/g) || [];
+  checks.push({
+    name: "Site includes photography",
+    status: allImgs.length > 0 ? "pass" : "warn",
+  });
+  const heroStart = htmlAll.indexOf("s-hero");
+  if (heroStart !== -1) {
+    const heroEnd = htmlAll.indexOf("<section", heroStart + 6);
+    const heroHtml = htmlAll.slice(heroStart, heroEnd === -1 ? undefined : heroEnd);
+    checks.push({
+      name: "Hero has a visual",
+      status: /<img|<video/.test(heroHtml) ? "pass" : "warn",
+    });
+  }
+  if (allImgs.length > 0) {
+    const missingAlt = allImgs.filter((tag) => !/\balt="[^"]+"/.test(tag)).length;
+    checks.push({
+      name: "Images have alt text",
+      status: missingAlt === 0 ? "pass" : "warn",
+    });
+  }
+
   return { passed: issues.length === 0, issues, checks };
 }
 
