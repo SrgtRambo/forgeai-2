@@ -23,6 +23,7 @@ import { createAnalyzer } from "./site/analyze.js";
 import { applyAspectChange, parseAspectInstruction } from "./site/revise.js";
 import { collectBriefImages } from "./site/brief-images.js";
 import { buildZip } from "./packager.js";
+import { publishedPathCandidates, pickPublishedFile, contentTypeFor, siteFileKey, persistBuiltFiles } from "./site/published.js";
 import { buildSite } from "./site/build.js";
 import { enforcePresetDesign } from "./site/design/presets.js";
 import { validateByType, validateSocialKit, validateWorkflow, validateSpreadsheet } from "./qa/validator.js";
@@ -1311,6 +1312,57 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
       res.json({ briefId: rows[0].id, spec: rows[0].spec });
     }),
   );
+
+  // ---------- Published site serving (public) ----------
+  // Serves the actual built HTML/CSS/JS behind a published URL. Files
+  // come from storage (persisted by every non-failed rebuild); a brief
+  // published before persistence existed is built once on the fly,
+  // persisted, and then served from the fresh build.
+  async function servePublished(req, res) {
+    const rows = await db.query(
+      `select sb.id, sb.spec from site_briefs sb
+       join purchases p on p.brief_id = sb.id
+       where p.published_url = $1`,
+      [`/sites/${req.params.slug}`],
+    );
+    if (!rows[0]) return res.status(404).json({ error: "Published site not found." });
+    const briefId = rows[0].id;
+    const requestPath = req.params[0] || "";
+
+    const send = (buffer, path) => {
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; script-src 'self'",
+      );
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Type", contentTypeFor(path));
+      res.send(buffer);
+    };
+
+    for (const candidate of publishedPathCandidates(requestPath)) {
+      const obj = await storageGet(siteFileKey(briefId, candidate));
+      if (obj) return send(obj.buffer, candidate);
+    }
+
+    const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
+    const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
+    const images = await collectBriefImages({
+      db,
+      briefId,
+      spec: rows[0].spec,
+      unsplash: unsplashProvider,
+      pexels: pexelsProvider,
+      storageGet,
+    });
+    const { files } = await buildSite(rows[0].spec, images, { baseUrl: config.baseUrl });
+    await persistBuiltFiles({ storagePut, briefId, files });
+    const picked = pickPublishedFile(requestPath, files);
+    if (!picked) return res.status(404).json({ error: "Page not found." });
+    return send(Buffer.isBuffer(picked.content) ? picked.content : Buffer.from(String(picked.content)), picked.path);
+  }
+
+  app.get("/sites/:slug", handle(servePublished));
+  app.get("/sites/:slug/*", handle(servePublished));
 
   // ---------- Project duplication ----------
 
