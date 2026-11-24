@@ -85,6 +85,28 @@ export function hasBrandColors(brandColors) {
  * the model proposed — a model-chosen palette is how generated sites end up
  * default-blue. Returns the original spec when brand colors are present.
  */
+/**
+ * Two alternate design directions for a brief (the Safe / Bold /
+ * Wildcard pattern, minus the decks): the presets that are NOT the
+ * brief's current design. Deterministic, no model calls — the Studio
+ * can offer them as one-tap swaps through the talk route's preset
+ * change, which already rebuilds.
+ */
+export function alternateDesigns(spec, { businessType } = {}) {
+  const palette = spec?.design?.palette || {};
+  let currentId = PRESET_IDS.find((id) => {
+    const p = DESIGN_PRESETS[id].palette;
+    return p.bg === palette.bg && p.brand === palette.brand;
+  });
+  if (!currentId) {
+    const def = defaultPresetFor({ businessType });
+    currentId = PRESET_IDS.find((id) => DESIGN_PRESETS[id] === def);
+  }
+  return PRESET_IDS.filter((id) => id !== currentId)
+    .slice(0, 2)
+    .map((id) => ({ id, design: presetDesign(getPreset(id)) }));
+}
+
 export function enforcePresetDesign(spec, { businessType, brandColors } = {}) {
   if (hasBrandColors(brandColors)) return spec;
   if (!spec || typeof spec !== "object" || !spec.design) return spec;

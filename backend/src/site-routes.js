@@ -8,7 +8,8 @@ import sharp from "sharp";
 import { put as storagePut, get as storageGet, remove as storageRemove } from "./infra/storage.js";
 import { requireUser } from "./infra/auth.js";
 import { createAnalyzer } from "./site/analyze.js";
-import { enforcePresetDesign } from "./site/design/presets.js";
+import { enforcePresetDesign, hasBrandColors, alternateDesigns } from "./site/design/presets.js";
+import { applyReferenceDesign, parseReferenceUrl } from "./site/reference.js";
 import { applyAspectChange, parseAspectInstruction } from "./site/revise.js";
 import { applyRevisionAI } from "./revision-ai.js";
 import { createMultiProviderChat } from "./ai-client.js";
@@ -74,7 +75,7 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
     "/api/site/analyze",
     requireUser,
     handle(async (req, res) => {
-      const { description, businessName, industry, location, brandColors } = req.body || {};
+      const { description, businessName, industry, location, brandColors, referenceUrl } = req.body || {};
 
       if (!businessName || typeof businessName !== "string" || businessName.trim().length === 0) {
         return res.status(400).json({ error: "businessName is required." });
@@ -94,6 +95,10 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
             return res.status(400).json({ error: "brandColors must be hex colors (#rrggbb)." });
           }
         }
+      }
+
+      if (referenceUrl !== undefined && referenceUrl !== null && referenceUrl !== "" && !parseReferenceUrl(referenceUrl)) {
+        return res.status(400).json({ error: "referenceUrl must be a public http(s) URL." });
       }
 
       const today = new Date().toISOString().slice(0, 10);
@@ -116,7 +121,7 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
         modelCopy: config.modelCopy,
       });
 
-      const input = { description, businessName, industry, location, brandColors };
+      const input = { description, businessName, industry, location, brandColors, referenceUrl: referenceUrl || undefined };
       const { analysis, spec: modelSpec } = await modelAnalyzer.run(input);
       // Presets rule here, at the route — not inside the analyzer. Unless
       // the customer supplied brand colors, the model's design is replaced
@@ -124,10 +129,29 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
       // model-chosen palette can't ship a default-blue site. Keeping this
       // out of the analyzer matters: behavior changes inside the model
       // path are what broke Studio generation on Nov 24.
-      const spec = enforcePresetDesign(modelSpec, {
+      let spec = enforcePresetDesign(modelSpec, {
         businessType: modelSpec?.meta?.businessType,
         brandColors,
       });
+
+      // Reference-site design: when the customer pointed at a site they
+      // admire (and didn't supply their own brand colors), borrow that
+      // site's palette and fonts. Deterministic extraction at the
+      // route — the analyzer is untouched, and a dead link just keeps
+      // the preset design.
+      if (referenceUrl && !hasBrandColors(brandColors)) {
+        spec = await applyReferenceDesign(spec, referenceUrl);
+      }
+
+      // Two alternate directions ride along with the brief so the
+      // Studio can offer one-tap design swaps (talk route preset
+      // change). No extra model calls.
+      spec = {
+        ...spec,
+        designAlternates: alternateDesigns(spec, {
+          businessType: modelSpec?.meta?.businessType,
+        }),
+      };
 
       let briefId;
       const briefRows = await db.query(

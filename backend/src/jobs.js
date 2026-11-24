@@ -128,9 +128,39 @@ export function createJobRunner({ db, config, chat, log = console }) {
         }
       }
 
-      const { files } = await buildSite(spec, images, { baseUrl: config.baseUrl });
+      let { files } = await buildSite(spec, images, { baseUrl: config.baseUrl });
 
-      const qaResult = await runQA({ files, chat, modelCritic: config.modelCritic });
+      let qaResult = await runQA({ files, chat, modelCritic: config.modelCritic });
+
+      // Bounded auto-fix, one round, no model calls: horizontal
+      // overflow is usually a density problem, so rebuild once at the
+      // next density down and keep whichever build QA likes better.
+      // When the tighter build wins, the brief's spec is updated so
+      // the fix survives later rebuilds.
+      const pagesOf = (r) => r?.report?.pages || [];
+      const errorCount = (r) => pagesOf(r).reduce((n, pg) => n + (pg.errors?.length || 0), 0);
+      const hasOverflow = (r) => pagesOf(r).some((pg) => pg.overflow);
+      if (hasOverflow(qaResult) && spec.design?.density && spec.design.density !== "compact") {
+        const stepped = {
+          ...spec,
+          design: { ...spec.design, density: spec.design.density === "airy" ? "regular" : "compact" },
+        };
+        try {
+          const retry = await buildSite(stepped, images, { baseUrl: config.baseUrl });
+          const retryQa = await runQA({ files: retry.files, chat, modelCritic: config.modelCritic });
+          if (!hasOverflow(retryQa) || errorCount(retryQa) < errorCount(qaResult)) {
+            files = retry.files;
+            qaResult = retryQa;
+            await db.query(`update site_briefs set spec = $1 where id = $2`, [
+              JSON.stringify(stepped),
+              briefId,
+            ]);
+            log.info?.(`[rebuild] brief ${briefId} auto-fix: density -> ${stepped.design.density}`);
+          }
+        } catch (fixErr) {
+          log.error?.(`[rebuild] brief ${briefId} auto-fix failed:`, fixErr);
+        }
+      }
       const qaReportKey = `briefs/${briefId}/qa-report.json`;
       await storagePut(qaReportKey, Buffer.from(JSON.stringify(qaResult.report, null, 2)), "application/json");
 
