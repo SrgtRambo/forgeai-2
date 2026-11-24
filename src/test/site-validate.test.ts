@@ -32,5 +32,51 @@ describe("deterministic checks on a real draft", () => {
   it("reads an older single-list draft as one Home page", () => {
     const legacy = cleanPlan({ businessName: "Old", tagline: "", accent: "blue", sections: [{ type: "hero", title: "Hi", body: "B", items: [], cta: null }] });
     expect(legacy?.pages[0]?.key).toBe("home"); expect(legacy?.sections).toHaveLength(1);
+    expect(legacy?.demoMode).toBe(false);
+  });
+
+  it("allows clearly fictional demo details but still removes invented contacts and endorsements", () => {
+    const demoRequest = { ...req, demoMode: true, noPrices: false };
+    const demoPlan = cleanPlan({
+      ...raw,
+      demoMode: true,
+      request: demoRequest,
+      pages: raw.pages.map((page) => ({
+        ...page,
+        sections: [
+          ...page.sections.map((section) => section.type === "portfolio"
+            ? { ...section, items: [...section.items, { title: "Sample tune-up", text: "Illustrative option", price: "$50" }] }
+            : section),
+          ...(page.key === "home" ? [
+            { type: "hours", title: "Sample hours", body: "Open weekdays, 9 to 5.", items: [], cta: null },
+          ] : []),
+        ],
+      })),
+    })!;
+    const checked = checkPlan(demoPlan, demoRequest);
+    const text = JSON.stringify(checked.plan);
+
+    expect(checked.plan.demoMode).toBe(true);
+    expect(checked.plan.sections.some((section) => section.type === "hours")).toBe(true);
+    expect(checked.plan.sections.flatMap((section) => section.items).some((item) => item.price === "$50")).toBe(true);
+    expect(checked.plan.sections.some((section) => section.type === "testimonials")).toBe(false);
+    expect(text).not.toMatch(/hello@linen|www\.linen/i);
+  });
+
+  it("keeps the no-prices exclusion active in demo mode", () => {
+    const demoRequest = { ...req, demoMode: true, noPrices: true };
+    const demoPlan = cleanPlan({
+      ...raw,
+      demoMode: true,
+      request: demoRequest,
+      pages: raw.pages.map((page) => ({
+        ...page,
+        sections: page.sections.map((section) => section.type === "portfolio"
+          ? { ...section, items: [...section.items, { title: "Sample tune-up", text: "Illustrative option", price: "$50" }] }
+          : section),
+      })),
+    })!;
+    const checked = checkPlan(demoPlan, demoRequest);
+    expect(checked.plan.sections.flatMap((section) => section.items).some((item) => item.price)).toBe(false);
   });
 });

@@ -35,13 +35,13 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   const noPrices = refusesPrices(req);
   const quotesGiven = /["“”']/.test(req.facts) || /\btestimonial|review|quote/i.test(req.facts);
   const noTestimonials = refuses(req, /testimonials?|reviews?/i) || !req.features.includes("testimonials") || !quotesGiven;
-  const hoursGiven = /\d|mon|tue|wed|thu|fri|sat|sun|daily|open/i.test(req.facts);
+  const hoursGiven = req.demoMode || /\d|mon|tue|wed|thu|fri|sat|sun|daily|open/i.test(req.facts);
 
   const invented = (s: string) => {
     const e = s.match(EMAIL)?.some((m) => !sourceLower.includes(m.replace(/\.+$/, "").toLowerCase()));
     const p = s.match(PHONE)?.some((m) => !sourceDigits.includes(digits(m)));
     const u = URL_RE.test(s); URL_RE.lastIndex = 0;
-    const money = (s.match(MONEY) ?? []).some((m) => noPrices || !sourceDigits.includes(digits(m)));
+    const money = (s.match(MONEY) ?? []).some((m) => noPrices || (!req.demoMode && !sourceDigits.includes(digits(m))));
     MONEY.lastIndex = 0;
     const claim = CLAIMS.exec(s);
     const c = !!claim && !sourceLower.includes(claim[0].toLowerCase());
@@ -68,7 +68,7 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
       if (s.type === "hours" && !hoursGiven) { counts.hours++; return []; }
       const items = s.items.map((i) => {
         let price = i.price;
-        if (price && (noPrices || !sourceDigits.includes(digits(price)) || digits(price) === "")) { price = null; counts.price++; }
+        if (price && (noPrices || (!req.demoMode && (!sourceDigits.includes(digits(price)) || digits(price) === "")))) { price = null; counts.price++; }
         return { title: cleanText(i.title), text: cleanText(i.text), price };
       }).filter((i) => i.title || i.text);
       return [{ ...s, title: cleanText(s.title) || s.title.replace(URL_RE, "").replace(EMAIL, ""), body: cleanText(s.body), items, cta: s.cta && invented(s.cta).e ? null : s.cta }];
@@ -78,7 +78,7 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   if (counts.contact) fixes.push(`Removed ${counts.contact} contact detail${counts.contact > 1 ? "s" : ""} or link${counts.contact > 1 ? "s" : ""} you did not give`);
   else passed.push("No invented emails, phone numbers or links");
   if (counts.price) fixes.push(noPrices ? `Removed ${counts.price} price${counts.price > 1 ? "s" : ""}, as you asked for none` : `Removed ${counts.price} price${counts.price > 1 ? "s" : ""} not in your facts`);
-  else passed.push(noPrices ? "No prices, as you asked" : "Only prices from your facts");
+  else passed.push(noPrices ? "No prices, as you asked" : req.demoMode ? "Any demo prices are illustrative" : "Only prices from your facts");
   if (counts.claim) fixes.push(`Removed ${counts.claim} unsupported claim${counts.claim > 1 ? "s" : ""} (awards, guarantees, years)`);
   else passed.push("No invented awards, guarantees or numbers");
   if (counts.filler) fixes.push(`Cut ${counts.filler} generic filler sentence${counts.filler > 1 ? "s" : ""}`);

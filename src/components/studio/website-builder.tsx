@@ -17,7 +17,7 @@ import { backend } from "@/lib/backend";
 import { saveProject, updateProjectDraft } from "@/lib/api";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import {
-  COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, requestToMessage, type WebsiteRequest,
+  COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, requestToMessage, sampleWebsiteRequest, type WebsiteRequest,
 } from "@/lib/website-request";
 
 const STEPS = ["Business", "Goals & pages", "Style", "Review"] as const;
@@ -37,10 +37,17 @@ function Field({ id, label, hint, children }: { id: string; label: string; hint?
   );
 }
 
+function hasWebsiteAnswers(request: WebsiteRequest): boolean {
+  const blank = emptyRequest();
+  return (Object.keys(blank) as (keyof WebsiteRequest)[]).some((key) =>
+    JSON.stringify(request[key]) !== JSON.stringify(blank[key]),
+  );
+}
+
 export function WebsiteBuilder(props: {
   request: WebsiteRequest; setRequest: (r: WebsiteRequest) => void;
   plan: SitePlan | null; setPlan: (p: SitePlan | null) => void;
-  savedId: string | null; onSaved: (id: string) => void; onBack: () => void;
+  savedId: string | null; onSaved: (id: string) => void; onBack: () => void; onDetachSaved: () => void;
   initialStep?: number;
 }) {
   const { request: r, setRequest, plan, setPlan, savedId } = props;
@@ -51,12 +58,35 @@ export function WebsiteBuilder(props: {
   const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string; provider: string } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [sampleNotice, setSampleNotice] = useState<string | null>(null);
   const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
   const abortRef = useRef<AbortController | null>(null);
   // Fields the person has typed in or chosen this session: a profile prefill never overwrites them.
   const touched = useRef(new Set<string>());
 
-  const set = <K extends keyof WebsiteRequest>(k: K, v: WebsiteRequest[K]) => { touched.current.add(k); setRequest({ ...r, [k]: v }); };
+  const set = <K extends keyof WebsiteRequest>(k: K, v: WebsiteRequest[K]) => {
+    touched.current.add(k);
+    setSampleNotice(null);
+    if (k === "demoMode" && plan) {
+      setDirty(true);
+      if (v === true) setPlan({ ...plan, demoMode: true });
+    }
+    setRequest({ ...r, [k]: v });
+  };
+  const fillTestAnswers = () => {
+    if ((hasWebsiteAnswers(r) || plan || savedId) &&
+      !window.confirm("Replace the current answers and draft in this session with fictional test answers? This does not generate, save, or delete a stored project.")) return;
+    setRequest(sampleWebsiteRequest());
+    setPlan(null);
+    setDirty(false);
+    setReport(null);
+    setErrorText(null);
+    setStages([]);
+    touched.current.clear();
+    if (savedId) props.onDetachSaved();
+    setSampleNotice("Test answers filled. Edit any answer; Demo mode remains off until you choose it.");
+    setStep(0);
+  };
   const step1Ok = r.name.trim().length > 0 && r.description.trim().length >= 10;
   const step2Ok = r.pages.length > 0;
   const words = requestToMessage(r).length;
@@ -219,6 +249,7 @@ export function WebsiteBuilder(props: {
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-semibold">{plan.businessName}</h2>
               <Badge variant="outline">Preview · not published</Badge>
+              {plan.demoMode && <Badge className="border-amber-400/50 bg-amber-400/15 text-amber-900 hover:bg-amber-400/15">Demo mode · fictional content</Badge>}
               {savedId && !dirty ? <Badge className="bg-success/15 text-success hover:bg-success/15">Saved</Badge> : <Badge variant="outline" className="border-amber-400/50 text-amber-300">Unsaved</Badge>}
             </div>
             <p className="mt-1 text-sm text-muted-foreground">{plan.pages.length} {plan.pages.length === 1 ? "page" : "pages"} · {plan.sections.length} sections · {STYLE_OPTIONS.find((s) => s.id === plan.style)?.label}</p>
@@ -228,6 +259,27 @@ export function WebsiteBuilder(props: {
             <Button variant="outline" onClick={() => void generate()} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
             <Button variant="forge" onClick={() => void save()} disabled={saving || (!!savedId && !dirty)}>{saving ? "Saving…" : savedId ? (dirty ? "Save changes" : "Saved") : "Save draft"}</Button>
           </div>
+        </div>
+
+        <div className="mt-6 rounded-xl border border-border bg-card/60 p-4 sm:flex sm:items-center sm:justify-between sm:gap-4">
+          <div>
+            <h3 id="website-composition-label" className="text-sm font-semibold">Page composition</h3>
+            <p className="mt-1 text-xs text-muted-foreground">Switch layouts without rewriting or losing your draft.</p>
+          </div>
+          <ToggleGroup
+            type="single"
+            value={plan.composition}
+            aria-labelledby="website-composition-label"
+            onValueChange={(value) => {
+              if (value !== "editorial" && value !== "showcase") return;
+              setPlan({ ...plan, composition: value });
+              setDirty(true);
+            }}
+            className="mt-3 grid grid-cols-2 sm:mt-0"
+          >
+            <ToggleGroupItem value="editorial" aria-label="Editorial composition">Editorial</ToggleGroupItem>
+            <ToggleGroupItem value="showcase" aria-label="Showcase composition">Showcase</ToggleGroupItem>
+          </ToggleGroup>
         </div>
 
         <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_300px]">
@@ -290,6 +342,14 @@ export function WebsiteBuilder(props: {
         <section className="mt-8" aria-labelledby="s1">
           <h2 id="s1" className="text-xl font-semibold">Tell us about the business</h2>
           <p className="mt-1 text-sm text-muted-foreground">The draft is written only from what you give here. Nothing is made up.</p>
+          <div className="mt-5 flex flex-col gap-2 rounded-xl border border-border bg-background/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium">Try the builder with a fictional business</p>
+              <p className="mt-1 text-xs text-muted-foreground">Fills every step locally. It does not generate, save, or turn on Demo mode.</p>
+            </div>
+            <Button type="button" variant="outline" onClick={fillTestAnswers} className="shrink-0"><Wand2 aria-hidden /> Fill with test answers</Button>
+          </div>
+          {sampleNotice && <p className="mt-3 text-sm text-muted-foreground" role="status">{sampleNotice}</p>}
           <div className="mt-5"><ProfilePrefill onApply={(p) => { const { next, filled } = prefillWebsite(r, p, touched.current); setRequest(next); return filled; }} /></div>
           <div className="mt-6 grid gap-5 md:grid-cols-2">
             <Field id="w-name" label="Business name"><Input id="w-name" maxLength={TEXT_LIMITS.name} value={r.name} onChange={(e) => set("name", e.target.value)} placeholder="Northside Bike Works" /></Field>
@@ -393,6 +453,16 @@ export function WebsiteBuilder(props: {
                 </ToggleGroup>
               </div>
             </div>
+            <label className="flex items-center justify-between gap-4 rounded-xl border border-amber-400/30 bg-amber-400/5 px-4 py-3 text-sm">
+              <span>
+                <span className="font-medium">Demo mode</span>
+                <span className="block max-w-2xl text-xs leading-relaxed text-muted-foreground">
+                  Allows clearly fictional illustrative details. Any imagery must be app-approved stock; this preview uses placeholders when none are supplied. Fake personal contact details, testimonials, awards, and guarantees stay blocked. The preview is labeled; your exclusions, including No prices, still apply.
+                  {plan?.demoMode && " This saved preview stays labeled as a demo until you generate a new non-demo draft."}
+                </span>
+              </span>
+              <Switch checked={r.demoMode} onCheckedChange={(checked) => set("demoMode", checked)} aria-label="Demo mode" />
+            </label>
           </div>
           {nav(true, () => setStep(3), "Review")}
         </section>
@@ -406,7 +476,7 @@ export function WebsiteBuilder(props: {
             {[
               { t: "Business", s: 0, v: [r.name, r.industry, r.audience, r.personality.join(", ")].filter(Boolean).join(" · ") },
               { t: "Goals & pages", s: 1, v: `${GOALS.find((g) => g.id === r.goal)?.label} · Home, ${r.pages.map((p) => PAGE_OPTIONS.find((o) => o.id === p)?.label).join(", ")}${r.features.length ? ` · ${r.features.map((f) => FEATURE_OPTIONS.find((o) => o.id === f)?.label).join(", ")}` : ""}${r.noPrices ? " · No prices" : ""}` },
-              { t: "Style", s: 2, v: `${STYLE_OPTIONS.find((s) => s.id === r.style)?.label} · ${COLOR_OPTIONS.find((c) => c.id === r.accent)?.label} · ${r.layout === "multi" ? "Multi-page" : "One page"} · ${r.density}` },
+              { t: "Style", s: 2, v: `${STYLE_OPTIONS.find((s) => s.id === r.style)?.label} · ${COLOR_OPTIONS.find((c) => c.id === r.accent)?.label} · ${r.layout === "multi" ? "Multi-page" : "One page"} · ${r.density}${r.demoMode ? " · Demo mode" : ""}` },
             ].map((b) => (
               <div key={b.t} className="rounded-xl border border-border bg-background/40 p-4">
                 <dt className="flex items-center justify-between text-sm font-semibold">{b.t}

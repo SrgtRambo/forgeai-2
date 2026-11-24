@@ -68,12 +68,35 @@ export interface WebsiteRequest {
   accent: string;
   layout: "multi" | "single";
   density: "spacious" | "compact";
+  /** Fictional illustrative content is allowed only when the user explicitly enables this. */
+  demoMode: boolean;
 }
 
 export const emptyRequest = (): WebsiteRequest => ({
   name: "", industry: "", description: "", audience: "", personality: [], references: "",
   goal: "leads", pages: ["about", "services", "contact"], features: ["contact-form"], facts: "", noPrices: false,
-  mustInclude: "", mustAvoid: "", style: "clean", accent: "auto", layout: "multi", density: "spacious",
+  mustInclude: "", mustAvoid: "", style: "clean", accent: "auto", layout: "multi", density: "spacious", demoMode: false,
+});
+
+/** Local-only fictional answers for trying every Website Builder step. */
+export const sampleWebsiteRequest = (): WebsiteRequest => ({
+  ...emptyRequest(),
+  name: "Northside Bike Works",
+  industry: "Bicycle repair",
+  description: "Same-day repairs and tune-ups for commuters and e-bike riders. Customers can request a repair appointment online.",
+  audience: "Commuters and e-bike riders who need dependable repairs",
+  personality: ["Friendly", "Professional"],
+  goal: "bookings",
+  pages: ["services", "contact"],
+  features: ["contact-form", "process"],
+  noPrices: true,
+  mustInclude: "Explain how a customer can request a repair appointment.",
+  mustAvoid: "prices, testimonials, invented contact details, unsupported awards",
+  style: "bold",
+  accent: "teal",
+  layout: "multi",
+  density: "spacious",
+  demoMode: false,
 });
 
 const txt = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/<[^>]*>/g, "").trim().slice(0, max) : "");
@@ -105,6 +128,7 @@ export function cleanRequest(raw: unknown): WebsiteRequest | null {
     accent: pick(COLOR_OPTIONS, r.accent, "auto"),
     layout: r.layout === "single" ? "single" : "multi",
     density: r.density === "compact" ? "compact" : "spacious",
+    demoMode: r.demoMode === true,
   };
 }
 
@@ -140,6 +164,7 @@ export function requestToMessage(r: WebsiteRequest): string {
     r.mustAvoid && `Must avoid: ${r.mustAvoid}`,
     r.references && `Existing website or references (for context only, never quote or link them): ${r.references}`,
     `Visual style: ${label(STYLE_OPTIONS, r.style)}`,
+    r.demoMode && "DEMO MODE: fictional illustrative business details are allowed, but never invent a real person's contact details, testimonials, awards, certifications, or guarantees. Use only app-approved stock imagery if any is supplied; never invent image URLs or credits. The preview must be visibly labeled as a demo. Honor all exclusions, especially 'no prices'.",
   ].filter(Boolean).join("\n");
 }
 
