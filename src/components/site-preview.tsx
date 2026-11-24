@@ -213,6 +213,11 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
   return (
     <div className="@container overflow-hidden" data-testid="site-preview" data-composition={plan.composition} data-palette={plan.design.palette}
       style={{ background: palette.page, color: palette.text, fontFamily: "var(--font-site-body)" }}>
+      {plan.demoMode && (
+        <p role="note" className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs font-semibold text-amber-950">
+          Demo preview — fictional illustrative content, not a real business offer.
+        </p>
+      )}
       <header style={{ background: l.page }} className="relative border-b border-slate-200 px-6 @3xl:px-12">
         <nav aria-label={`${plan.businessName} main`} className="flex h-16 items-center justify-between gap-4">
           <span style={{ color: c.text, fontFamily: siteHeadingFont(plan.design) }} className={`truncate text-lg ${l.heading}`}>{plan.businessName}</span>

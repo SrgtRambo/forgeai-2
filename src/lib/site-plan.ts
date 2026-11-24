@@ -24,6 +24,8 @@ export interface SitePlan {
   design: SiteDesignPlan;
   /** The selected locally composed candidate. */
   composition: SiteComposition;
+  /** Carried with the saved/exported data so fictional demo content stays labeled. */
+  demoMode: boolean;
   contactForm: boolean;
   seo: { title: string; description: string };
   pages: PlanPage[];
@@ -87,7 +89,7 @@ export function cleanPlan(raw: unknown): SitePlan | null {
   const design = cleanSiteDesign(r.design, request ?? {
     name: businessName, industry: "", description: "", audience: "", personality: [], references: "",
     goal: "leads", pages: [], features: [], facts: "", noPrices: false, mustInclude: "", mustAvoid: "",
-    style, accent, layout: "multi", density,
+    style, accent, layout: "multi", density, demoMode: false,
   });
   const hasPortfolio = pages.some((p) => p.sections.some((s) => s.type === "portfolio" || s.type === "gallery"));
   return {
@@ -100,6 +102,7 @@ export function cleanPlan(raw: unknown): SitePlan | null {
     composition: r.composition === "showcase" || r.composition === "editorial"
       ? r.composition
       : defaultComposition(design, hasPortfolio),
+    demoMode: r.demoMode === true || request?.demoMode === true,
     contactForm: r.contactForm === true,
     seo: { title: str(seoRaw.title, 70) || `${businessName}${tagline ? ` — ${tagline}` : ""}`.slice(0, 70), description: str(seoRaw.description, 170) || tagline },
     pages,

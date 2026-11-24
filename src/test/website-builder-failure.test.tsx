@@ -36,6 +36,7 @@ function renderBuilder() {
       savedId={null}
       onSaved={vi.fn()}
       onBack={vi.fn()}
+      onDetachSaved={vi.fn()}
       initialStep={3}
     />,
   );

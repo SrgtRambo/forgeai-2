@@ -73,6 +73,12 @@ function StudioPage() {
     if (projectId) void navigate({ to: "/studio", search: {}, replace: true });
   }
 
+  function detachSavedProject() {
+    setSavedId(null);
+    setSession((n) => n + 1);
+    if (projectId) void navigate({ to: "/studio", search: {}, replace: true });
+  }
+
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:py-12">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -116,6 +122,7 @@ function StudioPage() {
             savedId={savedId}
             onSaved={(id) => { setSavedId(id); void navigate({ to: "/studio", search: { project: id }, replace: true }); }}
             onBack={() => setBuilding(false)}
+            onDetachSaved={detachSavedProject}
           />
         )}
       </div>

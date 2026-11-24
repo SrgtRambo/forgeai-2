@@ -1,7 +1,7 @@
 // Foundable-native data access: the signed-in person's own session talks to the website's database,
 // which only ever returns their own projects.
 import { backend } from "@/lib/backend";
-import type { SitePlan } from "@/lib/site-plan";
+import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import { cleanWorkflowPlan, type WorkflowPlan } from "@/lib/workflow-spec";
 
 export interface ApiUser { id: string; name: string | null; email: string | null }
@@ -41,7 +41,8 @@ function asAny(row: Record<string, unknown>): AnyProject | null {
     const plan = cleanWorkflowPlan(row.plan);
     return plan ? ({ ...(row as unknown as ApiProject), category: "workflow", plan }) : null;
   }
-  return { ...(row as unknown as ApiProject), category: "website" };
+  const plan = cleanPlan(row.plan);
+  return plan ? { ...(row as unknown as ApiProject), category: "website", plan } : null;
 }
 
 export async function listAllProjects(): Promise<AnyProject[]> {
