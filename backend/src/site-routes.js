@@ -177,6 +177,25 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
     }),
   );
 
+  // The signed-in user's sites, newest first — the console's list.
+  app.get(
+    "/api/site/briefs",
+    requireUser,
+    handle(async (req, res) => {
+      const rows = await db.query(
+        `select id, updated_at,
+                spec->'meta'->>'businessName' as business_name,
+                spec->'hosting' as hosting
+           from site_briefs
+          where user_id = $1
+          order by updated_at desc
+          limit 50`,
+        [req.user.id],
+      );
+      res.json({ briefs: rows });
+    }),
+  );
+
   app.get(
     "/api/site/briefs/:id",
     requireUser,
