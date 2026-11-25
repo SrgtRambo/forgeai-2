@@ -17,6 +17,9 @@ import { validateSpec } from "./site/spec.js";
 import { createUnsplashProvider } from "./images/unsplash.js";
 import { createPexelsProvider } from "./images/pexels.js";
 import { createCommonsProvider } from "./images/commons.js";
+import { buildSite } from "./site/build.js";
+import { collectBriefImages } from "./site/brief-images.js";
+import { deployToNetlify, deployToCloudflare } from "./site/deploy.js";
 import { isPrivateAddress, processImageUrl } from "./images/resolve.js";
 import JSZip from "jszip";
 
@@ -305,6 +308,76 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
   // call; anything else falls back to the AI revision path. Either way
   // the result must pass validateSpec before it is saved, and a rebuild
   // (images + build + QA only, no generation) refreshes the preview.
+  // One-click deploy: build the brief and push it to the owner's own
+  // Netlify or Cloudflare Pages account. The provider token arrives in
+  // the request body and is never stored.
+  app.post(
+    "/api/site/briefs/:id/deploy/:provider",
+    requireUser,
+    handle(async (req, res) => {
+      const provider = req.params.provider;
+      if (provider !== "netlify" && provider !== "cloudflare") {
+        return res.status(400).json({ error: "provider must be netlify or cloudflare." });
+      }
+      const { token, siteId, siteName, accountId, projectName } = req.body || {};
+      if (!token) return res.status(400).json({ error: "A provider API token is required." });
+      if (provider === "cloudflare" && !accountId) {
+        return res.status(400).json({ error: "accountId is required for Cloudflare deploys." });
+      }
+      if (provider === "cloudflare" && !projectName) {
+        return res.status(400).json({ error: "projectName is required for Cloudflare deploys." });
+      }
+
+      const rows = await db.query(
+        `select spec from site_briefs where id = $1 and user_id = $2`,
+        [req.params.id, req.user.id],
+      );
+      if (!rows[0]) return res.status(404).json({ error: "Brief not found." });
+      const spec = rows[0].spec;
+
+      const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
+      const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
+      const commonsProvider = createCommonsProvider();
+      const images = await collectBriefImages({
+        db,
+        briefId: req.params.id,
+        spec,
+        unsplash: unsplashProvider,
+        pexels: pexelsProvider,
+        commons: commonsProvider,
+        storageGet,
+      });
+      const { files } = await buildSite(spec, images, { baseUrl: config.baseUrl });
+
+      let result;
+      try {
+        result =
+          provider === "netlify"
+            ? await deployToNetlify({ token, files, siteId, siteName })
+            : await deployToCloudflare({ token, files, accountId, projectName });
+      } catch (err) {
+        return res.status(502).json({ error: err.message });
+      }
+
+      spec.hosting = {
+        ...(spec.hosting || {}),
+        deployment: {
+          provider,
+          url: result.url,
+          ref: result.siteId || result.projectName,
+          deployedAt: new Date().toISOString(),
+        },
+      };
+      if (validateSpec(spec).ok) {
+        await db.query(`update site_briefs set spec = $1 where id = $2`, [
+          JSON.stringify(spec),
+          req.params.id,
+        ]);
+      }
+      return res.json({ briefId: req.params.id, ...result });
+    }),
+  );
+
   app.post(
     "/api/site/briefs/:id/talk",
     requireUser,
