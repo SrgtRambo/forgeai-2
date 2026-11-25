@@ -710,8 +710,7 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
         if (aiSpec) appSpec = createAppSpec(aiSpec);
       }
       if (!appSpec) appSpec = createAppSpec({ name, description, entities, features });
-      const zip = await (await import("jszip")).default().generateAsync({ type: "nodebuffer" });
-      // Build zip manually
+      // Build the zip from the generated files.
       const JSZip = (await import("jszip")).default;
       const z = new JSZip();
       for (const [path, content] of Object.entries(appSpec.files)) {
