@@ -5,7 +5,7 @@ import rateLimit from "express-rate-limit";
 import Stripe from "stripe";
 import multer from "multer";
 import sharp from "sharp";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 
 import { loadConfig } from "./config.js";
@@ -187,6 +187,15 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
   });
 
   // ---------- Site brief routes (extracted to site-routes.js) ----------
+  // The backend's own console: a small static page (backend/public)
+  // that drives the site APIs below — list, publish, talk, domains,
+  // deploy, export. The page itself holds no data; every call it makes
+  // goes through requireUser like any other client.
+  app.use(
+    "/console",
+    express.static(fileURLToPath(new URL("../public", import.meta.url)), { index: "index.html" }),
+  );
+
   registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsplash, pexels, handle });
 
   // ---------- Checkout with optional briefId ----------
