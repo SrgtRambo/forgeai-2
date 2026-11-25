@@ -11,7 +11,7 @@ export const SECTION_CATALOG = {
   stats: ["row", "band"],
   process: ["steps-horizontal", "steps-vertical"],
   team: ["initial-cards", "photo-cards"],
-  gallery: ["masonry", "grid", "carousel", "arc"],
+  gallery: ["masonry", "grid", "carousel", "arc", "horizontal"],
   "before-after": ["slider"],
   proof: ["strip"],
   logos: ["marquee"],

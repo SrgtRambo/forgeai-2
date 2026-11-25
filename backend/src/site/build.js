@@ -243,6 +243,7 @@ function buildCss(spec, usedSections) {
   lines.push(".tone-surface { background: var(--surface) !important; }");
   lines.push(".tone-brand :is(h1, h2, h3, p, li), .tone-accent :is(h1, h2, h3, p, li), .tone-dark :is(h1, h2, h3, p, li) { color: #ffffff !important; }");
   lines.push(".tone-brand .btn, .tone-accent .btn { background: #ffffff !important; color: var(--brand) !important; }");
+  lines.push("[data-parallax] { transform: scale(1.18); will-change: transform; }");
   lines.push("/* Section textures (design.texture / section.texture) — palette-derived layers over the flat tone */");
   lines.push(`main .tex-grain.tex-grain { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url%28%23n%29' opacity='0.07'/%3E%3C/svg%3E"); }`);
   lines.push(`main .tex-paper.tex-paper { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.55' numOctaves='2'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url%28%23n%29' opacity='0.05'/%3E%3C/svg%3E"); }`);
@@ -397,6 +398,39 @@ function buildJs(spec) {
     new IntersectionObserver((entries) => {
       entries.forEach((entry) => { if (entry.isIntersecting) start(); else stop(); });
     }, { threshold: 0.05 }).observe(particleCanvas);
+  }
+
+  // Parallax images + horizontal-scroll galleries (rAF-throttled).
+  const scrollFx = [];
+  document.querySelectorAll('[data-parallax]').forEach((el) => scrollFx.push({ kind: 'parallax', el }));
+  document.querySelectorAll('.gallery.horizontal:not(.hscroll-static)').forEach((el) => scrollFx.push({ kind: 'hscroll', el, track: el.querySelector('.hscroll-track') }));
+  if (scrollFx.length && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    let fxTicking = false;
+    const updateFx = () => {
+      fxTicking = false;
+      const vh = window.innerHeight;
+      for (const fx of scrollFx) {
+        if (fx.kind === 'parallax') {
+          const host = fx.el.parentElement;
+          if (!host) continue;
+          const r = host.getBoundingClientRect();
+          if (r.bottom < 0 || r.top > vh) continue;
+          const progress = (r.top + r.height / 2 - vh / 2) / vh;
+          fx.el.style.transform = 'scale(1.18) translateY(' + (progress * -4).toFixed(2) + '%)';
+        } else if (fx.track) {
+          const r = fx.el.getBoundingClientRect();
+          const total = fx.el.offsetHeight - vh;
+          if (total <= 0) continue;
+          const progress = Math.min(1, Math.max(0, -r.top / total));
+          const max = fx.track.scrollWidth - fx.el.clientWidth + vh * 0.16;
+          fx.track.style.transform = 'translateX(' + (-progress * Math.max(0, max)).toFixed(1) + 'px)';
+        }
+      }
+    };
+    const onFxScroll = () => { if (!fxTicking) { fxTicking = true; requestAnimationFrame(updateFx); } };
+    window.addEventListener('scroll', onFxScroll, { passive: true });
+    window.addEventListener('resize', onFxScroll);
+    updateFx();
   }
 
   // Scroll-scrubbed scenes: a tall hero whose sticky stage crossfades

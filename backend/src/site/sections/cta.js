@@ -161,7 +161,7 @@ export const variants = {
       const id = sectionId(content);
       return `
         <section class="cta backdrop" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
-          ${url ? `<div class="cta-backdrop-bg"><img src="${esc(url)}" alt="" loading="lazy" decoding="async"></div>` : ""}
+          ${url ? `<div class="cta-backdrop-bg"><img src="${esc(url)}" alt=""${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async"></div>` : ""}
           <div class="cta-inner backdrop-inner">
             <h2 id="${id}-heading">${heading}</h2>
             ${body ? `<p>${body}</p>` : ""}

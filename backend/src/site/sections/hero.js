@@ -88,7 +88,7 @@ export const variants = {
       const hasImage = Boolean(url && alt);
       return `
         <section class="hero full-bleed" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="hero-heading">
-          ${hasImage ? `<div class="hero-bg"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async"></div>` : ""}
+          ${hasImage ? `<div class="hero-bg"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async"></div>` : ""}
           <div class="hero-content">
             ${imageCredit(ctx, imageId)}
             <h1 id="hero-heading">${heading}</h1>
@@ -122,7 +122,7 @@ export const variants = {
       const hasImage = Boolean(url && alt);
       return `
         <section class="hero particles" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="hero-heading">
-          ${hasImage ? `<div class="hero-bg"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async"></div>` : ""}
+          ${hasImage ? `<div class="hero-bg"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async"></div>` : ""}
           ${motion === "subtle" ? `<canvas class="hero-particles" aria-hidden="true"></canvas>` : ""}
           <div class="hero-content">
             ${imageCredit(ctx, imageId)}
@@ -260,7 +260,7 @@ export const variants = {
           <div class="display-inner">
             <h1 id="hero-heading">${heading}</h1>
             ${body ? `<p class="display-body">${body}</p>` : ""}
-            ${hasImage ? `<div class="display-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+            ${hasImage ? `<div class="display-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
           </div>
         </section>
       `;
@@ -270,7 +270,7 @@ export const variants = {
       .display-inner { max-width:1240px; margin:0 auto; padding:0 var(--space-unit); }
       .hero.display h1 { font-family:var(--font-display); font-size:clamp(3.2rem,12.5vw,11rem); line-height:0.95; letter-spacing:-0.02em; color:#ffffff; margin:0; position:relative; z-index:2; }
       .display-body { font-family:var(--font-body); font-size:clamp(1.05rem,1.4vw + 0.5rem,1.35rem); line-height:1.6; color:#ffffff; opacity:0.85; max-width:52ch; margin:calc(var(--space-unit) * 1.5) 0 0; position:relative; z-index:2; }
-      .display-image { margin-top:calc(var(--space-unit) * 2); border-radius:var(--radius); }
+      .display-image { margin-top:calc(var(--space-unit) * 2); border-radius:var(--radius); overflow:hidden; }
       .display-image img { width:100%; height:auto; max-height:560px; object-fit:cover; display:block; border-radius:var(--radius); }
       .display-image .image-credit { color:#ffffff; opacity:0.7; }
       @media (min-width:900px) {

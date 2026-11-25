@@ -156,4 +156,39 @@ export const variants = {
       }
     `,
   },
+  horizontal: {
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "Gallery");
+      const items = (Array.isArray(content.items) ? content.items : []).filter((item) => imgUrl(ctx, item.imageId));
+      if (!items.length) return "";
+      const id = sectionId(content);
+      const animated = ctx.motion === "subtle" && items.length > 1;
+      return `
+        <section class="gallery horizontal${animated ? "" : " hscroll-static"}" style="--space-unit:${space(density)};--radius:${radius(rad)};--panels:${items.length};" aria-labelledby="${id}-heading">
+          <div class="hscroll-sticky">
+            <h2 id="${id}-heading">${heading}</h2>
+            <div class="hscroll-track">
+              ${items.map((item) => `<figure class="hscroll-item"><img src="${esc(imgUrl(ctx, item.imageId))}" alt="${esc(item.alt || "")}" loading="lazy" decoding="async"><figcaption>${esc(item.caption || "")}</figcaption>${itemCredit(ctx, item.imageId)}</figure>`).join("")}
+            </div>
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .gallery.horizontal { background:var(--bg); color:var(--ink); height:calc(var(--panels) * 90vh); padding:0; }
+      .gallery.horizontal .hscroll-sticky { position:sticky; top:0; height:100vh; overflow:hidden; display:flex; flex-direction:column; justify-content:center; gap:calc(var(--space-unit) * 1.5); }
+      .gallery.horizontal h2 { font-family:var(--font-display); margin:0; padding:0 var(--space-unit); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); text-align:center; }
+      .hscroll-track { display:flex; gap:calc(var(--space-unit) * 1.5); padding:0 8vw; will-change:transform; }
+      .hscroll-item { flex:0 0 min(74vw, 540px); margin:0; }
+      .hscroll-item img { width:100%; height:58vh; object-fit:cover; display:block; border-radius:var(--radius); background:var(--surface); }
+      .hscroll-item figcaption { font-family:var(--font-body); margin:calc(var(--space-unit) * 0.5) 0 0; font-size:clamp(0.85rem,1vw + 0.25rem,0.95rem); color:var(--muted); }
+      .gallery.horizontal.hscroll-static { height:auto; padding:calc(var(--space-unit) * 3) 0; }
+      .hscroll-static .hscroll-sticky { position:static; height:auto; overflow:visible; }
+      .hscroll-static .hscroll-track { overflow-x:auto; scroll-snap-type:x mandatory; will-change:auto; padding-bottom:calc(var(--space-unit) * 0.5); }
+      .hscroll-static .hscroll-item { scroll-snap-align:center; }
+      .hscroll-static .hscroll-item img { height:auto; aspect-ratio:4/3; }
+    `,
+  }
+
 };

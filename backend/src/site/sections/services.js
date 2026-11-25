@@ -1,6 +1,8 @@
 // Services section.
 // Variants: grid-cards, numbered-list, alternating-rows.
 
+import { iconSvg, iconForService } from "./icons.js";
+
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
 function esc(s) {
@@ -29,6 +31,7 @@ export const variants = {
               .map(
                 (item, i) => `
               <article class="service-card">
+                <div class="service-icon-chip">${iconSvg(iconForService(item), "service-icon")}</div>
                 <h3>${esc(item.heading || item.title || "Service")}</h3>
                 <p>${esc(item.body || item.description || "")}</p>
               </article>
@@ -45,6 +48,8 @@ export const variants = {
       .services h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 2); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); }
       .services-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:calc(var(--space-unit) * 1.5); }
       .service-card { background:var(--surface); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 1.5); }
+      .service-icon-chip { width:2.75rem; height:2.75rem; display:flex; align-items:center; justify-content:center; background:var(--bg); color:var(--brand); border-radius:calc(var(--radius) * 0.5); margin-bottom:calc(var(--space-unit) * 1); }
+      .service-icon { width:1.5rem; height:1.5rem; }
       .service-card h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.75); font-size:clamp(1.1rem,1.25vw + 0.4rem,1.25rem); color:var(--ink); }
       .service-card p { font-family:var(--font-body); margin:0; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); line-height:1.5; color:var(--ink); }
     `,
