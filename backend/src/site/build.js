@@ -3,6 +3,7 @@
 // No build step: plain HTML/CSS/JS that opens by double-clicking index.html.
 
 import { rootVariables } from "./design/tokens.js";
+import { contrastRatio } from "./design/palette.js";
 import { SECTION_MODULES } from "./sections/index.js";
 import { isValidFontPairing } from "./design/fonts.js";
 
@@ -100,11 +101,21 @@ function buildPage(page, spec, images, baseUrl) {
       const rendered = variant.render(ctx);
       if (!rendered) return "";
       let out = rendered;
+      const classPrefix = [];
       if (["brand", "accent", "dark", "surface"].includes(section.tone)) {
-        out = out.replace(/<section class="/, `<section class="tone-${section.tone} `);
+        classPrefix.push(`tone-${section.tone}`);
+      }
+      const texture = ["grain", "paper", "halftone", "dotgrid", "blueprint", "contour", "fluted"].includes(section.texture)
+        ? section.texture
+        : spec.design?.texture && spec.design.texture !== "none"
+          ? spec.design.texture
+          : null;
+      if (texture) classPrefix.push(`tex-${texture}`);
+      if (classPrefix.length) {
+        out = out.replace(/<(section|footer|nav) class="/, `<$1 class="${classPrefix.join(" ")} `);
       }
       if (section.motion === "none") {
-        out = out.replace(/<section /, `<section data-motion="none" `);
+        out = out.replace(/<(section|footer|nav) /, `<$1 data-motion="none" `);
       }
       return out;
     })
@@ -146,6 +157,9 @@ export function dedupeIds(html) {
 /** Build the full CSS: tokens + base + section CSS + app CSS. */
 function buildCss(spec, usedSections) {
   const { palette, fonts, radius, density, imageStyle } = spec.design;
+  // Button label color follows the brand: white on dark brands, near-
+  // black on light ones (a lime brand with white text fails contrast).
+  const btnText = contrastRatio("#ffffff", palette.brand) >= contrastRatio("#161616", palette.brand) ? "#ffffff" : "#161616";
   const lines = [];
   lines.push("/** Forge AI design tokens */");
   lines.push(rootVariables({ palette, fonts, radius, density }));
@@ -217,7 +231,7 @@ function buildCss(spec, usedSections) {
   lines.push(".form-message { min-height: 1.2em; }");
   lines.push(".success-message { font-weight: 600; color: var(--brand); }");
   lines.push(
-    ".btn { display: inline-block; background: var(--brand); color: #ffffff; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; transition: filter 0.15s ease, transform 0.15s ease; }",
+    `.btn { display: inline-block; background: var(--brand); color: ${btnText}; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; transition: filter 0.15s ease, transform 0.15s ease; }`,
   );
   lines.push(".btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }");
   lines.push(".btn:hover { filter: brightness(1.08); transform: translateY(-1px); }");
@@ -229,6 +243,14 @@ function buildCss(spec, usedSections) {
   lines.push(".tone-surface { background: var(--surface) !important; }");
   lines.push(".tone-brand :is(h1, h2, h3, p, li), .tone-accent :is(h1, h2, h3, p, li), .tone-dark :is(h1, h2, h3, p, li) { color: #ffffff !important; }");
   lines.push(".tone-brand .btn, .tone-accent .btn { background: #ffffff !important; color: var(--brand) !important; }");
+  lines.push("/* Section textures (design.texture / section.texture) — palette-derived layers over the flat tone */");
+  lines.push(`main .tex-grain.tex-grain { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url%28%23n%29' opacity='0.07'/%3E%3C/svg%3E"); }`);
+  lines.push(`main .tex-paper.tex-paper { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.55' numOctaves='2'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url%28%23n%29' opacity='0.05'/%3E%3C/svg%3E"); }`);
+  lines.push('main .tex-halftone.tex-halftone { background-image: radial-gradient(color-mix(in srgb, var(--ink) 13%, transparent) 1.2px, transparent 1.4px); background-size: 14px 14px; }');
+  lines.push('main .tex-dotgrid.tex-dotgrid { background-image: radial-gradient(color-mix(in srgb, var(--ink) 20%, transparent) 1px, transparent 1.2px); background-size: 22px 22px; }');
+  lines.push('main .tex-blueprint.tex-blueprint { background-image: linear-gradient(color-mix(in srgb, #ffffff 9%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, #ffffff 9%, transparent) 1px, transparent 1px); background-size: 28px 28px; }');
+  lines.push(`main .tex-contour.tex-contour { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'%3E%3Cg fill='none' stroke='%23000000' stroke-opacity='0.09'%3E%3Ccircle cx='120' cy='120' r='28'/%3E%3Ccircle cx='120' cy='120' r='58'/%3E%3Ccircle cx='120' cy='120' r='88'/%3E%3Ccircle cx='120' cy='120' r='114'/%3E%3C/g%3E%3C/svg%3E"); }`);
+  lines.push('main .tex-fluted.tex-fluted { background-image: repeating-linear-gradient(90deg, rgba(255,255,255,0.05) 0 2px, transparent 2px 16px), repeating-linear-gradient(90deg, rgba(0,0,0,0.045) 0 1px, transparent 1px 16px); }');
   lines.push(
     "@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }",
     "@media print { body { background: #fff; color: #000; } .nav-section, .nav-toggle { display: none; } a { text-decoration: underline; } }",

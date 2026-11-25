@@ -74,6 +74,18 @@ function serveStatic(dir) {
 }
 
 /** Run QA against built files. Returns { passed, report, screenshots }. */
+/**
+ * Advisory tap-target summary: interactive controls smaller than the
+ * 44px guideline on the mobile viewport. Pure — boxes come from the
+ * page evaluation in runQA.
+ */
+export function summarizeTapTargets(boxes, minSize = 44) {
+  return (boxes || [])
+    .filter((b) => b && (b.width < minSize || b.height < minSize))
+    .slice(0, 10)
+    .map((b) => ({ tag: b.tag, text: b.text || "", width: b.width, height: b.height }));
+}
+
 export async function runQA({
   files,
   modelCritic,
@@ -114,11 +126,13 @@ export async function runQA({
         viewports: [],
         errors: [],
         axeViolations: [],
+        tapTargets: [],
         bannedText: [],
         overflow: false,
       };
 
       let axeDone = false;
+      let tapDone = false;
 
       for (const vp of VIEWPORTS) {
         const page = await browser.newPage();
@@ -163,6 +177,36 @@ export async function runQA({
             pageResult.axeViolations.push(...(await runAxeOnPage(page, axeSource)));
           } catch (err) {
             pageResult.axeError = err.message;
+          }
+        }
+
+        // Tap targets — once per page, on the first (mobile) viewport.
+        // Advisory only: small controls are listed in the report, they
+        // never fail the gate. Inline text links are excluded (WCAG
+        // exempts them); buttons, inputs, tabs, and button-styled
+        // links are measured against the 44px guideline.
+        if (!tapDone) {
+          tapDone = true;
+          try {
+            const boxes = await page.evaluate(() => {
+              const els = document.querySelectorAll('button, input, select, textarea, [role="button"], [role="tab"], a.btn, a[class*="button"]');
+              const out = [];
+              els.forEach((el) => {
+                const r = el.getBoundingClientRect();
+                const style = window.getComputedStyle(el);
+                if (!r.width || !r.height || style.visibility === "hidden" || style.display === "none") return;
+                out.push({
+                  tag: el.tagName.toLowerCase(),
+                  text: (el.textContent || el.value || "").trim().slice(0, 30),
+                  width: Math.round(r.width),
+                  height: Math.round(r.height),
+                });
+              });
+              return out;
+            });
+            pageResult.tapTargets = summarizeTapTargets(boxes);
+          } catch (err) {
+            pageResult.tapTargetError = err.message;
           }
         }
 
@@ -227,7 +271,7 @@ export async function runCritic({ chat, model, screenshots }) {
       {
         role: "system",
         content:
-          "You are a senior design critic. Score the website screenshots 1-10 for layout, typography, imagery, originality, professionalism. List issues as {section, problem, fix} where fix is one of: change-variant, change-palette-role, change-font-pairing, change-density, rewrite-copy, swap-image-query, remove-section, move-section. Return JSON only.",
+          "You are a senior design critic. Score the website screenshots 1-10 for layout, typography, imagery, originality, professionalism. List issues as {section, problem, fix} where fix is one of: change-variant, change-palette-role, change-font-pairing, change-density, rewrite-copy, swap-image-query, remove-section, move-section. Also flag AI-slop tells by name when you see them: gradient text, glow blobs behind content, emoji used as icons, uppercase tracked-out labels, generic hills-and-sun illustrations, identical card grids with no hierarchy. Return JSON only.",
       },
       {
         role: "user",

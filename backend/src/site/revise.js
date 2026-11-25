@@ -16,6 +16,7 @@ const HEX_RE = /^#[0-9a-fA-F]{6}$/;
 const RADIUS = new Set(["sharp", "soft", "round"]);
 const DENSITY = new Set(["compact", "regular", "airy"]);
 const MOTION = new Set(["none", "subtle"]);
+const TEXTURE = new Set(["none", "grain", "paper", "halftone", "dotgrid", "blueprint", "contour", "fluted"]);
 
 function clone(spec) {
   return JSON.parse(JSON.stringify(spec));
@@ -66,8 +67,9 @@ export function applyAspectChange(spec, change) {
     }
     case "radius":
     case "density":
-    case "motion": {
-      const valid = change.kind === "radius" ? RADIUS : change.kind === "density" ? DENSITY : MOTION;
+    case "motion":
+    case "texture": {
+      const valid = change.kind === "radius" ? RADIUS : change.kind === "density" ? DENSITY : change.kind === "texture" ? TEXTURE : MOTION;
       const value = change[change.kind];
       if (!valid.has(value)) {
         throw new Error(`${change.kind} must be one of: ${[...valid].join(", ")}.`);
@@ -115,6 +117,14 @@ export function parseAspectInstruction(text) {
   if (/\b(sharper|sharp corners|square corners)\b/.test(t)) return { kind: "radius", radius: "sharp" };
   if (/\b(softer|soft corners)\b/.test(t)) return { kind: "radius", radius: "soft" };
   if (/\b(airy|more space|spacious)\b/.test(t)) return { kind: "density", density: "airy" };
+  if (/\b(grain|grainy|film grain)\b/.test(t)) return { kind: "texture", texture: "grain" };
+  if (/\b(paper texture|paper)\b/.test(t)) return { kind: "texture", texture: "paper" };
+  if (/\b(halftone)\b/.test(t)) return { kind: "texture", texture: "halftone" };
+  if (/\b(dot ?grid|dotted)\b/.test(t)) return { kind: "texture", texture: "dotgrid" };
+  if (/\b(blueprint)\b/.test(t)) return { kind: "texture", texture: "blueprint" };
+  if (/\b(contour|topographic)\b/.test(t)) return { kind: "texture", texture: "contour" };
+  if (/\b(fluted|ribbed)\b/.test(t)) return { kind: "texture", texture: "fluted" };
+  if (/\b(no texture|flat background|plain background)\b/.test(t)) return { kind: "texture", texture: "none" };
   if (/\b(compact|tighter|denser)\b/.test(t)) return { kind: "density", density: "compact" };
   if (/\b(no animation|no motion|stop the motion)\b/.test(t)) return { kind: "motion", motion: "none" };
   return null;
