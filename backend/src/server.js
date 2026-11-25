@@ -45,6 +45,7 @@ import { runQA } from "./qa/index.js";
 import { validateSpec } from "./site/spec.js";
 import { createUnsplashProvider } from "./images/unsplash.js";
 import { createPexelsProvider } from "./images/pexels.js";
+import { createCommonsProvider } from "./images/commons.js";
 import { isPrivateAddress, processImageUrl } from "./images/resolve.js";
 import JSZip from "jszip";
 
@@ -817,12 +818,14 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
 
     const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
     const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
+    const commonsProvider = createCommonsProvider();
     const images = await collectBriefImages({
       db,
       briefId,
       spec,
       unsplash: unsplashProvider,
       pexels: pexelsProvider,
+      commons: commonsProvider,
       storageGet,
     });
     const { files } = await buildSite(spec, images, { baseUrl: config.baseUrl });
@@ -1013,12 +1016,14 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
 
       const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
       const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
+      const commonsProvider = createCommonsProvider();
       const images = await collectBriefImages({
         db,
         briefId: req.params.id,
         spec,
         unsplash: unsplashProvider,
         pexels: pexelsProvider,
+        commons: commonsProvider,
         storageGet,
       });
 
@@ -2653,6 +2658,7 @@ Stage: ${proj.stage || "complete"}`);
       );
       const unsplash = createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
       const pexels = createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
+      const commons = createCommonsProvider();
       for (const asset of assetRows) {
         if (asset.source === "stock") {
           const slot = spec.images?.find((i) => i.id === asset.slot_id);
@@ -2662,6 +2668,7 @@ Stage: ${proj.stage || "complete"}`);
               destPath: `/tmp/${briefId}-${asset.slot_id}.jpg`,
               unsplash,
               pexels,
+              commons,
             });
             if (result.filePath) {
               images.push({ id: asset.slot_id, slot: asset.slot_id, source: "stock", filePath: result.filePath, credit: result.credit });
