@@ -16,6 +16,7 @@ import { createMultiProviderChat } from "./ai-client.js";
 import { validateSpec } from "./site/spec.js";
 import { createUnsplashProvider } from "./images/unsplash.js";
 import { createPexelsProvider } from "./images/pexels.js";
+import { createCommonsProvider } from "./images/commons.js";
 import { isPrivateAddress, processImageUrl } from "./images/resolve.js";
 import JSZip from "jszip";
 
@@ -433,6 +434,7 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
 
       const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
       const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
+      const commonsProvider = createCommonsProvider();
 
       const slotSpec = briefRows[0].spec.images?.find((i) => i.id === slot);
       if (!slotSpec) return res.status(404).json({ error: "Slot not found in spec." });
@@ -443,6 +445,7 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
         destPath: `/tmp/${req.params.id}-${slot}.jpg`,
         unsplash: unsplashProvider,
         pexels: pexelsProvider,
+        commons: commonsProvider,
       });
 
       if (!result.filePath) {

@@ -8,6 +8,7 @@ import { runQA } from "./qa/index.js";
 import { resolveAndDownload } from "./images/resolve.js";
 import { createUnsplashProvider } from "./images/unsplash.js";
 import { createPexelsProvider } from "./images/pexels.js";
+import { createCommonsProvider } from "./images/commons.js";
 import { put as storagePut, get as storageGet } from "./infra/storage.js";
 import { persistBuiltFiles } from "./site/published.js";
 
@@ -92,6 +93,7 @@ export function createJobRunner({ db, config, chat, log = console }) {
 
       const unsplash = createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
       const pexels = createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
+      const commons = createCommonsProvider();
 
       for (const asset of assetRows) {
         if (asset.source === "stock") {
@@ -102,6 +104,7 @@ export function createJobRunner({ db, config, chat, log = console }) {
               destPath: `/tmp/${briefId}-${asset.slot_id}.jpg`,
               unsplash,
               pexels,
+              commons,
             });
             if (result.filePath) {
               images.push({

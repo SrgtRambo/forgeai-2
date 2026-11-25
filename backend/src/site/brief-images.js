@@ -6,7 +6,7 @@
 
 import { resolveAndDownload } from "../images/resolve.js";
 
-export async function collectBriefImages({ db, briefId, spec, unsplash, pexels, storageGet }) {
+export async function collectBriefImages({ db, briefId, spec, unsplash, pexels, commons, storageGet }) {
   const assetRows = await db.query(
     `select slot_id, source, storage_key, credit from site_image_assets where brief_id = $1`,
     [briefId],
@@ -21,6 +21,7 @@ export async function collectBriefImages({ db, briefId, spec, unsplash, pexels, 
         destPath: `/tmp/${briefId}-${asset.slot_id}.jpg`,
         unsplash,
         pexels,
+        commons,
       });
       if (result.filePath) {
         images.push({

@@ -52,7 +52,7 @@ async function fetchWithRetry({ url, headers, timeoutMs = 10_000, retries = 2 })
   throw lastError;
 }
 
-async function downloadImage(url, destPath, { maxWidth = DOWNLOAD_WIDTH, quality = 82 }) {
+async function downloadImage(url, destPath, { maxWidth = DOWNLOAD_WIDTH, quality = 82 } = {}) {
   const response = await fetchWithRetry({ url });
   const contentType = response.headers.get("content-type") || "";
   if (!/image\/(jpeg|png|webp)/i.test(contentType)) {
@@ -69,12 +69,13 @@ async function downloadImage(url, destPath, { maxWidth = DOWNLOAD_WIDTH, quality
   return { path: destPath, bytes: body.byteLength };
 }
 
-export function createImageResolver({ unsplash, pexels }) {
+export function createImageResolver({ unsplash, pexels, commons }) {
   async function resolveImage(slot) {
     const { id, query, aspect } = slot;
     const providers = [];
     if (unsplash) providers.push(unsplash);
     if (pexels) providers.push(pexels);
+    if (commons) providers.push(commons);
 
     let lastError = null;
     let widest = null;
@@ -107,8 +108,8 @@ export function createImageResolver({ unsplash, pexels }) {
   return { resolveImage };
 }
 
-export async function resolveAndDownload({ slot, destPath, unsplash, pexels }) {
-  const resolver = createImageResolver({ unsplash, pexels });
+export async function resolveAndDownload({ slot, destPath, unsplash, pexels, commons }) {
+  const resolver = createImageResolver({ unsplash, pexels, commons });
   const result = await resolver.resolveImage(slot);
 
   if (!result.photo) {
@@ -129,13 +130,19 @@ export async function resolveAndDownload({ slot, destPath, unsplash, pexels }) {
   }
 
   const photo = result.photo;
-  const providerName = result.provider === unsplash ? "unsplash" : "pexels";
+  const providerName =
+    result.provider === unsplash
+      ? "unsplash"
+      : result.provider === pexels
+        ? "pexels"
+        : "commons";
 
   let downloadUrl = null;
   if (providerName === "unsplash") {
     downloadUrl = photo.urls?.full || photo.urls?.regular;
     await unsplash.downloadLocation(photo);
   } else {
+    // Pexels and Commons photos share the src.large/original shape.
     downloadUrl = photo.src?.large || photo.src?.original;
   }
 
@@ -154,13 +161,21 @@ export async function resolveAndDownload({ slot, destPath, unsplash, pexels }) {
           sourceUrl: photo.links?.html || downloadUrl,
           license: "Unsplash License",
         }
-      : {
-          provider: "Pexels",
-          photographer: photo.photographer || "Unknown",
-          photographerUrl: `https://www.pexels.com/@${photo.photographer?.toLowerCase()?.replace(/\s+/g, "-")}`,
-          sourceUrl: photo.url || downloadUrl,
-          license: "Pexels License",
-        };
+      : providerName === "pexels"
+        ? {
+            provider: "Pexels",
+            photographer: photo.photographer || "Unknown",
+            photographerUrl: `https://www.pexels.com/@${photo.photographer?.toLowerCase()?.replace(/\s+/g, "-")}`,
+            sourceUrl: photo.url || downloadUrl,
+            license: "Pexels License",
+          }
+        : {
+            provider: "Wikimedia Commons",
+            photographer: photo.photographer || "Unknown",
+            photographerUrl: photo.photographerUrl || "",
+            sourceUrl: photo.url || downloadUrl,
+            license: photo.license || "CC",
+          };
 
   return {
     slotId: slot.id,
