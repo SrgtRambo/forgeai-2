@@ -103,11 +103,19 @@ export function extractDesignEvidence(html, cssTexts = []) {
   for (const m of text.matchAll(/font-family\s*:\s*([^;}]+)/g)) {
     addFont(m[1].split(",")[0]);
   }
-  return { colors, fonts, themeColor };
+  // Brand-named CSS variables (--brand, --primary, --accent) are the
+  // site's own declaration of its brand colors: stronger evidence than
+  // raw frequency, which also counts illustrations and partner logos.
+  const named = {};
+  for (const m of text.matchAll(/--(brand|primary|accent|color-primary|color-accent|theme-primary)[a-z0-9-]*\s*:\s*(#[0-9a-fA-F]{6})\b/gi)) {
+    const role = /accent/.test(m[1].toLowerCase()) ? "accent" : "brand";
+    if (!named[role]) named[role] = m[2].toLowerCase();
+  }
+  return { colors, fonts, themeColor, named };
 }
 
 /** Map extracted colors onto the six palette roles, or null. Pure. */
-export function paletteFromEvidence({ colors, themeColor }) {
+export function paletteFromEvidence({ colors, themeColor, named }) {
   const saturated = colors.filter((c) => c.s >= 0.25 && c.l >= 0.15 && c.l <= 0.85);
   if (!saturated.length) return null;
   const lights = colors.filter((c) => c.l >= 0.9 && c.s < 0.35);
@@ -134,7 +142,14 @@ export function paletteFromEvidence({ colors, themeColor }) {
     );
   }
   const muted = grays[0]?.hex || "#6b6b6b";
-  const derived = derivePalette({ bg, surface, ink, muted, brand, accent });
+  // A brand-named variable outranks frequency when it is a real color.
+  let finalBrand = brand;
+  let finalAccent = accent;
+  const namedBrand = named?.brand ? hexToHsl(named.brand) : null;
+  if (namedBrand && namedBrand.s >= 0.15 && namedBrand.l >= 0.1 && namedBrand.l <= 0.9) finalBrand = named.brand;
+  const namedAccent = named?.accent ? hexToHsl(named.accent) : null;
+  if (namedAccent && namedAccent.s >= 0.15) finalAccent = named.accent;
+  const derived = derivePalette({ bg, surface, ink, muted, brand: finalBrand, accent: finalAccent });
   const palette = {};
   for (const role of ["bg", "surface", "ink", "muted", "brand", "accent"]) {
     palette[role] = derived[role];

@@ -47,6 +47,28 @@ export const DESIGN_PRESETS = {
     imageStyle: "natural",
     texture: "blueprint",
   },
+  // Retail/ecommerce distilled from best-in-class product sites
+  // (Allbirds-style): warm bone ground, deep navy + clay, restraint.
+  "bone-studio": {
+    palette: { bg: "#ece9e2", surface: "#ffffff", ink: "#242729", muted: "#67635a", brand: "#263144", accent: "#9b433f" },
+    fonts: { display: "modern-grotesk", body: "Inter" },
+    radius: "soft",
+    density: "airy",
+    motion: "subtle",
+    imageStyle: "natural",
+    texture: "none",
+  },
+  // SaaS consensus (Linear/Vercel/Notion-style): off-white ground,
+  // near-black ink, one blue accent, sharp corners, dot grid.
+  "mono-saas": {
+    palette: { bg: "#fafafa", surface: "#ffffff", ink: "#0a0a0a", muted: "#5c5c60", brand: "#171717", accent: "#0b76e0" },
+    fonts: { display: "modern-grotesk", body: "Inter" },
+    radius: "sharp",
+    density: "regular",
+    motion: "subtle",
+    imageStyle: "natural",
+    texture: "dotgrid",
+  },
 };
 
 export const PRESET_IDS = Object.keys(DESIGN_PRESETS);
@@ -61,6 +83,7 @@ export function defaultPresetFor({ businessType, archetype } = {}) {
   if (businessType === "restaurant") return DESIGN_PRESETS["warm-local"];
   if (businessType === "professional" || businessType === "health") return DESIGN_PRESETS["clean-studio"];
   if (businessType === "fitness" || businessType === "creative") return DESIGN_PRESETS["midnight-bold"];
+  if (businessType === "retail" || businessType === "clothing" || businessType === "ecommerce") return DESIGN_PRESETS["bone-studio"];
   return DESIGN_PRESETS["warm-local"];
 }
 
