@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Forge Console</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #0a0a0b; color: #f4f4f2; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .sub { color: #a3a3ab; font-size: 13px; margin-top: 4px; }
+  .card { background: #141416; border: 1px solid #26262a; border-radius: 12px; padding: 16px; margin-top: 16px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row + .row { margin-top: 10px; }
+  label { font-size: 12px; color: #a3a3ab; display: block; margin-bottom: 4px; }
+  input, select, textarea { background: #0e0e10; color: #f4f4f2; border: 1px solid #333338; border-radius: 8px; padding: 8px 10px; font-size: 14px; width: 100%; }
+  textarea { min-height: 64px; resize: vertical; }
+  .grow { flex: 1 1 180px; }
+  button { background: #c8f04a; color: #101204; border: 0; border-radius: 8px; padding: 8px 14px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  button.secondary { background: #232327; color: #f4f4f2; border: 1px solid #333338; font-weight: 500; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  a { color: #c8f04a; }
+  .msg { font-size: 13px; margin-top: 8px; white-space: pre-wrap; }
+  .msg.err { color: #ff9c9c; }
+  .msg.ok { color: #b7e26b; }
+  .site-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .site-name { font-size: 16px; font-weight: 700; }
+  .meta { color: #a3a3ab; font-size: 12px; }
+  .group { border-top: 1px solid #26262a; margin-top: 12px; padding-top: 12px; }
+  .group-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #a3a3ab; margin-bottom: 8px; }
+  details { margin-top: 16px; }
+  summary { cursor: pointer; color: #a3a3ab; font-size: 13px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Forge Console</h1>
+  <p class="sub">Your generated sites: publish, edit by talking, connect a domain, deploy, export.</p>
+  <p class="msg" id="status"></p>
+
+  <details>
+    <summary>Developer token (local testing only)</summary>
+    <div class="row" style="margin-top:8px">
+      <div class="grow"><input id="devToken" type="password" placeholder="Bearer token for local dev" autocomplete="off" /></div>
+      <button class="secondary" id="saveToken" type="button">Save</button>
+    </div>
+    <p class="sub">In production the hosting platform signs you in automatically; this field is only for running the backend locally.</p>
+  </details>
+
+  <section class="card">
+    <h2>New site</h2>
+    <div class="row">
+      <div class="grow"><label for="nsName">Business name</label><input id="nsName" placeholder="Sunrise Bakery" /></div>
+      <div class="grow"><label for="nsIndustry">Type</label><input id="nsIndustry" placeholder="bakery, bike repair, salon…" /></div>
+      <div class="grow"><label for="nsLocation">Location</label><input id="nsLocation" placeholder="Lyons, CO" /></div>
+    </div>
+    <div class="row">
+      <div class="grow"><label for="nsDesc">What should the site say?</label><textarea id="nsDesc" placeholder="Family bakery, sourdough and pastries, open Tue–Sun…"></textarea></div>
+    </div>
+    <div class="row">
+      <div class="grow"><label for="nsRef">A website you like the look of (optional)</label><input id="nsRef" placeholder="https://…" /></div>
+      <button id="nsGo" type="button">Generate site</button>
+    </div>
+    <p class="msg" id="nsMsg"></p>
+  </section>
+
+  <section id="sites"></section>
+  <p class="sub" id="emptyNote">Loading your sites…</p>
+</main>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const PRESETS = [
+  ["midnight-bold", "Midnight Bold (dark, lime)"],
+  ["clean-studio", "Clean Studio (light, deep green)"],
+  ["warm-local", "Warm Local (cream, terracotta)"],
+  ["app-dashboard", "App Dashboard (dark navy)"],
+  ["bone-studio", "Bone Studio (bone, navy, clay)"],
+  ["mono-saas", "Mono SaaS (off-white, near-black, blue)"],
+];
+
+function token() { return localStorage.getItem("forge_dev_token") || ""; }
+async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+  if (token()) headers.Authorization = "Bearer " + token();
+  const res = await fetch(path, { ...options, headers, credentials: "include" });
+  const text = await res.text();
+  let body = {};
+  try { body = JSON.parse(text); } catch { /* non-JSON (zip, html) */ }
+  if (!res.ok) throw new Error(body.error || ("Request failed (" + res.status + ")"));
+  return body;
+}
+function setMsg(el, text, kind) { el.textContent = text; el.className = "msg" + (kind ? " " + kind : ""); }
+
+$("saveToken").addEventListener("click", () => {
+  localStorage.setItem("forge_dev_token", $("devToken").value.trim());
+  loadSites();
+});
+$("devToken").value = token();
+
+$("nsGo").addEventListener("click", async () => {
+  const btn = $("nsGo");
+  btn.disabled = true;
+  setMsg($("nsMsg"), "Generating — this takes a moment…");
+  try {
+    const body = {
+      businessName: $("nsName").value.trim(),
+      industry: $("nsIndustry").value.trim(),
+      location: $("nsLocation").value.trim(),
+      description: $("nsDesc").value.trim(),
+      referenceUrl: $("nsRef").value.trim() || undefined,
+    };
+    const result = await api("/api/site/analyze", { method: "POST", body: JSON.stringify(body) });
+    setMsg($("nsMsg"), "Site generated. Find it below — hit Publish to put it online.", "ok");
+    await loadSites();
+    document.getElementById("site-" + result.briefId)?.scrollIntoView({ behavior: "smooth" });
+  } catch (err) {
+    setMsg($("nsMsg"), err.message, "err");
+  } finally { btn.disabled = false; }
+});
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function field(labelText, input) {
+  const wrap = el("div", "grow");
+  const label = el("label", "", labelText);
+  label.htmlFor = input.id;
+  wrap.append(label, input);
+  return wrap;
+}
+function input(id, placeholder, type = "text") {
+  const node = el("input");
+  node.id = id; node.placeholder = placeholder; node.type = type; node.autocomplete = "off";
+  return node;
+}
+
+function siteCard(brief) {
+  const card = el("section", "card");
+  card.id = "site-" + brief.id;
+  const head = el("div", "site-head");
+  head.append(el("span", "site-name", brief.business_name || "Untitled site"));
+  const updated = brief.updated_at ? new Date(brief.updated_at).toLocaleDateString() : "";
+  head.append(el("span", "meta", updated ? "Updated " + updated : ""));
+  card.append(head);
+
+  const hosting = brief.hosting || {};
+  const links = el("div", "row");
+  if (hosting.slug) {
+    const a = el("a", "", "Open published site");
+    a.href = "/sites/" + hosting.slug; a.target = "_blank"; a.rel = "noopener";
+    links.append(a);
+  }
+  if (hosting.deployment && hosting.deployment.url) {
+    const a = el("a", "", "Deployed: " + hosting.deployment.url);
+    a.href = hosting.deployment.url; a.target = "_blank"; a.rel = "noopener";
+    links.append(a);
+  }
+  const preview = el("a", "", "Preview");
+  preview.href = "/api/site/briefs/" + brief.id + "/preview"; preview.target = "_blank"; preview.rel = "noopener";
+  const zip = el("a", "", "Download ZIP");
+  zip.href = "/api/site/briefs/" + brief.id + "/export.zip";
+  links.append(preview, zip);
+  card.append(links);
+
+  const msg = el("p", "msg");
+  const publishRow = el("div", "row");
+  const publishBtn = el("button", "", "Publish");
+  publishBtn.type = "button";
+  publishBtn.addEventListener("click", async () => {
+    publishBtn.disabled = true;
+    try {
+      const r = await api("/api/site/publish/" + brief.id, { method: "POST", body: "{}" });
+      setMsg(msg, "Published at " + r.publishedUrl + " — the Open link appears after refresh.", "ok");
+      await loadSites();
+    } catch (err) { setMsg(msg, err.message, "err"); }
+    finally { publishBtn.disabled = false; }
+  });
+  publishRow.append(publishBtn);
+  card.append(publishRow, msg);
+
+  // Talk to your site
+  const talkGroup = el("div", "group");
+  talkGroup.append(el("div", "group-title", "Talk to your site"));
+  const talkRow = el("div", "row");
+  const talkInput = input("", "Make the headings serif, warmer colors, calmer motion…");
+  const talkBtn = el("button", "secondary", "Apply");
+  talkBtn.type = "button";
+  const talkMsg = el("p", "msg");
+  talkBtn.addEventListener("click", async () => {
+    const instruction = talkInput.value.trim();
+    if (!instruction) return;
+    talkBtn.disabled = true;
+    try {
+      const r = await api("/api/site/briefs/" + brief.id + "/talk", { method: "POST", body: JSON.stringify({ instruction }) });
+      setMsg(talkMsg, (r.applied || "Change applied.") + " The preview rebuilds in the background.", "ok");
+      talkInput.value = "";
+    } catch (err) { setMsg(talkMsg, err.message, "err"); }
+    finally { talkBtn.disabled = false; }
+  });
+  talkRow.append(field("Instruction", talkInput), talkBtn);
+  const presetRow = el("div", "row");
+  const presetSelect = el("select");
+  for (const [id, label] of PRESETS) {
+    const opt = el("option", "", label);
+    opt.value = id;
+    presetSelect.append(opt);
+  }
+  const presetBtn = el("button", "secondary", "Use this design");
+  presetBtn.type = "button";
+  presetBtn.addEventListener("click", async () => {
+    presetBtn.disabled = true;
+    try {
+      const r = await api("/api/site/briefs/" + brief.id + "/talk", { method: "POST", body: JSON.stringify({ change: { designPreset: presetSelect.value } }) });
+      setMsg(talkMsg, r.applied || "Design swapped. The preview rebuilds in the background.", "ok");
+    } catch (err) { setMsg(talkMsg, err.message, "err"); }
+    finally { presetBtn.disabled = false; }
+  });
+  presetRow.append(field("Design direction", presetSelect), presetBtn);
+  talkGroup.append(talkRow, presetRow, talkMsg);
+  card.append(talkGroup);
+
+  // Custom domain
+  const domainGroup = el("div", "group");
+  domainGroup.append(el("div", "group-title", "Custom domain"));
+  const domainRow = el("div", "row");
+  const domainInput = input("", hosting.domain || "www.yourbakery.com");
+  const domainBtn = el("button", "secondary", "Connect");
+  domainBtn.type = "button";
+  const verifyBtn = el("button", "secondary", "Verify");
+  verifyBtn.type = "button";
+  const domainMsg = el("p", "msg");
+  if (hosting.domain) setMsg(domainMsg, "Connected domain: " + hosting.domain + (hosting.domainVerified ? " (verified)" : " (not verified yet)"), "");
+  domainBtn.addEventListener("click", async () => {
+    const domain = domainInput.value.trim();
+    if (!domain) return;
+    domainBtn.disabled = true;
+    try {
+      const r = await api("/api/site/briefs/" + brief.id + "/domain", { method: "POST", body: JSON.stringify({ domain }) });
+      setMsg(domainMsg, "Point your domain's CNAME at " + r.cnameTarget + ", then hit Verify.", "ok");
+    } catch (err) { setMsg(domainMsg, err.message, "err"); }
+    finally { domainBtn.disabled = false; }
+  });
+  verifyBtn.addEventListener("click", async () => {
+    verifyBtn.disabled = true;
+    try {
+      const r = await api("/api/site/briefs/" + brief.id + "/domain/verify", { method: "POST", body: "{}" });
+      setMsg(domainMsg, r.verified ? "Verified — the domain now serves your site." : "Not pointing here yet. CNAME target: " + r.cnameTarget, r.verified ? "ok" : "");
+    } catch (err) { setMsg(domainMsg, err.message, "err"); }
+    finally { verifyBtn.disabled = false; }
+  });
+  domainRow.append(field("Domain", domainInput), domainBtn, verifyBtn);
+  domainGroup.append(domainRow, domainMsg);
+  card.append(domainGroup);
+
+  // Deploy
+  const deployGroup = el("div", "group");
+  deployGroup.append(el("div", "group-title", "Deploy to your own host"));
+  const providerSelect = el("select");
+  for (const [id, label] of [["netlify", "Netlify"], ["cloudflare", "Cloudflare Pages"]]) {
+    const opt = el("option", "", label);
+    opt.value = id;
+    providerSelect.append(opt);
+  }
+  const tokenInput = input("", "Provider API token (used once, never stored)", "password");
+  const siteNameInput = input("", "Site name (new Netlify site)");
+  const accountInput = input("", "Cloudflare account ID");
+  const projectInput = input("", "Cloudflare project name");
+  const cfFields = el("div", "row hidden");
+  cfFields.append(field("Account ID", accountInput), field("Project name", projectInput));
+  const nfFields = el("div", "row");
+  nfFields.append(field("Site name", siteNameInput));
+  providerSelect.addEventListener("change", () => {
+    const cf = providerSelect.value === "cloudflare";
+    cfFields.classList.toggle("hidden", !cf);
+    nfFields.classList.toggle("hidden", cf);
+  });
+  const deployBtn = el("button", "", "Deploy");
+  deployBtn.type = "button";
+  const deployMsg = el("p", "msg");
+  deployBtn.addEventListener("click", async () => {
+    const provider = providerSelect.value;
+    const body = { token: tokenInput.value.trim() };
+    if (provider === "netlify") { if (siteNameInput.value.trim()) body.siteName = siteNameInput.value.trim(); }
+    else { body.accountId = accountInput.value.trim(); body.projectName = projectInput.value.trim(); }
+    if (!body.token) { setMsg(deployMsg, "Paste the provider token first.", "err"); return; }
+    deployBtn.disabled = true;
+    setMsg(deployMsg, "Deploying…");
+    try {
+      const r = await api("/api/site/briefs/" + brief.id + "/deploy/" + provider, { method: "POST", body: JSON.stringify(body) });
+      tokenInput.value = "";
+      setMsg(deployMsg, "Live at " + r.url, "ok");
+      await loadSites();
+    } catch (err) { setMsg(deployMsg, err.message, "err"); }
+    finally { deployBtn.disabled = false; }
+  });
+  const deployRow = el("div", "row");
+  deployRow.append(field("Host", providerSelect), field("API token", tokenInput), deployBtn);
+  deployGroup.append(deployRow, nfFields, cfFields, deployMsg);
+  card.append(deployGroup);
+
+  return card;
+}
+
+async function loadSites() {
+  const status = $("status");
+  try {
+    const { briefs } = await api("/api/site/briefs");
+    const wrap = $("sites");
+    wrap.replaceChildren(...briefs.map(siteCard));
+    $("emptyNote").textContent = briefs.length ? "" : "No sites yet — generate your first one above.";
+    setMsg(status, "");
+  } catch (err) {
+    $("emptyNote").textContent = "";
+    setMsg(status, err.message.includes("401") || /sign in/i.test(err.message)
+      ? "You are not signed in. In production the platform signs you in; locally, paste a dev token above."
+      : err.message, "err");
+  }
+}
+loadSites();
+</script>
+</body>
+</html>
