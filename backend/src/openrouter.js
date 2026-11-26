@@ -1,7 +1,7 @@
 // Minimal OpenRouter chat client with timeouts and retries on transient failures.
 
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-const RETRYABLE = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
+export const RETRYABLE = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 
 export class ModelError extends Error {
   constructor(message, status) {
@@ -10,7 +10,7 @@ export class ModelError extends Error {
   }
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function createOpenRouterChat({
   apiKey,
