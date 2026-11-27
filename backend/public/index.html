@@ -31,6 +31,10 @@
   .meta { color: #a3a3ab; font-size: 12px; }
   .group { border-top: 1px solid #26262a; margin-top: 12px; padding-top: 12px; }
   .group-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: #a3a3ab; margin-bottom: 8px; }
+  .checklist { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+  .checklist li { margin: 5px 0; color: #d6d6da; }
+  .checklist .done { color: #b7e26b; }
+  .checklist code { background: #0e0e10; border: 1px solid #333338; border-radius: 6px; padding: 1px 6px; font-size: 12px; }
   details { margin-top: 16px; }
   summary { cursor: pointer; color: #a3a3ab; font-size: 13px; }
   .hidden { display: none; }
@@ -143,6 +147,25 @@ function input(id, placeholder, type = "text") {
   return node;
 }
 
+function launchChecklist(liveUrl) {
+  const group = el("div", "group");
+  group.append(el("div", "group-title", "Launch checklist — get found on Google"));
+  const list = el("ul", "checklist");
+  const done = (text) => { const li = el("li"); li.append(el("span", "done", "✓ "), document.createTextNode(text)); return li; };
+  const todo = (...nodes) => { const li = el("li"); li.append(el("span", "", "☐ "), ...nodes); return li; };
+  const link = (href, text) => { const a = el("a", "", text); a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; };
+  const sitemapUrl = liveUrl.replace(/\/$/, "") + "/sitemap.xml";
+  list.append(
+    done("Meta title & description — generated for every page"),
+    done("Social share image (OG) — set from the hero image, so shared links show a picture"),
+    done("sitemap.xml & robots.txt — included in the site files"),
+    todo(link("https://search.google.com/search-console", "Add this site to Google Search Console"), document.createTextNode(" so Google knows it exists, then submit the sitemap: "), el("code", "", sitemapUrl)),
+    todo(link("https://www.google.com/business/", "Create or claim the Google Business Profile"), document.createTextNode(" (local businesses) — puts the site, hours, address and phone on Google Maps")),
+  );
+  group.append(list);
+  return group;
+}
+
 function siteCard(brief) {
   const card = el("section", "card");
   card.id = "site-" + brief.id;
@@ -186,6 +209,10 @@ function siteCard(brief) {
   });
   publishRow.append(publishBtn);
   card.append(publishRow, msg);
+
+  const liveUrl = (hosting.deployment && hosting.deployment.url)
+    || (hosting.slug ? location.origin + "/sites/" + hosting.slug : null);
+  if (liveUrl) card.append(launchChecklist(liveUrl));
 
   // Talk to your site
   const talkGroup = el("div", "group");
