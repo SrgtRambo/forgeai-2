@@ -4,7 +4,7 @@
 
 export const SECTION_CATALOG = {
   nav: ["split", "centered", "minimal"],
-  hero: ["split-image", "full-bleed", "editorial", "centered", "particles", "scenes", "display"],
+  hero: ["split-image", "full-bleed", "editorial", "centered", "particles", "scenes", "display", "shader", "depth"],
   services: ["grid-cards", "numbered-list", "alternating-rows"],
   feature: ["image-left", "image-right", "stacked", "bento", "editorial"],
   testimonials: ["quote-large", "cards", "rating"],

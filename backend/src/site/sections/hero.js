@@ -278,4 +278,104 @@ export const variants = {
       }
     `,
   },
+  shader: {
+    // Animated WebGL gradient hero: a raw-WebGL fragment shader (no
+    // library) paints slow domain-warped noise in the brand/accent
+    // colors behind the headline — the moving-gradient look of top
+    // SaaS sites. The CSS gradient underneath is always painted, so
+    // no-WebGL, motion-off, and reduced-motion visitors still get a
+    // finished hero. The canvas is emitted only when the spec allows
+    // motion; app.js caps DPR, frame rate, and pauses offscreen.
+    render(ctx) {
+      const { content, density, radius: rad, motion } = ctx;
+      const heading = esc(content.heading || "Your business, online.");
+      const body = esc(content.body || "");
+      const imageId = content.imageId || "";
+      const url = imgUrl(ctx, imageId);
+      const alt = esc(content.imageAlt || "");
+      const hasImage = Boolean(url && alt);
+      return `
+        <section class="hero shader" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="hero-heading">
+          ${motion === "subtle" ? `<canvas class="hero-shader" aria-hidden="true"></canvas>` : ""}
+          <div class="shader-content">
+            <h1 id="hero-heading">${heading}</h1>
+            ${body ? `<p class="shader-body">${body}</p>` : ""}
+            ${hasImage ? `<div class="shader-image"><img src="${esc(url)}" alt="${alt}"${motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .hero.shader { position:relative; padding:calc(var(--space-unit) * 4) 0 calc(var(--space-unit) * 3); overflow:hidden; color:#ffffff; background:linear-gradient(140deg, color-mix(in srgb, var(--brand) 82%, #000000), color-mix(in srgb, var(--accent) 68%, #000000) 55%, color-mix(in srgb, var(--ink) 88%, #000000)); }
+      .hero-shader { position:absolute; inset:0; width:100%; height:100%; display:block; opacity:0; transition:opacity 0.9s ease; pointer-events:none; }
+      .hero-shader.on { opacity:1; }
+      .hero.shader::after { content:''; position:absolute; inset:0; background:linear-gradient(180deg, rgba(0,0,0,0.22), rgba(0,0,0,0.05) 45%, rgba(0,0,0,0.28)); pointer-events:none; }
+      .shader-content { position:relative; z-index:1; max-width:920px; margin:0 auto; padding:0 var(--space-unit); text-align:center; }
+      .shader-content h1 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 1.25); font-size:clamp(2.6rem,6vw,5rem); line-height:1.05; color:#ffffff; text-shadow:0 2px 34px rgba(0,0,0,0.35); }
+      .shader-body { font-family:var(--font-body); margin:0 auto; font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:#ffffff; max-width:58ch; }
+      .shader-image { margin-top:calc(var(--space-unit) * 2); border-radius:var(--radius); overflow:hidden; box-shadow:var(--shadow); }
+      .shader-image img { width:100%; height:auto; max-height:460px; object-fit:cover; display:block; border-radius:var(--radius); }
+      .shader-image .image-credit { color:#ffffff; opacity:0.75; }
+    `,
+  },
+  depth: {
+    // Layered 3D hero: the photo (or a brand panel) sits in a
+    // perspective stage with a floating glass stat card in front of
+    // it. On fine pointers app.js tilts the whole scene a few degrees
+    // and drifts each layer by its data-depth, so the layers separate
+    // in space; without JS it is a still, layered composition. The
+    // stat card floats gently on its own when motion is allowed.
+    render(ctx) {
+      const { content, density, radius: rad, motion } = ctx;
+      const heading = esc(content.heading || "Your business, online.");
+      const body = esc(content.body || "");
+      const stat = esc(content.stat || "");
+      const statLabel = esc(content.statLabel || "");
+      const imageId = content.imageId || "";
+      const url = imgUrl(ctx, imageId);
+      const alt = esc(content.imageAlt || "");
+      const hasImage = Boolean(url && alt);
+      const initial = esc((content.heading || "F").trim().charAt(0).toUpperCase() || "F");
+      return `
+        <section class="hero depth" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="hero-heading">
+          <div class="depth-text">
+            <h1 id="hero-heading">${heading}</h1>
+            ${body ? `<p class="depth-body">${body}</p>` : ""}
+          </div>
+          <div class="depth-stage" aria-hidden="true">
+            <div class="depth-scene">
+              <div class="depth-ring" data-depth="0.15"></div>
+              <div class="depth-photo" data-depth="0.35">${hasImage ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async">` : `<span class="depth-initial">${initial}</span>`}</div>
+              ${stat ? `<div class="depth-card" data-depth="0.8"><strong>${stat}</strong><span>${statLabel}</span></div>` : ""}
+            </div>
+          </div>
+          ${hasImage ? `<span class="sr-only">${alt}</span>` : ""}
+        </section>
+      `;
+    },
+    css: `
+      .hero.depth { padding:calc(var(--space-unit) * 3) 0; background:radial-gradient(ellipse 60% 50% at 85% 10%, color-mix(in srgb, var(--brand) 16%, transparent), transparent 70%), var(--bg); color:var(--ink); overflow:hidden; }
+      .hero.depth > * { max-width:1120px; margin:0 auto; padding:0 var(--space-unit); }
+      .depth-text h1 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 1.25); font-size:clamp(2.4rem,5vw + 1rem,4.4rem); line-height:1.06; color:var(--ink); }
+      .depth-body { font-family:var(--font-body); margin:0; font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:var(--ink); max-width:52ch; }
+      .depth-stage { margin-top:calc(var(--space-unit) * 2); perspective:1100px; }
+      .depth-scene { position:relative; transform-style:preserve-3d; max-width:560px; margin:0 auto; }
+      .depth-ring { position:absolute; width:62%; aspect-ratio:1; right:-6%; top:-14%; border-radius:50%; background:radial-gradient(circle, transparent 58%, color-mix(in srgb, var(--accent) 55%, transparent) 59%, color-mix(in srgb, var(--accent) 55%, transparent) 66%, transparent 67%); opacity:0.7; }
+      .depth-photo { position:relative; border-radius:var(--radius); overflow:hidden; background:linear-gradient(150deg, var(--brand), var(--accent)); box-shadow:var(--shadow); aspect-ratio:4/3; display:flex; align-items:center; justify-content:center; }
+      .depth-photo img { width:100%; height:100%; object-fit:cover; display:block; }
+      .depth-initial { font-family:var(--font-display); font-size:clamp(4rem,12vw,7rem); color:#ffffff; opacity:0.9; }
+      .depth-card { position:absolute; left:-4%; bottom:-7%; transform:translateZ(70px); background:color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); border:1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius:var(--radius); box-shadow:var(--shadow); padding:calc(var(--space-unit) * 0.9) calc(var(--space-unit) * 1.2); text-align:center; }
+      .depth-card strong { font-family:var(--font-display); font-size:clamp(1.4rem,2.2vw + 0.6rem,1.9rem); color:var(--brand); display:block; line-height:1.1; }
+      .depth-card span { font-family:var(--font-body); color:var(--muted); font-size:clamp(0.8rem,0.9vw + 0.25rem,0.95rem); }
+      @media (min-width:900px) {
+        .hero.depth { display:grid; grid-template-columns:1.05fr 0.95fr; gap:calc(var(--space-unit) * 2.5); align-items:center; max-width:1120px; margin:0 auto; padding-left:var(--space-unit); padding-right:var(--space-unit); }
+        .hero.depth > * { margin:0; padding:0; }
+        .depth-stage { margin-top:0; }
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .depth-card { animation:depth-float 5.5s ease-in-out infinite; }
+        @keyframes depth-float { 0%, 100% { transform:translateZ(70px) translateY(0); } 50% { transform:translateZ(70px) translateY(-9px); } }
+      }
+    `,
+  },
 };

@@ -113,7 +113,7 @@ export const variants = {
             ${plans
               .map(
                 (plan) => `
-              <div class="compare-card${plan.featured ? " featured" : ""}">
+              <div class="compare-card${plan.featured ? " featured" : ""}" data-tilt>
                 ${plan.featured ? `<span class="compare-badge">Most popular</span>` : ""}
                 <h3>${esc(plan.name)}</h3>
                 <div class="price">${esc(plan.price || "")}${plan.period ? `<span class="period">${esc(plan.period)}</span>` : ""}</div>

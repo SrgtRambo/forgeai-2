@@ -30,7 +30,7 @@ export const variants = {
             ${items
               .map(
                 (item, i) => `
-              <article class="service-card">
+              <article class="service-card" data-tilt>
                 <div class="service-icon-chip">${iconSvg(iconForService(item), "service-icon")}</div>
                 <h3>${esc(item.heading || item.title || "Service")}</h3>
                 <p>${esc(item.body || item.description || "")}</p>

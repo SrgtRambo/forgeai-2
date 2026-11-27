@@ -259,7 +259,7 @@ function buildCss(spec, usedSections) {
   if (spec.design.motion === "subtle") {
     lines.push("");
     lines.push("/** Scroll reveal (motion: subtle; app.js adds .motion-ready only when motion is allowed) */");
-    lines.push("html.motion-ready main section { opacity: 0; transform: translateY(14px); transition: opacity 0.6s ease, transform 0.6s ease; }");
+    lines.push("html.motion-ready main section { opacity: 0; transform: perspective(1400px) rotateX(5deg) translateY(22px); transform-origin: 50% 0; transition: opacity 0.7s ease, transform 0.7s ease; }");
     lines.push("html.motion-ready main section.revealed { opacity: 1; transform: none; }");
     lines.push("@media (prefers-reduced-motion: reduce) { html.motion-ready main section { opacity: 1; transform: none; } }");
     lines.push("html.motion-ready main section[data-motion=\"none\"] { opacity: 1; transform: none; }");
@@ -267,6 +267,13 @@ function buildCss(spec, usedSections) {
     lines.push("html.motion-ready .hero h1 .w { display: inline-block; opacity: 0; transform: translateY(0.35em); transition: opacity 0.5s ease, transform 0.5s ease; }");
     lines.push("html.motion-ready main section.revealed h1 .w { opacity: 1; transform: none; }");
     lines.push("@media (prefers-reduced-motion: reduce) { html.motion-ready .hero h1 .w { opacity: 1; transform: none; } }");
+    lines.push("/* 3D tilt cards: app.js writes --rx/--ry/--mx/--my from the pointer; CSS does the rotation, the inner lift, and the spotlight. Fine pointers only. */");
+    lines.push("[data-tilt] { position: relative; transform-style: preserve-3d; transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform 0.5s ease; will-change: transform; }");
+    lines.push("[data-tilt].tilting { transition: transform 0.12s linear; }");
+    lines.push("[data-tilt]::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--brand) 16%, transparent), transparent 58%); opacity: 0; transition: opacity 0.3s ease; pointer-events: none; }");
+    lines.push("[data-tilt].tilting::before { opacity: 1; }");
+    lines.push("[data-tilt] > * { transform: translateZ(16px); }");
+    lines.push("@media (hover: none), (prefers-reduced-motion: reduce) { [data-tilt] { transform: none !important; } [data-tilt] > * { transform: none; } }");
   }
 
   return lines.join("\n") + "\n";
@@ -288,7 +295,7 @@ function buildJs(spec) {
       const text = (h1.textContent || '').trim();
       if (!text) return;
       h1.setAttribute('aria-label', text);
-      h1.innerHTML = text.split(/\s+/).map((word, i) => {
+      h1.innerHTML = text.split(/\\s+/).map((word, i) => {
         const safe = word.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         return '<span class="w" aria-hidden="true" style="transition-delay:' + i * 55 + 'ms">' + safe + '</span>';
       }).join(' ');
@@ -508,6 +515,221 @@ function buildJs(spec) {
       form.reset();
     });
   });
+
+  // 3D tilt cards: the pointer position becomes CSS variables and the
+  // stylesheet does the rotation, inner lift, and spotlight. Fine
+  // pointers only, one write per frame, smooth reset on leave. The
+  // matching styles ship only when the spec allows motion.
+  const tiltCards = document.querySelectorAll('[data-tilt]');
+  if (tiltCards.length && window.matchMedia('(hover: hover) and (pointer: fine)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    tiltCards.forEach((card) => {
+      let frame = 0;
+      let lastEvent = null;
+      const apply = () => {
+        frame = 0;
+        if (!lastEvent) return;
+        const rect = card.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const px = Math.min(1, Math.max(0, (lastEvent.clientX - rect.left) / rect.width));
+        const py = Math.min(1, Math.max(0, (lastEvent.clientY - rect.top) / rect.height));
+        card.style.setProperty('--ry', ((px - 0.5) * 16).toFixed(2) + 'deg');
+        card.style.setProperty('--rx', ((0.5 - py) * 16).toFixed(2) + 'deg');
+        card.style.setProperty('--mx', (px * 100).toFixed(1) + '%');
+        card.style.setProperty('--my', (py * 100).toFixed(1) + '%');
+      };
+      card.addEventListener('pointermove', (event) => {
+        lastEvent = event;
+        card.classList.add('tilting');
+        if (!frame) frame = requestAnimationFrame(apply);
+      });
+      card.addEventListener('pointerleave', () => {
+        lastEvent = null;
+        card.classList.remove('tilting');
+        card.style.setProperty('--rx', '0deg');
+        card.style.setProperty('--ry', '0deg');
+      });
+    });
+  }
+
+  // Depth hero: the scene tilts a few degrees toward the pointer and
+  // each layer drifts by its data-depth, lerped so it feels physical.
+  // The independent translate property moves layers, so the stat
+  // card keeps its CSS translateZ and float animation.
+  document.querySelectorAll('.hero.depth .depth-stage').forEach((stage) => {
+    const scene = stage.querySelector('.depth-scene');
+    if (!scene) return;
+    if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const layers = Array.from(stage.querySelectorAll('[data-depth]'));
+    let targetX = 0;
+    let targetY = 0;
+    let curX = 0;
+    let curY = 0;
+    let running = false;
+    let visible = true;
+    const loop = () => {
+      curX += (targetX - curX) * 0.06;
+      curY += (targetY - curY) * 0.06;
+      scene.style.transform = 'rotateX(' + (-curY * 7).toFixed(2) + 'deg) rotateY(' + (curX * 9).toFixed(2) + 'deg)';
+      layers.forEach((layer) => {
+        const d = parseFloat(layer.getAttribute('data-depth')) || 0;
+        layer.style.translate = (curX * d * 26).toFixed(1) + 'px ' + (curY * d * 18).toFixed(1) + 'px';
+      });
+      if (Math.abs(targetX - curX) > 0.001 || Math.abs(targetY - curY) > 0.001) {
+        requestAnimationFrame(loop);
+      } else {
+        running = false;
+      }
+    };
+    const kick = () => { if (!running && visible) { running = true; requestAnimationFrame(loop); } };
+    stage.addEventListener('pointermove', (event) => {
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      targetX = Math.min(1, Math.max(-1, ((event.clientX - rect.left) / rect.width - 0.5) * 2));
+      targetY = Math.min(1, Math.max(-1, ((event.clientY - rect.top) / rect.height - 0.5) * 2));
+      kick();
+    });
+    stage.addEventListener('pointerleave', () => { targetX = 0; targetY = 0; kick(); });
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver((entries) => {
+        entries.forEach((entry) => { visible = entry.isIntersecting; if (visible) kick(); });
+      }, { threshold: 0.05 }).observe(stage);
+    }
+  });
+
+  // Shader hero: a raw WebGL fragment shader (one fullscreen triangle,
+  // no library) paints slow domain-warped noise in the brand colors.
+  // The CSS gradient underneath is the fallback for every failure
+  // path: no WebGL, a shader that will not compile, a lost context.
+  // Half-resolution buffer, 30fps cap, pauses offscreen or hidden,
+  // and reduced motion gets one still frame.
+  const shaderCanvas = document.querySelector('.hero-shader');
+  if (shaderCanvas) {
+    const shaderReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const gl = shaderCanvas.getContext('webgl', { antialias: false, alpha: false }) || shaderCanvas.getContext('experimental-webgl');
+    if (gl) {
+      const NL = String.fromCharCode(10);
+      const vsrc = 'attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }';
+      const fsrc = [
+        'precision highp float;',
+        'uniform vec2 u_res;',
+        'uniform float u_time;',
+        'uniform vec3 u_c1;',
+        'uniform vec3 u_c2;',
+        'uniform vec3 u_c3;',
+        'float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+        'float noise(vec2 p) {',
+        '  vec2 i = floor(p); vec2 f = fract(p);',
+        '  vec2 u = f * f * (3.0 - 2.0 * f);',
+        '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);',
+        '}',
+        'float fbm(vec2 p) {',
+        '  float v = 0.0; float a = 0.55;',
+        '  for (int i = 0; i < 4; i++) { v += a * noise(p); p = p * 2.03 + vec2(11.3, 7.1); a *= 0.5; }',
+        '  return v;',
+        '}',
+        'void main() {',
+        '  vec2 uv = gl_FragCoord.xy / u_res;',
+        '  vec2 p = uv * vec2(u_res.x / u_res.y, 1.0) * 2.2;',
+        '  float t = u_time * 0.045;',
+        '  vec2 q = vec2(fbm(p + t), fbm(p + vec2(5.2, 1.3) - t));',
+        '  vec2 r = vec2(fbm(p + 3.0 * q + vec2(1.7, 9.2) + 0.6 * t), fbm(p + 3.0 * q + vec2(8.3, 2.8) - 0.5 * t));',
+        '  float f = fbm(p + 3.5 * r);',
+        '  vec3 col = mix(u_c1, u_c2, clamp(f * 1.6, 0.0, 1.0));',
+        '  col = mix(col, u_c3, clamp(length(q) * 0.85, 0.0, 1.0));',
+        '  col = mix(col, u_c2, clamp(r.x * 0.7, 0.0, 1.0));',
+        '  float vig = smoothstep(1.25, 0.35, length(uv - 0.5));',
+        '  gl_FragColor = vec4(col * (0.72 + 0.28 * vig), 1.0);',
+        '}'
+      ].join(NL);
+      const compile = (type, src) => {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        return gl.getShaderParameter(sh, gl.COMPILE_STATUS) ? sh : null;
+      };
+      const vs = compile(gl.VERTEX_SHADER, vsrc);
+      const fs = compile(gl.FRAGMENT_SHADER, fsrc);
+      let program = null;
+      if (vs && fs) {
+        program = gl.createProgram();
+        gl.attachShader(program, vs);
+        gl.attachShader(program, fs);
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) program = null;
+      }
+      if (program) {
+        gl.useProgram(program);
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+        const loc = gl.getAttribLocation(program, 'p');
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+        const uRes = gl.getUniformLocation(program, 'u_res');
+        const uTime = gl.getUniformLocation(program, 'u_time');
+        const uC1 = gl.getUniformLocation(program, 'u_c1');
+        const uC2 = gl.getUniformLocation(program, 'u_c2');
+        const uC3 = gl.getUniformLocation(program, 'u_c3');
+        const hexRgb = (value, fallback) => {
+          const s = String(value || '').trim();
+          if (s.length !== 7 || s.charAt(0) !== '#') return fallback;
+          const n = parseInt(s.slice(1), 16);
+          if (isNaN(n)) return fallback;
+          return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+        };
+        const scale = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+        const lift = (c, k) => [c[0] + (1 - c[0]) * k, c[1] + (1 - c[1]) * k, c[2] + (1 - c[2]) * k];
+        const rootStyle = getComputedStyle(document.documentElement);
+        const brand = hexRgb(rootStyle.getPropertyValue('--brand'), [0.16, 0.23, 0.38]);
+        const accent = hexRgb(rootStyle.getPropertyValue('--accent'), [0.35, 0.55, 0.75]);
+        gl.uniform3fv(uC1, scale(brand, 0.3));
+        gl.uniform3fv(uC2, scale(accent, 0.55));
+        gl.uniform3fv(uC3, scale(lift(brand, 0.1), 0.85));
+        const resize = () => {
+          const rect = shaderCanvas.getBoundingClientRect();
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5) * 0.5;
+          shaderCanvas.width = Math.max(1, Math.floor(rect.width * dpr));
+          shaderCanvas.height = Math.max(1, Math.floor(rect.height * dpr));
+          gl.viewport(0, 0, shaderCanvas.width, shaderCanvas.height);
+          gl.uniform2f(uRes, shaderCanvas.width, shaderCanvas.height);
+        };
+        const draw = (seconds) => {
+          gl.uniform1f(uTime, seconds);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+        };
+        resize();
+        if (shaderReduced) {
+          draw(8);
+          shaderCanvas.classList.add('on');
+        } else {
+          let rafId = 0;
+          let last = 0;
+          let onScreen = true;
+          const startTime = performance.now();
+          const frame = (now) => {
+            rafId = requestAnimationFrame(frame);
+            if (now - last < 33) return;
+            last = now;
+            draw((now - startTime) / 1000);
+            shaderCanvas.classList.add('on');
+          };
+          const start = () => { if (!rafId && onScreen && !document.hidden) rafId = requestAnimationFrame(frame); };
+          const stop = () => { cancelAnimationFrame(rafId); rafId = 0; };
+          window.addEventListener('resize', resize);
+          document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else start(); });
+          shaderCanvas.addEventListener('webglcontextlost', (event) => { event.preventDefault(); stop(); shaderCanvas.classList.remove('on'); });
+          if ('IntersectionObserver' in window) {
+            new IntersectionObserver((entries) => {
+              entries.forEach((entry) => { onScreen = entry.isIntersecting; if (onScreen) start(); else stop(); });
+            }, { threshold: 0.02 }).observe(shaderCanvas);
+          } else {
+            start();
+          }
+        }
+      }
+    }
+  }
 
   // Reduced motion respect
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
