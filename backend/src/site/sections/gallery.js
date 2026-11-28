@@ -80,7 +80,7 @@ export const variants = {
     css: `
       .gallery.carousel { padding:calc(var(--space-unit) * 3) 0; background:var(--bg); color:var(--ink); }
       .gallery.carousel > * { max-width:1120px; margin:0 auto; padding:0 var(--space-unit); }
-      .gallery-carousel { display:flex; gap:calc(var(--space-unit) * 1); overflow-x:auto; scroll-snap-type:x mandatory; padding-bottom:calc(var(--space-unit) * 0.5); }
+      .gallery-carousel { display:flex; gap:calc(var(--space-unit) * 1); overflow-x:auto; overscroll-behavior-x:contain; scroll-snap-type:x mandatory; padding-bottom:calc(var(--space-unit) * 0.5); }
       .gallery-slide { flex:0 0 78%; scroll-snap-align:start; margin:0; }
       .gallery-slide img { width:100%; aspect-ratio:4/3; object-fit:cover; display:block; border-radius:var(--radius); background:var(--surface); }
       .gallery-slide figcaption { font-family:var(--font-body); margin:calc(var(--space-unit) * 0.5) 0 0; font-size:clamp(0.85rem,1vw + 0.25rem,0.95rem); color:var(--muted); }

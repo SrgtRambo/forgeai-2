@@ -268,10 +268,50 @@ function buildCss(spec, usedSections) {
   lines.push(".form-message { min-height: 1.2em; }");
   lines.push(".success-message { font-weight: 600; color: var(--brand); }");
   lines.push(
-    `.btn { display: inline-block; background: var(--brand); color: ${btnText}; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; transition: filter 0.15s ease, transform 0.15s ease; }`,
+    `.btn { display: inline-block; background: var(--brand); color: ${btnText}; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; transition: filter 0.15s ease, transform 0.15s ease-out; }`,
   );
   lines.push(".btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }");
   lines.push(".btn:hover { filter: brightness(1.08); transform: translateY(-1px); }");
+  lines.push("/** Micro-interactions — the 10 niche animation hacks (reel: Charles Liu).");
+  lines.push("    Shared by every generated site; the export template owns them, the");
+  lines.push("    generator never invents its own. Timings 150-350ms; entrances and");
+  lines.push("    slides use cubic-bezier(0.32,0.72,0,1), step/accordion transitions");
+  lines.push("    use cubic-bezier(0.77,0,0.175,1). prefers-reduced-motion disables");
+  lines.push("    all of it via the global rule below. Hacks with no matching component");
+  lines.push("    yet (modal, toast/drawer, theme switch, tooltip) ship as dormant");
+  lines.push("    utilities — .fx-modal / .fx-toast / .fx-drawer / .fx-theme-switching");
+  lines.push("    / [data-fx-tip] — ready for any section that emits them. */");
+  lines.push(":root { interpolate-size: numeric-only; }");
+  // 1. Modal entrance: scale from 0.97, not 0. Dormant (no modal yet).
+  lines.push("@keyframes fx-fade-in { from { opacity: 0; } to { opacity: 1; } }");
+  lines.push("@keyframes fx-modal-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }");
+  lines.push(".fx-modal { animation: fx-modal-in 250ms cubic-bezier(0.32, 0.72, 0, 1); }");
+  lines.push(".fx-modal-backdrop { animation: fx-fade-in 250ms cubic-bezier(0.32, 0.72, 0, 1); background: rgba(0, 0, 0, 0.5); }");
+  // 2. Button press: scale to 0.97 while pressed.
+  lines.push(".btn:active { transform: scale(0.97); }");
+  // 3. Error shake: the form handler adds .error to the field on failed submit.
+  lines.push("@keyframes fx-shake { 10%, 90% { transform: translateX(-1px); } 20%, 80% { transform: translateX(2px); } 30%, 50%, 70% { transform: translateX(-3px); } 40%, 60% { transform: translateX(3px); } }");
+  lines.push("input.error, select.error, textarea.error { border-color: #b3261e; animation: fx-shake 350ms ease; }");
+  // 4. Directional step slides: enter from the direction of travel, exit the other way.
+  lines.push("@keyframes fx-step-enter-next { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: translateX(0); } }");
+  lines.push("@keyframes fx-step-enter-back { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: translateX(0); } }");
+  lines.push("@keyframes fx-step-exit-next { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(-24px); } }");
+  lines.push("@keyframes fx-step-exit-back { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(24px); } }");
+  lines.push(".fx-step-enter-next { animation: fx-step-enter-next 350ms cubic-bezier(0.77, 0, 0.175, 1); }");
+  lines.push(".fx-step-enter-back { animation: fx-step-enter-back 350ms cubic-bezier(0.77, 0, 0.175, 1); }");
+  lines.push(".fx-step-exit-next { animation: fx-step-exit-next 350ms cubic-bezier(0.77, 0, 0.175, 1); }");
+  lines.push(".fx-step-exit-back { animation: fx-step-exit-back 350ms cubic-bezier(0.77, 0, 0.175, 1); }");
+  // 5. Accordions: smooth height:auto via interpolate-size (the FAQ section owns the rest).
+  // 6. Toasts/drawers: positioned with left:0, animate transform only — never left/top.
+  lines.push(".fx-toast { position: fixed; left: 0; bottom: 1rem; z-index: 200; transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1); }");
+  lines.push(".fx-toast.fx-hidden { transform: translateX(100vw); }");
+  lines.push(".fx-drawer { position: fixed; left: 0; top: 0; bottom: 0; z-index: 200; transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1); }");
+  lines.push(".fx-drawer.fx-hidden { transform: translateX(100vw); }");
+  // 7. Theme switch: add .fx-theme-switching to <html> while toggling so the whole UI changes instantly.
+  lines.push(".fx-theme-switching, .fx-theme-switching * { transition: none !important; }");
+  // 8. Tooltip: app.js shows [data-fx-tip] after a 600ms delay, 300ms skip delay after the first.
+  lines.push(".fx-tooltip { position: fixed; z-index: 300; pointer-events: none; opacity: 0; transition: opacity 150ms ease-out; background: var(--ink); color: var(--bg); padding: 0.35rem 0.6rem; border-radius: var(--radius-sm); font-size: 0.85rem; max-width: 240px; }");
+  lines.push(".fx-tooltip.fx-visible { opacity: 1; }");
   lines.push("::selection { background: var(--brand); color: #ffffff; }");
   lines.push("/* Per-section scene tones (spec section.tone) */");
   lines.push(".tone-brand { background: var(--brand) !important; }");
@@ -499,26 +539,42 @@ function buildJs(spec) {
     update();
   });
 
-  // Showcase switcher: tabs swap the featured item's panel.
+  // Showcase switcher: tabs swap the featured item's panel, sliding in
+  // from the direction of travel (directional slides, not fades — hack 4).
   document.querySelectorAll('.menu.showcase').forEach((section) => {
     const tabs = section.querySelectorAll('.showcase-tab');
     const panels = section.querySelectorAll('.showcase-panel');
+    let current = 0;
+    tabs.forEach((tab) => { if (tab.classList.contains('active')) current = Number(tab.getAttribute('data-index') || 0); });
     tabs.forEach((tab) => {
       tab.addEventListener('click', () => {
-        const idx = tab.getAttribute('data-index');
+        const idx = Number(tab.getAttribute('data-index') || 0);
+        if (idx === current) return;
+        const dir = idx > current ? 'next' : 'back';
+        current = idx;
         tabs.forEach((tb) => { tb.classList.toggle('active', tb === tab); tb.setAttribute('aria-selected', tb === tab ? 'true' : 'false'); });
-        panels.forEach((panel) => { panel.hidden = panel.getAttribute('data-index') !== idx; });
+        panels.forEach((panel) => {
+          const isTarget = Number(panel.getAttribute('data-index')) === idx;
+          panel.hidden = !isTarget;
+          panel.classList.remove('fx-step-enter-next', 'fx-step-enter-back');
+          if (isTarget) {
+            void panel.offsetWidth;
+            panel.classList.add(dir === 'next' ? 'fx-step-enter-next' : 'fx-step-enter-back');
+          }
+        });
       });
     });
   });
 
-  // FAQ accordion
+  // FAQ accordion: smooth height:auto via interpolate-size (hack 5). The
+  // open class on the item drives the height; the answer is never hidden
+  // with the hidden attribute, so it stays reachable.
   document.querySelectorAll('.faq-question').forEach((button) => {
     button.addEventListener('click', () => {
       const expanded = button.getAttribute('aria-expanded') === 'true';
-      const answer = document.getElementById(button.getAttribute('aria-controls'));
+      const item = button.closest('.faq-item');
       button.setAttribute('aria-expanded', String(!expanded));
-      if (answer) answer.hidden = expanded;
+      if (item) item.classList.toggle('open', !expanded);
     });
   });
 
@@ -534,9 +590,15 @@ function buildJs(spec) {
       form.querySelectorAll('[required]').forEach((field) => {
         if (!field.value.trim()) {
           valid = false;
+          // Re-add .error so the shake (hack 3) restarts on every failed
+          // submit, not just the first; aria-invalid for screen readers.
+          field.classList.remove('error');
+          void field.offsetWidth;
           field.classList.add('error');
+          field.setAttribute('aria-invalid', 'true');
         } else {
           field.classList.remove('error');
+          field.setAttribute('aria-invalid', 'false');
         }
       });
       if (!valid) {
@@ -767,6 +829,64 @@ function buildJs(spec) {
       }
     }
   }
+
+  // Tooltips (hack 8): [data-fx-tip] shows after a 600ms hover delay;
+  // moving to another tip within 300ms of the last one hiding shows it
+  // at once (skip delay). Dormant until a section emits data-fx-tip.
+  // Reduced motion shows it immediately. One shared tooltip element.
+  const tipDelay = 600;
+  const tipSkip = 300;
+  const tipReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let tipEl = null;
+  let tipTimer = 0;
+  let tipLastHide = 0;
+  const showTip = (target) => {
+    const text = target.getAttribute('data-fx-tip');
+    if (!text) return;
+    if (!tipEl) {
+      tipEl = document.createElement('div');
+      tipEl.className = 'fx-tooltip';
+      tipEl.setAttribute('role', 'tooltip');
+      document.body.appendChild(tipEl);
+    }
+    tipEl.textContent = text;
+    tipEl.classList.add('fx-visible');
+    const r = target.getBoundingClientRect();
+    const w = tipEl.offsetWidth;
+    const h = tipEl.offsetHeight;
+    const left = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), window.innerWidth - w - 8);
+    let top = r.bottom + 8;
+    if (top + h > window.innerHeight - 8) top = r.top - h - 8;
+    tipEl.style.left = left + 'px';
+    tipEl.style.top = Math.max(8, top) + 'px';
+  };
+  const hideTip = () => {
+    if (tipTimer) { clearTimeout(tipTimer); tipTimer = 0; }
+    if (tipEl) tipEl.classList.remove('fx-visible');
+    tipLastHide = Date.now();
+  };
+  const scheduleTip = (target) => {
+    if (tipTimer) clearTimeout(tipTimer);
+    const delay = tipReduced || Date.now() - tipLastHide < tipSkip ? 0 : tipDelay;
+    tipTimer = window.setTimeout(() => showTip(target), delay);
+  };
+  document.querySelectorAll('[data-fx-tip]').forEach((target) => {
+    target.addEventListener('mouseenter', () => scheduleTip(target));
+    target.addEventListener('mouseleave', hideTip);
+    target.addEventListener('focus', () => scheduleTip(target));
+    target.addEventListener('blur', hideTip);
+  });
+
+  // Instant theme switch (hack 7): wrap the theme change in
+  // window.forgeThemeSwitch so transitions are disabled while it applies.
+  // Dormant — no theme toggle exists yet.
+  window.forgeThemeSwitch = function (apply) {
+    document.documentElement.classList.add('fx-theme-switching');
+    try { apply(); } finally {
+      void document.documentElement.offsetWidth;
+      requestAnimationFrame(() => document.documentElement.classList.remove('fx-theme-switching'));
+    }
+  };
 
   // Reduced motion respect
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {

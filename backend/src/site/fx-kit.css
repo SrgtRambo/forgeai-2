@@ -117,13 +117,26 @@
 /* 4. Testimonial carousel (.fx-carousel)                             */
 /*    Base layout (overflow, track flex, slide width) lives in the    */
 /*    carousel variant's own CSS so it never renders broken when     */
-/*    the kit is absent. This file only adds the sliding transition,  */
-/*    dots and buttons. fx-kit.js drives it. Dots and buttons use    */
-/*    the site accent. No autoplay motion in CSS.                     */
+/*    the kit is absent. This file only adds the dots and buttons.   */
+/*    fx-kit.js drives it: pointer drag with rubber-banding past     */
+/*    the ends (hack 10) and a velocity spring instead of a fixed    */
+/*    duration (hack 9). Dots and buttons use the site accent.       */
+/*    No autoplay motion in CSS.                                     */
 /* ------------------------------------------------------------------ */
+.fx-carousel {
+  touch-action: pan-y;
+}
 .fx-carousel-track {
-  transition: transform 0.5s ease;
+  /* No fixed-duration transition here: fx-kit.js drives the track with a
+     velocity spring (hack 9), so the motion follows the flick. */
   will-change: transform;
+  cursor: grab;
+}
+.fx-carousel.fx-dragging .fx-carousel-track {
+  cursor: grabbing;
+}
+.fx-carousel.fx-dragging .fx-carousel-slide {
+  user-select: none;
 }
 .fx-carousel-dot {
   height: 10px;
@@ -152,7 +165,10 @@
   font-size: 18px;
   line-height: 1;
   color: inherit;
-  transition: background 0.2s ease;
+  transition: background 0.2s ease, transform 150ms ease-out;
+}
+.fx-carousel-btn:active {
+  transform: scale(0.97);
 }
 .fx-carousel-btn:hover {
   background: var(--fx-accent-soft);
@@ -168,5 +184,8 @@
   .fx-carousel-track,
   .fx-header {
     transition: none;
+  }
+  .fx-carousel-track {
+    cursor: default;
   }
 }

@@ -7,7 +7,8 @@
        already in app.js (buildJs).
    Included: Lenis smooth scroll, hero parallax, velocity skew (only
    when the site config enables it — expressive motion), header shadow,
-   marquee duplication, testimonial autoplay carousel.
+   marquee duplication, testimonial autoplay carousel (with pointer
+   drag, rubber-banding past the ends, and a velocity spring).
 
    Loads after the vendored libs (js/vendor/gsap.min.js,
    js/vendor/ScrollTrigger.min.js, js/vendor/lenis.min.js). Every
@@ -146,10 +147,19 @@
 
   /* ------------------------------------------------------------------ */
   /* 6. Testimonial carousel (.fx-carousel). Hand-rolled, no library:  */
-  /*    transform-based slides, dots + prev/next, autoplay every 5s    */
-  /*    that pauses on hover/focus and STOPS after the user takes       */
-  /*    control (repeat visitors are not re-annoyed by a carousel      */
-  /*    that restarts itself). Pauses when the tab is hidden.          */
+  /*    dots + prev/next, autoplay every 5s that pauses on hover/      */
+  /*    focus and STOPS after the user takes control (repeat visitors  */
+  /*    are not re-annoyed by a carousel that restarts itself).        */
+  /*    Pauses when the tab is hidden.                                 */
+  /*    Motion (hacks 9 + 10): no fixed-duration ease. Pointer drag   */
+  /*    moves the track directly; past either end the drag moves at    */
+  /*    35% (diminishing) and release springs back. On release the    */
+  /*    track settles on a velocity spring (stiffness 300, damping    */
+  /*    30, mass 1 — chosen for a snappy settle, NOT the reel's       */
+  /*    values, which were not legible), starting with the flick's    */
+  /*    velocity. Buttons/dots/autoplay spring the same way. Drag     */
+  /*    never wraps: at an end it springs back to that end slide.     */
+  /*    Reduced motion: no drag, no spring — jumps are instant.       */
   /* ------------------------------------------------------------------ */
   safe(function () {
     var delay = typeof cfg.autoplayDelay === 'number' ? cfg.autoplayDelay : 5000;
@@ -164,6 +174,35 @@
       var dotsWrap = root.querySelector('.fx-carousel-dots');
       var index = 0, timer = null, userTookOver = false;
 
+      var pos = 0;      /* current track offset in px (negative = moved left) */
+      var vel = 0;      /* px per second */
+      var target = 0;   /* px offset the spring settles on */
+      var rafId = 0;
+      var lastTick = 0;
+      var dragging = false;
+      var slideW = function () { return root.clientWidth || 1; };
+      var targetFor = function (i) { return -i * slideW(); };
+      function setPos(x) { pos = x; track.style.transform = 'translateX(' + x.toFixed(2) + 'px)'; }
+      function springStep(now) {
+        var dt = Math.min((now - (lastTick || now)) / 1000, 0.05);
+        lastTick = now;
+        var accel = -300 * (pos - target) - 30 * vel;
+        vel += accel * dt;
+        pos += vel * dt;
+        if (Math.abs(pos - target) < 0.5 && Math.abs(vel) < 5) {
+          setPos(target); vel = 0; rafId = 0; lastTick = 0; return;
+        }
+        setPos(pos);
+        rafId = requestAnimationFrame(springStep);
+      }
+      function springTo(x, v0) {
+        target = x;
+        vel = v0 || 0;
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; lastTick = 0; }
+        if (reducedMotion) { setPos(target); vel = 0; return; }
+        rafId = requestAnimationFrame(springStep);
+      }
+
       var dots = [];
       if (dotsWrap) {
         slides.forEach(function (_, i) {
@@ -177,11 +216,9 @@
         });
       }
 
-      function goTo(i) {
+      function goTo(i, v0) {
         index = (i + slides.length) % slides.length;
-        /* One slide is 100/N % of the track's width (each slide is
-           flex 0 0 100% of the viewport), so translate by that. */
-        track.style.transform = 'translateX(-' + (index * (100 / slides.length)) + '%)';
+        springTo(targetFor(index), v0);
         dots.forEach(function (dot, j) {
           if (j === index) dot.setAttribute('aria-current', 'true');
           else dot.removeAttribute('aria-current');
@@ -202,6 +239,53 @@
       document.addEventListener('visibilitychange', function () {
         if (document.hidden) stop(); else start();
       });
+
+      /* Drag: pointer capture on the track, horizontal moves only
+         (vertical scroll still works natively — see touch-action). */
+      var dragStartX = 0, dragStartPos = 0, dragLastX = 0, dragLastT = 0, dragVel = 0;
+      track.addEventListener('pointerdown', function (e) {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        dragging = true;
+        userTookOver = true;
+        stop();
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; lastTick = 0; }
+        dragStartX = e.clientX; dragStartPos = pos;
+        dragLastX = e.clientX; dragLastT = performance.now(); dragVel = 0;
+        root.classList.add('fx-dragging');
+        try { track.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+      });
+      track.addEventListener('pointermove', function (e) {
+        if (!dragging) return;
+        var dx = e.clientX - dragStartX;
+        var now = performance.now();
+        var dt = Math.max(now - dragLastT, 1);
+        dragVel = ((e.clientX - dragLastX) / dt) * 1000; /* px per second */
+        dragLastX = e.clientX; dragLastT = now;
+        var min = targetFor(slides.length - 1), max = 0;
+        var x = dragStartPos + dx;
+        /* Rubber-banding: past an end, the drag moves at 35%. */
+        if (x > max) x = max + (x - max) * 0.35;
+        if (x < min) x = min + (x - min) * 0.35;
+        setPos(x);
+      });
+      var endDrag = function () {
+        if (!dragging) return;
+        dragging = false;
+        root.classList.remove('fx-dragging');
+        var w = slideW();
+        var flick = Math.abs(dragVel) > 450; /* px per second */
+        var moved = pos - dragStartPos;
+        var nextIndex = index;
+        if (flick || Math.abs(moved) > w * 0.2) {
+          nextIndex = moved < 0 ? index + 1 : index - 1;
+        }
+        /* Clamp: no wrap on drag — an outward flick at an end springs back. */
+        nextIndex = Math.max(0, Math.min(slides.length - 1, nextIndex));
+        goTo(nextIndex, flick ? dragVel : 0);
+      };
+      track.addEventListener('pointerup', endDrag);
+      track.addEventListener('pointercancel', endDrag);
+
       goTo(0);
       start();
     });

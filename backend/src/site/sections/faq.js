@@ -32,7 +32,7 @@ export const variants = {
                 <button type="button" class="faq-question" id="faq-q-${i}" aria-controls="faq-a-${i}" aria-expanded="false">
                   ${esc(item.question || "")}
                 </button>
-                <div id="faq-a-${i}" class="faq-answer" hidden>
+                <div id="faq-a-${i}" class="faq-answer">
                   <p>${esc(item.answer || "")}</p>
                 </div>
               </div>
@@ -51,8 +51,9 @@ export const variants = {
       .faq-item { border:1px solid var(--muted); border-radius:var(--radius); overflow:hidden; }
       .faq-question { width:100%; text-align:left; background:transparent; border:none; padding:calc(var(--space-unit) * 1); font-family:var(--font-display); font-size:clamp(1rem,1.25vw + 0.4rem,1.1rem); color:var(--ink); cursor:pointer; text-align:left; }
       .faq-question:focus-visible { outline:2px solid var(--brand); outline-offset:2px; background:var(--surface); }
-      .faq-answer { padding:0 calc(var(--space-unit) * 1) calc(var(--space-unit) * 1); font-family:var(--font-body); font-size:clamp(0.95rem,1.1vw + 0.4rem,1.1rem); line-height:1.6; color:var(--ink); }
-      .faq-answer p { margin:0; }
+      .faq-answer { height:0; overflow:clip; padding:0 calc(var(--space-unit) * 1); font-family:var(--font-body); font-size:clamp(0.95rem,1.1vw + 0.4rem,1.1rem); line-height:1.6; color:var(--ink); transition:height 250ms cubic-bezier(0.77, 0, 0.175, 1); }
+      .faq-item.open .faq-answer { height:auto; }
+      .faq-answer p { margin:0; padding-bottom:calc(var(--space-unit) * 1); }
     `,
   },
 };
