@@ -66,7 +66,10 @@ describe("forge generation", () => {
     expect(call.init.headers).toMatchObject({ authorization: "Bearer test-openrouter-key", "content-type": "application/json" });
     const sent = JSON.parse(call.init.body as string);
     expect(sent.model).toBe(OPENROUTER_MODEL);
-    expect(sent.max_tokens).toBe(3000);
+    // Per-provider cap: OpenRouter gets 6,000 output tokens, and its
+    // reasoning is capped so the draft is not squeezed out by thinking.
+    expect(sent.max_tokens).toBe(6000);
+    expect(sent.reasoning).toEqual({ effort: "low" });
     expect(sent.response_format).toEqual({ type: "json_object" });
     expect(sent.messages[1].content.length).toBeLessThanOrEqual(4000);
   });
@@ -77,7 +80,12 @@ describe("forge generation", () => {
     expect(body.provider).toBe("groq");
     expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
     expect((seen[1]!.init.headers as Record<string, string>).authorization).toBe("Bearer test-groq-key");
-    expect(JSON.parse(seen[1]!.init.body as string).model).toBe(GROQ_MODEL);
+    const groqSent = JSON.parse(seen[1]!.init.body as string);
+    expect(groqSent.model).toBe(GROQ_MODEL);
+    // Groq's free tier pre-charges prompt + max_tokens against 8,000 TPM, so
+    // it keeps a 4,000-token cap, with reasoning capped too.
+    expect(groqSent.max_tokens).toBe(4000);
+    expect(groqSent.reasoning_effort).toBe("low");
   });
   it("tries Groq after an OpenRouter timeout", async () => {
     const { d, seen } = mk((u) => {
@@ -96,14 +104,80 @@ describe("forge generation", () => {
     expect(body.provider).toBe("groq");
     expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
   });
-  it("tries Groq when OpenRouter returns an invalid or noncompliant draft", async () => {
+  it("retries the same provider once with the check issues, then falls to Groq if the retry still fails", async () => {
     const missing = { ...plan, pages: plan.pages.filter((p) => p.key !== "contact") };
     const { d, seen } = mk((u) => u === OPENROUTER_URL ? answer(missing) : answer());
     const body = await (await handleGenerate(req(), d)).json();
     expect(body.provider).toBe("groq");
     expect(body.warnings).toEqual([]);
+    // Same-provider retry first: OpenRouter is asked twice before Groq.
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, OPENROUTER_URL, GROQ_URL]);
+    const retry = JSON.parse(seen[1]!.init.body as string);
+    expect(retry.messages[1].content).toContain("Northside Bike Works");
+    expect(retry.messages[1].content).toContain("Fix these and return the full draft again");
+    expect(retry.messages[1].content).toContain("contact");
+    expect(JSON.parse(seen[2]!.init.body as string).messages[1].content).toContain("Northside Bike Works");
+  });
+  it("succeeds on the same-provider retry when the corrected draft passes", async () => {
+    const missing = { ...plan, pages: plan.pages.filter((p) => p.key !== "contact") };
+    let calls = 0;
+    const { d, seen } = mk((u) => {
+      if (u === OPENROUTER_URL) { calls += 1; return answer(calls === 1 ? missing : plan); }
+      return answer();
+    });
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(200);
+    expect(body.provider).toBe("openrouter");
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, OPENROUTER_URL]);
+    const retry = JSON.parse(seen[1]!.init.body as string);
+    expect(retry.messages[1].content).toContain("Fix these and return the full draft again");
+  });
+  it("treats a truncated draft (finish_reason length) as its own outcome and moves on without retrying", async () => {
+    const truncated = () => Response.json({ choices: [{ finish_reason: "length", message: { content: '{"businessName": "Northside' }, usage: { prompt_tokens: 2442, completion_tokens: 6000 } }] });
+    const { d, seen } = mk((u) => u === OPENROUTER_URL ? truncated() : answer());
+    const body = await (await handleGenerate(req(), d)).json();
+    expect(body.provider).toBe("groq");
+    // No same-provider retry for truncation: one OpenRouter call, then Groq.
     expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
-    expect(JSON.parse(seen[1]!.init.body as string).messages[1].content).toContain("Northside Bike Works");
+  });
+  it("names truncation in the 503 diagnostics when every provider truncates", async () => {
+    const truncated = () => Response.json({ choices: [{ finish_reason: "length", message: { content: '{"businessName": "Northside' } }] });
+    const { d, seen } = mk(() => truncated());
+    const r = await handleGenerate(req(), d);
+    expect(r.status).toBe(503);
+    const body = await r.json();
+    expect(body.error).toMatch(/No provider produced a usable draft/);
+    expect(body.diagnostics).toContain("openrouter: truncated");
+    expect(body.diagnostics).toContain("groq: truncated");
+    expect(body.diagnostics).toContain("openai: truncated");
+    expect(seen).toHaveLength(3);
+  });
+  it("logs one structured line per attempt and summarises failures in the 503 diagnostics", async () => {
+    const lines: unknown[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => { lines.push(args[0]); });
+    try {
+      const { d } = mk((u) => u === OPENROUTER_URL ? new Response("unavailable", { status: 503 }) : answer());
+      const r = await handleGenerate(req(), d);
+      expect(r.status).toBe(200);
+      const attempts = lines.map((l) => { try { return JSON.parse(String(l)); } catch { return null; } }).filter((o) => o?.event === "forge-generate-attempt");
+      expect(attempts).toHaveLength(2);
+      expect(attempts[0]).toMatchObject({ provider: "openrouter", httpStatus: 503, outcome: "http_error" });
+      expect(attempts[1]).toMatchObject({ provider: "groq", httpStatus: 200, outcome: "ok", parseOk: true });
+      expect(attempts[1].usage).toEqual({ prompt: null, completion: null, reasoning: null });
+      expect(JSON.stringify(attempts[1])).not.toContain("test-openrouter-key");
+      expect(JSON.stringify(attempts[1])).not.toContain("Northside Bike Works");
+
+      const { d: d2 } = mk(() => new Response("unavailable", { status: 500 }));
+      const r2 = await handleGenerate(req(), d2);
+      expect(r2.status).toBe(503);
+      const body2 = await r2.json();
+      expect(body2.diagnostics).toContain("openrouter: http 500");
+      expect(body2.diagnostics).toContain("groq: http 500");
+      expect(body2.diagnostics).toContain("openai: http 500");
+    } finally {
+      spy.mockRestore();
+    }
   });
   it("tries OpenAI last, after OpenRouter and Groq fail, and sends the reasoning-model request shape", async () => {
     expect(OPENAI_MODEL).toBe("gpt-5-mini");
@@ -116,7 +190,7 @@ describe("forge generation", () => {
     expect(sent.model).toBe(OPENAI_MODEL);
     // gpt-5-mini rejects max_tokens (HTTP 400); it takes max_completion_tokens
     // plus a low reasoning effort so most of the budget goes to the draft.
-    expect(sent.max_completion_tokens).toBe(3000);
+    expect(sent.max_completion_tokens).toBe(6000);
     expect(sent.reasoning_effort).toBe("low");
     expect(sent).not.toHaveProperty("max_tokens");
     expect((seen[2]!.init.headers as Record<string, string>).authorization).toBe("Bearer test-openai-key");
@@ -134,8 +208,12 @@ describe("forge generation", () => {
     const { d, seen } = mk(() => answer(missing));
     const r = await handleGenerate(req(), d);
     expect(r.status).toBe(503);
-    expect((await r.json()).error).toMatch(/No provider produced a usable draft/);
-    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL, OPENAI_URL]);
+    const body = await r.json();
+    expect(body.error).toMatch(/No provider produced a usable draft/);
+    // Each provider gets its one same-provider retry before falling through.
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, OPENROUTER_URL, GROQ_URL, GROQ_URL, OPENAI_URL, OPENAI_URL]);
+    expect(body.diagnostics).toContain("openrouter: draft failed checks");
+    expect(body.diagnostics).toContain("openai: draft failed checks");
   });
   it("repairs invented prices and phone numbers in the actual draft", async () => {
     const { d, seen } = mk();

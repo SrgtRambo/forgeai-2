@@ -1,16 +1,22 @@
 // Studio generation runs server-side through OpenRouter, then Groq, then OpenAI.
 // Provider order is deliberate: DeepSeek v3.2 on OpenRouter is the primary
-// (strong, ~$0.0022/generation at the 3,000-token cap), Groq's free 120B model
+// (strong, ~$0.005/generation at the 6,000-token cap), Groq's free 120B model
 // is the fallback, and the owner's OpenAI key (gpt-5-mini) is the last resort.
 import { parsePlan, SECTION_TYPES, ACCENTS, type SitePlan } from "./site-plan";
 import { checkPlan } from "./site-validate";
 import { cleanRequest, requestFromBrief, requestToMessage } from "./website-request";
 import { SITE_DESIGN_SCHEMA } from "./site-design";
 
-export const LIMITS = { perUser: 20, perUserWindowMinutes: 60, dailyCap: 500, maxOutputTokens: 3000, timeoutMs: 60000, briefMax: 1700, nameMax: 100 };
+export const LIMITS = { perUser: 20, perUserWindowMinutes: 60, dailyCap: 500, timeoutMs: 120000, briefMax: 1700, nameMax: 100 };
 
 export type ProviderId = "openrouter" | "groq" | "openai";
-export interface Provider { id: ProviderId; env: string; url: string; model: string }
+// The output cap is per provider, not one global value: a full draft is
+// ~2,600 tokens, and DeepSeek v3.2 / gpt-oss-120b burn part of the budget on
+// uncapped reasoning, so a 3,000-token cap truncated drafts mid-JSON. Groq
+// stays at 4,000 because its free tier pre-charges prompt_tokens +
+// max_tokens against 8,000 TPM and the prompt alone is ~2,442 tokens
+// (2,442 + 4,000 = 6,442 fits; 6,000 would not).
+export interface Provider { id: ProviderId; env: string; url: string; model: string; maxOutputTokens: number }
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const OPENROUTER_MODEL = "deepseek/deepseek-v3.2";
 export const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -24,9 +30,9 @@ export const OPENAI_MODEL = "gpt-5-mini";
 // With Foundable's gateway key it 401s and is skipped like any unconfigured
 // provider, which is safe (it is last in order) but means OpenAI never runs.
 export const PROVIDERS: Provider[] = [
-  { id: "openrouter", env: "OPENROUTER_API_KEY", url: OPENROUTER_URL, model: OPENROUTER_MODEL },
-  { id: "groq", env: "GROQ_API_KEY", url: GROQ_URL, model: GROQ_MODEL },
-  { id: "openai", env: "OPENAI_API_KEY", url: OPENAI_URL, model: OPENAI_MODEL },
+  { id: "openrouter", env: "OPENROUTER_API_KEY", url: OPENROUTER_URL, model: OPENROUTER_MODEL, maxOutputTokens: 6000 },
+  { id: "groq", env: "GROQ_API_KEY", url: GROQ_URL, model: GROQ_MODEL, maxOutputTokens: 4000 },
+  { id: "openai", env: "OPENAI_API_KEY", url: OPENAI_URL, model: OPENAI_MODEL, maxOutputTokens: 6000 },
 ];
 // Retained for existing tests and callers; Kilo is no longer part of Studio generation.
 export const KILO_URL = "https://ai-gateway.kilo.ai/api/v1/chat/completions";
@@ -117,16 +123,20 @@ const json = (status: number, body: Record<string, unknown>, headers: Record<str
   Response.json(body, { status, headers });
 
 function buildBody(p: Provider, userMessage: string) {
-  // One request shape for every provider, with one exception: gpt-5-mini is a
-  // reasoning model, and OpenAI's Chat Completions API rejects the legacy
-  // max_tokens field for reasoning models (HTTP 400) — they take
-  // max_completion_tokens instead, which also covers the reasoning tokens.
-  // reasoning_effort "low" keeps the reasoning spend small so most of the
-  // 3,000-token budget goes to the draft itself.
+  // One request shape for every provider, with per-provider token and
+  // reasoning caps. gpt-5-mini is a reasoning model, and OpenAI's Chat
+  // Completions API rejects the legacy max_tokens field for reasoning models
+  // (HTTP 400) — they take max_completion_tokens instead, which also covers
+  // the reasoning tokens. Every provider's reasoning is capped at "low" so
+  // most of the output budget goes to the draft itself instead of being
+  // burned on thinking: OpenRouter takes reasoning { effort }, Groq takes
+  // reasoning_effort like OpenAI.
   const tokenLimit =
     p.id === "openai"
-      ? { max_completion_tokens: LIMITS.maxOutputTokens, reasoning_effort: "low" as const }
-      : { max_tokens: LIMITS.maxOutputTokens };
+      ? { max_completion_tokens: p.maxOutputTokens, reasoning_effort: "low" as const }
+      : p.id === "openrouter"
+        ? { max_tokens: p.maxOutputTokens, reasoning: { effort: "low" as const } }
+        : { max_tokens: p.maxOutputTokens, reasoning_effort: "low" as const };
   return {
     model: p.model,
     messages: [
@@ -135,6 +145,35 @@ function buildBody(p: Provider, userMessage: string) {
     ],
     response_format: { type: "json_object" },
     ...tokenLimit,
+  };
+}
+
+/** One structured log line per provider attempt. Never logs keys or drafts —
+ *  only counts, the finish reason, and the checker's generic issue strings. */
+export interface AttemptLog {
+  provider: ProviderId;
+  httpStatus: number | null;
+  finishReason: string | null;
+  usage: { prompt: number | null; completion: number | null; reasoning: number | null };
+  parseOk: boolean | null;
+  checkIssues: string[] | null;
+  outcome: "ok" | "http_error" | "rate_limited" | "truncated" | "parse_failed" | "check_failed" | "exception" | "timeout";
+}
+
+function logAttempt(log: AttemptLog) {
+  console.log(JSON.stringify({ event: "forge-generate-attempt", ...log }));
+}
+
+function extractUsage(usage: unknown): AttemptLog["usage"] {
+  const u = (usage ?? {}) as {
+    prompt_tokens?: unknown; completion_tokens?: unknown; reasoning_tokens?: unknown;
+    completion_tokens_details?: { reasoning_tokens?: unknown };
+  };
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    prompt: num(u.prompt_tokens),
+    completion: num(u.completion_tokens),
+    reasoning: num(u.reasoning_tokens) ?? num(u.completion_tokens_details?.reasoning_tokens),
   };
 }
 
@@ -173,75 +212,133 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // context window alongside the system prompt and schema.
   const message = requestToMessage(req).slice(0, 4000);
   let attempt = 0;
+  // One short line per provider outcome, returned with the 503 so a failed
+  // generation says *why* each provider failed instead of "unavailable".
+  const diagnostics: string[] = [];
 
   for (const [index, { provider, key }] of configured.entries()) {
     if (request.signal.aborted) return json(499, { error: "Generation cancelled." });
-    if ((coolUntil.get(provider.id) ?? 0) > now()) continue;
+    if ((coolUntil.get(provider.id) ?? 0) > now()) {
+      diagnostics.push(`${provider.id}: skipped (rate-limit cooldown)`);
+      continue;
+    }
 
     if (index > 0) emit({ stage: "fallback", provider: provider.id });
-    attempt += 1;
     emit({ stage: "provider", provider: provider.id, model: provider.model });
-    emit({ stage: "drafting", attempt });
-    try {
-      const res = await deps.fetch(provider.url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${key}`,
-        },
-        body: JSON.stringify(buildBody(provider, message)),
-        signal: AbortSignal.any([
-          request.signal,
-          AbortSignal.timeout(LIMITS.timeoutMs),
-        ]),
-      });
-      if (res.status === 429) {
-        coolUntil.set(
-          provider.id,
-          now() + retryAfterSeconds(res.headers.get("retry-after"), now()) * 1000,
-        );
-      }
-      if (!res.ok) continue;
 
-      const data = (await res.json()) as {
-        choices?: Array<{ message?: { content?: unknown } }>;
-      };
-      const content = data.choices?.[0]?.message?.content;
-      const raw = typeof content === "string" ? parsePlan(content, req) : null;
-      emit({ stage: "checking", attempt });
-      if (!raw) continue;
-
-      const styled: SitePlan = {
-        ...raw,
-        style: req.style as SitePlan["style"],
-        density: req.density,
-        accent: req.accent === "auto" ? raw.accent : (req.accent as SitePlan["accent"]),
-        request: req,
-        design: raw.design,
-        warnings: [],
-      };
-      const checked = checkPlan(styled, req);
-      if (checked.issues.length) continue;
-
-      if (checked.fixes.length) emit({ stage: "fixed", fixes: checked.fixes });
-      emit({ stage: "passed", checks: checked.passed });
-
-      return json(200, {
-        plan: { ...checked.plan, warnings: [] },
-        provider: provider.id,
-        model: provider.model,
-        fixes: checked.fixes,
-        checks: checked.passed,
-        warnings: [],
-      });
-    } catch {
+    // One retry on the SAME provider when a draft parses but fails the
+    // checker: the check issues go back as a correction message before the
+    // chain falls through to the next provider.
+    let userMessage = message;
+    let retried = false;
+    for (;;) {
       if (request.signal.aborted) return json(499, { error: "Generation cancelled." });
-      console.error(`Generation attempt failed for ${provider.id}`);
+      attempt += 1;
+      emit({ stage: "drafting", attempt });
+      try {
+        const res = await deps.fetch(provider.url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify(buildBody(provider, userMessage)),
+          signal: AbortSignal.any([
+            request.signal,
+            AbortSignal.timeout(LIMITS.timeoutMs),
+          ]),
+        });
+        const usage: AttemptLog["usage"] = { prompt: null, completion: null, reasoning: null };
+        if (res.status === 429) {
+          coolUntil.set(
+            provider.id,
+            now() + retryAfterSeconds(res.headers.get("retry-after"), now()) * 1000,
+          );
+          logAttempt({ provider: provider.id, httpStatus: 429, finishReason: null, usage, parseOk: null, checkIssues: null, outcome: "rate_limited" });
+          diagnostics.push(`${provider.id}: http 429 (rate-limited)`);
+          break;
+        }
+        if (!res.ok) {
+          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason: null, usage, parseOk: null, checkIssues: null, outcome: "http_error" });
+          diagnostics.push(`${provider.id}: http ${res.status}`);
+          break;
+        }
+
+        const data = (await res.json()) as {
+          choices?: Array<{ finish_reason?: string | null; message?: { content?: unknown } }>;
+          usage?: unknown;
+        };
+        const choice = data.choices?.[0];
+        const finishReason = choice?.finish_reason ?? null;
+        const loggedUsage = extractUsage(data.usage);
+        // finish_reason "length" is its own outcome, not a silent fall-through:
+        // the draft was cut off mid-JSON by the output cap, so no retry can
+        // save it — the next provider starts fresh.
+        if (finishReason === "length") {
+          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: false, checkIssues: null, outcome: "truncated" });
+          diagnostics.push(`${provider.id}: truncated (finish_reason=length, cap ${provider.maxOutputTokens} tokens)`);
+          break;
+        }
+        const content = choice?.message?.content;
+        const raw = typeof content === "string" ? parsePlan(content, req) : null;
+        emit({ stage: "checking", attempt });
+        if (!raw) {
+          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: false, checkIssues: null, outcome: "parse_failed" });
+          diagnostics.push(`${provider.id}: unparsable draft`);
+          break;
+        }
+
+        const styled: SitePlan = {
+          ...raw,
+          style: req.style as SitePlan["style"],
+          density: req.density,
+          accent: req.accent === "auto" ? raw.accent : (req.accent as SitePlan["accent"]),
+          request: req,
+          design: raw.design,
+          warnings: [],
+        };
+        const checked = checkPlan(styled, req);
+        if (checked.issues.length) {
+          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: true, checkIssues: checked.issues, outcome: "check_failed" });
+          if (!retried) {
+            retried = true;
+            userMessage = `${message}\n\nThe previous draft had these problems. Fix these and return the full draft again, as one JSON object matching the schema exactly:\n${checked.issues.map((i) => `- ${i}`).join("\n")}`;
+            continue;
+          }
+          diagnostics.push(`${provider.id}: draft failed checks: ${checked.issues.join("; ")}`);
+          break;
+        }
+
+        logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: true, checkIssues: [], outcome: "ok" });
+        if (checked.fixes.length) emit({ stage: "fixed", fixes: checked.fixes });
+        emit({ stage: "passed", checks: checked.passed });
+
+        return json(200, {
+          plan: { ...checked.plan, warnings: [] },
+          provider: provider.id,
+          model: provider.model,
+          fixes: checked.fixes,
+          checks: checked.passed,
+          warnings: [],
+        });
+      } catch (err) {
+        if (request.signal.aborted) return json(499, { error: "Generation cancelled." });
+        const timedOut = err instanceof DOMException && err.name === "TimeoutError";
+        console.error(`Generation attempt failed for ${provider.id}`);
+        logAttempt({
+          provider: provider.id, httpStatus: null, finishReason: null,
+          usage: { prompt: null, completion: null, reasoning: null },
+          parseOk: null, checkIssues: null, outcome: timedOut ? "timeout" : "exception",
+        });
+        diagnostics.push(`${provider.id}: ${timedOut ? "timed out" : "request failed"}`);
+        break;
+      }
     }
   }
 
   return json(503, {
     error: "No provider produced a usable draft. Please try again shortly.",
+    diagnostics: diagnostics.join("; "),
   });
 }
 
