@@ -52,6 +52,27 @@ describe("forge generation", () => {
     expect(seen).toHaveLength(0);
     expect(claim).not.toHaveBeenCalled();
   });
+  it("names the missing keys in the diagnostics when no provider is configured", async () => {
+    const { d } = mk(undefined, { env: () => undefined });
+    const body = await (await handleGenerate(req(), d)).json();
+    expect(body.diagnostics).toBe("openrouter: no key configured; groq: no key configured; openai: no key configured");
+  });
+  it("names the failed check in the diagnostics when the usage-limit check throws", async () => {
+    const { d } = mk(undefined, { claim: async () => { throw new Error("claim exploded"); } });
+    const r = await handleGenerate(req(), d);
+    expect(r.status).toBe(503);
+    const body = await r.json();
+    expect(body.error).toBe("Generation is unavailable right now. Try again shortly.");
+    expect(body.diagnostics).toBe("usage-limit check failed before any provider was tried");
+  });
+  it("names the failed check in the diagnostics when the sign-in check throws", async () => {
+    const { d } = mk(undefined, { authenticate: async () => { throw new Error("auth exploded"); } });
+    const r = await handleGenerate(req(), d);
+    expect(r.status).toBe(503);
+    const body = await r.json();
+    expect(body.error).toBe("Sign-in could not be checked right now. Try again shortly.");
+    expect(body.diagnostics).toBe("sign-in check failed before any provider was tried");
+  });
   it("calls OpenRouter first with a capped, authenticated request and skips fallbacks on a valid draft", async () => {
     expect(OPENROUTER_MODEL).toBe("deepseek/deepseek-v3.2");
     const { d, seen } = mk();
@@ -258,6 +279,32 @@ describe("forge generation", () => {
     const { d } = mk();
     const res = await streamGenerate(req(""), d);
     expect(res.status).toBe(401);
+  });
+  it("still answers with a 503, instead of throwing, when generation fails before any stage", async () => {
+    const { d } = mk(undefined, { env: () => { throw new Error("env exploded"); } });
+    const res = await streamGenerate(req(), d);
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.error).toBe("A draft could not be produced. Please try again.");
+    expect(body.diagnostics).toBe("server error before a draft was produced");
+  });
+  it("still ends the stream with a 503 final line when generation fails after stages started", async () => {
+    // A clock that explodes on its second read: OpenRouter fails with an
+    // HTTP 503 first (stages emitted), then the Groq iteration's cooldown
+    // check throws — the failure the old streamGenerate never recovered
+    // from, leaving the Studio hanging until its own timeout.
+    let reads = 0;
+    const { d } = mk(
+      () => new Response("unavailable", { status: 503 }),
+      { now: () => { reads += 1; if (reads > 1) throw new Error("clock exploded"); return 1; } },
+    );
+    const res = await streamGenerate(req(), d);
+    expect(res.headers.get("content-type")).toContain("ndjson");
+    const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+    expect(lines.map((l) => l.stage ?? "done")).toEqual(["provider", "drafting", "done"]);
+    const last = lines.at(-1);
+    expect(last.status).toBe(503);
+    expect(last.body.diagnostics).toBe("server error before a draft was produced");
   });
   it("still accepts an older name and brief", async () => {
     const { d } = mk();

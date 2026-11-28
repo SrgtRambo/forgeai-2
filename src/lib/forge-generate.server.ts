@@ -186,7 +186,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
   if (!token) return json(401, { error: "Please sign in to generate a draft." });
   let userId: string | null = null;
-  try { userId = await deps.authenticate(token); } catch { return json(503, { error: "Sign-in could not be checked right now. Try again shortly." }); }
+  try { userId = await deps.authenticate(token); } catch { return json(503, { error: "Sign-in could not be checked right now. Try again shortly.", diagnostics: "sign-in check failed before any provider was tried" }); }
   if (!userId) return json(401, { error: "Please sign in to generate a draft." });
 
   let input: { name?: unknown; brief?: unknown; request?: unknown };
@@ -204,10 +204,13 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     const key = deps.env(provider.env)?.trim();
     return provider.model && key ? [{ provider, key }] : [];
   });
-  if (!configured.length) return json(503, { error: "No generation provider is configured." });
+  // The Studio shows this body's diagnostics under the error sentence, so a
+  // failure before any provider runs still says which keys are missing
+  // instead of failing silently with a bare sentence.
+  if (!configured.length) return json(503, { error: "No generation provider is configured.", diagnostics: PROVIDERS.map((p) => `${p.id}: ${deps.env(p.env)?.trim() ? "key configured" : "no key configured"}`).join("; ") });
 
   const claim = await deps.claim(userId).catch(() => null);
-  if (claim === null) return json(503, { error: "Generation is unavailable right now. Try again shortly." });
+  if (claim === null) return json(503, { error: "Generation is unavailable right now. Try again shortly.", diagnostics: "usage-limit check failed before any provider was tried" });
   if (claim === "user_limit") return json(429, { error: `You have reached the limit of ${LIMITS.perUser} drafts per hour. Please try again later.` }, { "Retry-After": "600" });
   if (claim === "daily_cap") return json(429, { error: "The studio has reached today's generation limit. Please try again tomorrow." }, { "Retry-After": "3600" });
   // The detailed brief runs longer than the old 2,000-character cap; 4,000
@@ -352,13 +355,26 @@ export async function streamGenerate(request: Request, deps: Deps): Promise<Resp
   const writer = writable.getWriter();
   let started: (() => void) | null = null;
   const firstStage = new Promise<"stage">((r) => { started = () => r("stage"); });
-  const done = handleGenerate(request, deps, (e) => { started?.(); started = null; void writer.write(enc.encode(JSON.stringify(e) + "\n")); });
-  const first = await Promise.race([firstStage, done]);
-  if (first !== "stage") { void writer.close(); return first; }
-  void done.then(async (res) => {
+  const done = handleGenerate(request, deps, (e) => { started?.(); started = null; void writer.write(enc.encode(JSON.stringify(e) + "\n")).catch(() => {}); });
+  // handleGenerate can reject outright (an unexpected server error) as well
+  // as resolve with an error response. Either way the stream must end with a
+  // final line: without it the writer is never closed, the Studio hangs until
+  // its own 300s timeout, and it reports a misleading "timed out" with no
+  // diagnostics at all. Convert a rejection into a 503 final line here, so
+  // the race below can never throw and the stream always ends.
+  const settled = done.then(
+    (res) => res,
+    (err) => {
+      console.error("[ForgeAI] Generation failed before responding:", err);
+      return json(503, { error: "A draft could not be produced. Please try again.", diagnostics: "server error before a draft was produced" });
+    },
+  );
+  const first = await Promise.race([firstStage, settled]);
+  if (first !== "stage") { void writer.close().catch(() => {}); return first; }
+  void settled.then(async (res) => {
     const body = await res.json().catch(() => ({}));
-    await writer.write(enc.encode(JSON.stringify({ done: true, status: res.status, body }) + "\n"));
-    await writer.close();
+    await writer.write(enc.encode(JSON.stringify({ done: true, status: res.status, body }) + "\n")).catch(() => {});
+    await writer.close().catch(() => {});
   });
   return new Response(readable, { status: 200, headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
 }

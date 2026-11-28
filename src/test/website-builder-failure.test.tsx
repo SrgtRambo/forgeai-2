@@ -83,6 +83,120 @@ describe("WebsiteBuilder generation failures", () => {
     expect(container.querySelector(".animate-spin")).toBeNull();
   });
 
+  it("says so explicitly when a 503 carries no diagnostics, instead of showing nothing", async () => {
+    const events = [
+      { stage: "provider", provider: "openrouter", model: "deepseek/deepseek-v3.2" },
+      { stage: "drafting", attempt: 1, retry: false },
+      { done: true, status: 503, body: { error: "No provider produced a usable draft. Please try again shortly." } },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(`${events.map((event) => JSON.stringify(event)).join("\n")}\n`, {
+          headers: { "content-type": "application/x-ndjson" },
+        }),
+      ),
+    );
+    renderBuilder();
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No provider produced a usable draft. Please try again shortly.");
+    expect(alert).toHaveTextContent("The server reported no per-provider details for this failure.");
+  });
+
+  it("says so explicitly when a 503 carries an empty diagnostics string", async () => {
+    const events = [
+      { done: true, status: 503, body: { error: "No provider produced a usable draft. Please try again shortly.", diagnostics: "  " } },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(`${events.map((event) => JSON.stringify(event)).join("\n")}\n`, {
+          headers: { "content-type": "application/x-ndjson" },
+        }),
+      ),
+    );
+    renderBuilder();
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The server reported no per-provider details for this failure.");
+  });
+
+  it("says so explicitly when the stream ends before the server reports why", async () => {
+    const events = [
+      { stage: "provider", provider: "openrouter", model: "deepseek/deepseek-v3.2" },
+      { stage: "drafting", attempt: 1, retry: false },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(`${events.map((event) => JSON.stringify(event)).join("\n")}\n`, {
+          headers: { "content-type": "application/x-ndjson" },
+        }),
+      ),
+    );
+    renderBuilder();
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The connection closed before the draft arrived. Please try again.");
+    expect(alert).toHaveTextContent("The connection closed before the server reported why");
+  });
+
+  it("skips an unreadable progress line instead of failing on it", async () => {
+    const diagnostics = "openrouter: http 503; groq: http 503; openai: http 503";
+    const body = [
+      JSON.stringify({ stage: "provider", provider: "openrouter", model: "deepseek/deepseek-v3.2" }),
+      "this is not json",
+      JSON.stringify({ done: true, status: 503, body: { error: "No provider produced a usable draft. Please try again shortly.", diagnostics } }),
+    ].join("\n") + "\n";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response(body, { headers: { "content-type": "application/x-ndjson" } })),
+      );
+      renderBuilder();
+
+      fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("No provider produced a usable draft. Please try again shortly.");
+      expect(alert).toHaveTextContent(diagnostics);
+      expect(alert).not.toHaveTextContent("SyntaxError");
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("says so explicitly when the request never reaches the server", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+    renderBuilder();
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Failed to fetch");
+    expect(alert).toHaveTextContent("The request never reached the server, so no provider was tried.");
+  });
+
+  it("shows no diagnostics note when the failure is just the sign-in", async () => {
+    vi.mocked(backend.auth.getSession).mockResolvedValue({ data: { session: null }, error: null } as never);
+    renderBuilder();
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Please sign in again to generate a draft.");
+    expect(alert).not.toHaveTextContent("Why it failed");
+  });
+
   it("shows the server diagnostics under the error and logs them, and never calls a fallback's first attempt a correction", async () => {
     const diagnostics = "openrouter: http 503; groq: draft failed checks: Missing requested pages: contact.; openai: draft failed checks: Missing requested pages: contact.";
     const events = [
@@ -143,6 +257,7 @@ describe("WebsiteBuilder generation failures", () => {
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent("Generation timed out. Please try again.");
+    expect(screen.getByRole("alert")).toHaveTextContent("The request timed out before the server reported why");
     expect(signalRef.current?.aborted).toBe(true);
     expect(screen.queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
     expect(container.querySelector(".animate-spin")).toBeNull();

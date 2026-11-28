@@ -22,6 +22,15 @@ import {
 
 const STEPS = ["Business", "Goals & pages", "Style", "Review"] as const;
 const GENERATION_TIMEOUT_MS = 300_000;
+const SIGN_IN_MESSAGE = "Please sign in again to generate a draft.";
+// Shown under the error sentence when a generation fails and the server gave
+// no per-provider reason. Silence here looks exactly like the diagnostics fix
+// never shipped, so say so explicitly instead of showing nothing.
+const NO_DETAILS_NOTE = "The server reported no per-provider details for this failure.";
+const NO_DIAGNOSTICS_TIMEOUT = "The request timed out before the server reported why — no provider diagnostics were returned.";
+const NO_DIAGNOSTICS_CLOSED = "The connection closed before the server reported why — no provider diagnostics were returned.";
+const NO_DIAGNOSTICS_UNREACHABLE = "The request never reached the server, so no provider was tried.";
+const NO_DIAGNOSTICS_FAILED = "The request failed before the server reported why — no provider diagnostics were returned.";
 type Stage = { id: string; label: string; detail?: string; state: "done" | "active" | "warn" };
 
 const chip = "h-auto min-h-9 rounded-full border border-border bg-background/40 px-3.5 py-1.5 text-sm font-normal text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground";
@@ -125,15 +134,24 @@ export function WebsiteBuilder(props: {
       if (!ctl.signal.aborted) ctl.abort(new DOMException("Generation timed out.", "TimeoutError"));
     }, GENERATION_TIMEOUT_MS);
     const push = (s: Stage) => setStages((list) => [...list.map((x) => (x.state === "active" ? { ...x, state: "done" as const } : x)), s]);
+    // Per-provider failure summary for the error box. Kept in a local until
+    // the catch so every failure path can set it — not just the 503 branch —
+    // and so a failure with no diagnostics says so explicitly. noteNotNeeded
+    // marks failures whose sentence already explains them (sign-in,
+    // validation, rate limit) or that are local, not provider, failures.
+    let diagnostics: string | null = null;
+    let requestSent = false;
+    let noteNotNeeded = false;
     try {
       const { data } = await backend.auth.getSession();
       const token = data.session?.access_token;
-      if (!token) throw new Error("Please sign in again to generate a draft.");
+      if (!token) throw new Error(SIGN_IN_MESSAGE);
       const res = await fetch("/api/ai/forge-site-plan", {
         method: "POST", signal: ctl.signal,
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
         body: JSON.stringify({ request: r }),
       });
+      requestSent = true;
       let final: { status: number; body: { plan?: unknown; error?: string; diagnostics?: string; checks?: string[]; fixes?: string[]; model?: string; provider?: string } } | null = null;
       if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
         const reader = res.body.getReader();
@@ -147,7 +165,17 @@ export function WebsiteBuilder(props: {
           while ((nl = buf.indexOf("\n")) >= 0) {
             const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
             if (!line.trim()) continue;
-            const e = JSON.parse(line) as Record<string, unknown>;
+            let e: Record<string, unknown>;
+            try {
+              e = JSON.parse(line) as Record<string, unknown>;
+            } catch {
+              // One unreadable progress line must not kill the run (or surface
+              // a raw SyntaxError as the failure): skip it and keep reading.
+              // If the stream then ends without a final line, the
+              // connection-closed note below covers it.
+              console.warn("[ForgeAI] Skipping an unreadable progress line.");
+              continue;
+            }
             if (e.done) { final = { status: e.status as number, body: e.body as never }; continue; }
             if (e.stage === "provider") {
               const provider = String(e.provider);
@@ -172,21 +200,28 @@ export function WebsiteBuilder(props: {
       } else {
         final = { status: res.status, body: await res.json().catch(() => ({})) };
       }
-      if (!final) throw new Error("The connection closed before the draft arrived. Please try again.");
+      if (!final) {
+        diagnostics = NO_DIAGNOSTICS_CLOSED;
+        throw new Error("The connection closed before the draft arrived. Please try again.");
+      }
       if (final.status !== 200) {
         // The 503 body carries a per-provider diagnostics summary ("openrouter:
         // http 503; groq: draft failed checks: …") — the only record of why
-        // each provider failed. It used to be discarded here: only the
-        // generic error sentence was thrown, so the UI could never show it
-        // and the console never saw it. Keep the sentence unchanged, but
-        // surface the summary under it and log it.
-        const diagnostics = final.body.diagnostics ?? null;
-        setErrorDetails(diagnostics);
-        if (diagnostics) console.error("[ForgeAI] Generation failed:", diagnostics);
+        // each provider failed. Keep the sentence unchanged, but surface the
+        // summary under it. A 503 with no summary says so explicitly; other
+        // statuses (auth, validation, rate limit) explain themselves, so no
+        // note is added for them.
+        diagnostics = (final.body.diagnostics ?? "").trim() || (final.status === 503 ? NO_DETAILS_NOTE : null);
+        if (final.status !== 503) noteNotNeeded = true;
         throw new Error(final.body.error ?? "A draft could not be produced. Please try again.");
       }
       const next = cleanPlan(final.body.plan);
-      if (!next) throw new Error("The draft came back in a shape the preview cannot show. Please generate again.");
+      if (!next) {
+        // The draft arrived and the failure is local (an unshowable shape),
+        // not a provider failure: no diagnostics note.
+        noteNotNeeded = true;
+        throw new Error("The draft came back in a shape the preview cannot show. Please generate again.");
+      }
       setStages((list) => list.map((x) => (x.state === "active" ? { ...x, state: "done" } : x)));
       setPlan(next); setDirty(true);
       setReport({ checks: final.body.checks ?? [], fixes: final.body.fixes ?? [], model: final.body.model ?? "", provider: final.body.provider ?? "" });
@@ -194,8 +229,16 @@ export function WebsiteBuilder(props: {
     } catch (e) {
       const timedOut = ctl.signal.reason instanceof DOMException && ctl.signal.reason.name === "TimeoutError";
       if (ctl.signal.aborted && !timedOut) { setStep(4); setStages([]); return; }
+      const message = e instanceof Error ? e.message : "";
+      if (diagnostics === null && !noteNotNeeded) {
+        diagnostics = timedOut ? NO_DIAGNOSTICS_TIMEOUT
+          : !requestSent ? (message === SIGN_IN_MESSAGE ? null : NO_DIAGNOSTICS_UNREACHABLE)
+          : NO_DIAGNOSTICS_FAILED;
+      }
       setStages((list) => list.map((x) => (x.state === "active" ? { ...x, state: "warn" } : x)));
-      setErrorText(timedOut ? "Generation timed out. Please try again." : e instanceof Error ? e.message : "A draft could not be produced. Please try again.");
+      setErrorDetails(diagnostics);
+      if (diagnostics) console.error("[ForgeAI] Generation failed:", diagnostics);
+      setErrorText(timedOut ? "Generation timed out. Please try again." : message || "A draft could not be produced. Please try again.");
     } finally {
       window.clearTimeout(timeout);
       setBusy(false);
