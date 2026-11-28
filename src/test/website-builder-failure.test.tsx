@@ -83,6 +83,42 @@ describe("WebsiteBuilder generation failures", () => {
     expect(container.querySelector(".animate-spin")).toBeNull();
   });
 
+  it("shows the server diagnostics under the error and logs them, and never calls a fallback's first attempt a correction", async () => {
+    const diagnostics = "openrouter: http 503; groq: draft failed checks: Missing requested pages: contact.; openai: draft failed checks: Missing requested pages: contact.";
+    const events = [
+      { stage: "provider", provider: "openrouter", model: "deepseek/deepseek-v3.2" },
+      { stage: "drafting", attempt: 1, retry: false },
+      { stage: "fallback", provider: "groq" },
+      { stage: "provider", provider: "groq", model: "openai/gpt-oss-120b" },
+      { stage: "drafting", attempt: 2, retry: false },
+      { done: true, status: 503, body: { error: "No provider produced a usable draft. Please try again shortly.", diagnostics } },
+    ];
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(`${events.map((event) => JSON.stringify(event)).join("\n")}\n`, {
+            headers: { "content-type": "application/x-ndjson" },
+          }),
+        ),
+      );
+      renderBuilder();
+
+      fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("No provider produced a usable draft. Please try again shortly.");
+      expect(alert).toHaveTextContent(diagnostics);
+      // Both first attempts are labelled as planning, not corrections.
+      expect(screen.getAllByText("Planning pages and writing copy")).toHaveLength(2);
+      expect(screen.queryByText(/corrected draft/)).not.toBeInTheDocument();
+      expect(errorSpy).toHaveBeenCalledWith("[ForgeAI] Generation failed:", diagnostics);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
   it("ends loading with a clear error if the request never responds", async () => {
     vi.useFakeTimers();
     const signalRef: { current: AbortSignal | null } = { current: null };

@@ -225,6 +225,27 @@ describe("forge generation", () => {
     expect(body.fixes.join(" ")).toMatch(/price/); expect(body.fixes.join(" ")).toMatch(/contact detail/);
     expect(seen.filter((s) => s.u === OPENROUTER_URL)).toHaveLength(1);
   });
+  it("marks drafting stages as a retry only on the same-provider retry, never on a fallback's first attempt", async () => {
+    const missing = { ...plan, pages: plan.pages.filter((p) => p.key !== "contact") };
+    let groqCalls = 0;
+    const { d } = mk((u) => {
+      if (u === OPENROUTER_URL) return new Response("unavailable", { status: 503 });
+      groqCalls += 1;
+      return answer(groqCalls === 1 ? missing : plan);
+    });
+    const res = await streamGenerate(req(), d);
+    const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+    // Attempt numbers are global across providers: Groq's first attempt is
+    // attempt 2, but it is not a correction — only the second Groq call is.
+    // (The Studio used to label every attempt after the first "a corrected
+    // draft", which made a fallback's first attempt look like a retry.)
+    expect(lines.filter((l) => l.stage === "drafting")).toEqual([
+      { stage: "drafting", attempt: 1, retry: false },
+      { stage: "drafting", attempt: 2, retry: false },
+      { stage: "drafting", attempt: 3, retry: true },
+    ]);
+    expect(lines.at(-1).status).toBe(200);
+  });
   it("streams provider and validation stages before the successful result", async () => {
     const { d } = mk();
     const res = await streamGenerate(req(), d);

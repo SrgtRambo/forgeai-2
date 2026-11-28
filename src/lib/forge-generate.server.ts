@@ -93,7 +93,10 @@ const SCHEMA = {
 export type StageEvent =
   | { stage: "provider"; provider: ProviderId; model: string }
   | { stage: "fallback"; provider: ProviderId }
-  | { stage: "drafting"; attempt: number }
+  // retry is true only for a same-provider retry after a failed check:
+  // a fallback provider's first attempt is attempt 2 or 3 but is NOT a
+  // correction, and the Studio label must not call it one.
+  | { stage: "drafting"; attempt: number; retry: boolean }
   | { stage: "checking"; attempt: number }
   | { stage: "fixed"; fixes: string[] }
   | { stage: "passed"; checks: string[] };
@@ -234,7 +237,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     for (;;) {
       if (request.signal.aborted) return json(499, { error: "Generation cancelled." });
       attempt += 1;
-      emit({ stage: "drafting", attempt });
+      emit({ stage: "drafting", attempt, retry: retried });
       try {
         const res = await deps.fetch(provider.url, {
           method: "POST",

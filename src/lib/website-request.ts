@@ -288,7 +288,7 @@ export function requestToMessage(r: WebsiteRequest): string {
   const featureRules: string[] = [];
   if (r.features.includes("contact-form")) featureRules.push("- Contact form: the contact section holds an inquiry form; its body invites visitors to send a message in general words when no contact details were given.");
   if (r.features.includes("process")) featureRules.push("- How it works: a process section with exactly 3 or 4 steps, each a short title plus one sentence, all of similar length. If the heading states a number of steps, it must match the steps.");
-  if (r.features.includes("gallery")) featureRules.push("- Photo gallery: a gallery section whose items each carry an imageQuery — a short plain description of the photo needed (never a URL).");
+  if (r.features.includes("gallery")) featureRules.push("- Photo gallery: a gallery section whose items each have a short title, one sentence of text, and an imageQuery — a short plain description of the photo needed (never a URL).");
   if (r.features.includes("hours")) featureRules.push("- Opening hours: an hours section listing the hours exactly as given in the facts, nothing more.");
   if (r.features.includes("testimonials")) featureRules.push("- Testimonials: a testimonials section with at least 3 short quotes, each with the name of the person who said it, using only quotes from the facts. If no quotes were given, omit the section entirely.");
   if (r.features.includes("cta")) featureRules.push("- Call-to-action band: a short band whose button is the main goal action.");

@@ -71,7 +71,9 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
         let price = i.price;
         if (price && (noPrices || (!req.demoMode && (!sourceDigits.includes(digits(price)) || digits(price) === "")))) { price = null; counts.price++; }
         return { title: cleanText(i.title), text: cleanText(i.text), price, imageQuery: i.imageQuery ?? null };
-      }).filter((i) => i.title || i.text);
+        // Same rule as cleanSections in site-plan.ts: an item that carries
+        // only an imageQuery is a gallery photo, not an empty item.
+      }).filter((i) => i.title || i.text || i.imageQuery);
       return [{ ...s, title: cleanText(s.title) || s.title.replace(URL_RE, "").replace(EMAIL, ""), body: cleanText(s.body), items, cta: s.cta && invented(s.cta).e ? null : s.cta }];
     }).filter((s) => s.title || s.body || s.items.length),
   })).filter((p) => p.sections.length > 0);

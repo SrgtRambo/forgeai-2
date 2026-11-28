@@ -50,7 +50,11 @@ function cleanSections(raw: unknown): PlanSection[] {
     const items: PlanItem[] = (Array.isArray(o.items) ? o.items.slice(0, 8) : [])
       .filter((i): i is Record<string, unknown> => !!i && typeof i === "object")
       .map((i) => ({ title: str(i.title, 120), text: str(i.text, 320), price: str(i.price, 40) || null, imageQuery: str(i.imageQuery, 120) || null }))
-      .filter((i) => i.title || i.text);
+      // An item that carries only an imageQuery is still real content — a
+      // gallery photo. The brief tells the model gallery items carry an
+      // imageQuery, so dropping those items here emptied gallery sections
+      // and pushed otherwise valid drafts into the "no copy" check.
+      .filter((i) => i.title || i.text || i.imageQuery);
     out.push({ type, title: str(o.title, 120), body: str(o.body, 700), items, cta: str(o.cta, 60) || null, imageQuery: str(o.imageQuery, 120) || null });
   }
   return out;

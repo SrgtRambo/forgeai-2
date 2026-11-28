@@ -66,6 +66,29 @@ describe("positive completeness checks", () => {
     expect(out.passed.join(" ")).toMatch(/Opening hours section is there/);
     expect(out.passed.join(" ")).toMatch(/Process section with 3–4 steps/);
   });
+  it("keeps a gallery item that carries only an imageQuery, so the gallery is not an empty section", () => {
+    const raw = {
+      businessName: "Northside Bike Works", tagline: "Ride in, ride home", accent: "teal",
+      seo: { title: "Northside Bike Works", description: "Same-day bike repairs." },
+      pages: [
+        { key: "home", label: "Home", sections: [
+          { type: "hero", title: "Back on the road", body: "Drop your bike before work.", items: [], cta: "Book a repair" },
+          // A gallery photo with no caption: the item's only content is the
+          // photo the brief asked for. The contact section below is also
+          // copy-free on purpose — before the fix, both counted as "no copy"
+          // sections and the draft failed on that alone.
+          { type: "gallery", title: "In the workshop", body: "", items: [{ title: "", text: "", price: null, imageQuery: "bicycle mechanic repairing a wheel in a workshop" }] },
+        ] },
+        { key: "services", label: "Services", sections: [section("services", [{ title: "Tune-up", text: "Gears and brakes.", price: null }])] },
+        { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Contact", body: "", items: [], cta: null }] },
+      ],
+    };
+    const out = checkPlan(cleanPlan(raw)!, { ...baseReq, features: ["contact-form", "gallery"] });
+    const gallery = out.plan.pages[0]!.sections.find((s) => s.type === "gallery")!;
+    expect(gallery.items).toHaveLength(1);
+    expect(gallery.items[0]!.imageQuery).toBe("bicycle mechanic repairing a wheel in a workshop");
+    expect(out.issues).toEqual([]);
+  });
   it("flags a process section with 2 steps and one with 5", () => {
     const two = checkPlan(planWith([
       section("hero", [], "Book a repair"),

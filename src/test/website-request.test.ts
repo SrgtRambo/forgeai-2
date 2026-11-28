@@ -96,6 +96,7 @@ describe("requestToMessage — the detailed parameterized prompt", () => {
     expect(msg).toContain("Pages (one page each, keys exactly): home, about, services, contact");
     expect(msg).toContain("Testimonials:");
     expect(msg).toContain("Opening hours:");
+    expect(msg).toContain("Photo gallery: a gallery section whose items each have a short title, one sentence of text, and an imageQuery");
     expect(msg).toContain("Prices: NONE anywhere");
     expect(msg).toContain("Must include: Explain how a customer can request a repair appointment.");
     expect(msg).toContain("Must avoid: invented contact details, unsupported awards, prices");

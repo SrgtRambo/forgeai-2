@@ -55,6 +55,9 @@ export function WebsiteBuilder(props: {
   const [busy, setBusy] = useState(false);
   const [stages, setStages] = useState<Stage[]>([]);
   const [errorText, setErrorText] = useState<string | null>(null);
+  // Per-provider failure summary from the server's 503 body, shown under
+  // the generic error sentence and logged to the console (see generate()).
+  const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string; provider: string } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -82,6 +85,7 @@ export function WebsiteBuilder(props: {
     setDirty(false);
     setReport(null);
     setErrorText(null);
+    setErrorDetails(null);
     setStages([]);
     setDismissedQuestions([]);
     touched.current.clear();
@@ -115,7 +119,7 @@ export function WebsiteBuilder(props: {
   };
 
   async function generate() {
-    setErrorText(null); setBusy(true); setStages([]); setReport(null); setStep(5);
+    setErrorText(null); setErrorDetails(null); setBusy(true); setStages([]); setReport(null); setStep(5);
     const ctl = new AbortController(); abortRef.current = ctl;
     const timeout = window.setTimeout(() => {
       if (!ctl.signal.aborted) ctl.abort(new DOMException("Generation timed out.", "TimeoutError"));
@@ -130,7 +134,7 @@ export function WebsiteBuilder(props: {
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
         body: JSON.stringify({ request: r }),
       });
-      let final: { status: number; body: { plan?: unknown; error?: string; checks?: string[]; fixes?: string[]; model?: string; provider?: string } } | null = null;
+      let final: { status: number; body: { plan?: unknown; error?: string; diagnostics?: string; checks?: string[]; fixes?: string[]; model?: string; provider?: string } } | null = null;
       if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
         const reader = res.body.getReader();
         const dec = new TextDecoder();
@@ -159,7 +163,7 @@ export function WebsiteBuilder(props: {
                 : "Trying another provider";
               push({ id: `fb-${provider}`, label, state: "done" });
             }
-            if (e.stage === "drafting") push({ id: `d${e.attempt}`, label: e.attempt === 1 ? "Planning pages and writing copy" : `Writing a corrected draft (attempt ${String(e.attempt)})`, state: "active" });
+            if (e.stage === "drafting") push({ id: `d${e.attempt}`, label: e.retry ? `Writing a corrected draft (attempt ${String(e.attempt)})` : "Planning pages and writing copy", state: "active" });
             if (e.stage === "checking") push({ id: `c${e.attempt}`, label: "Checking against your requirements", state: "active" });
             if (e.stage === "fixed") push({ id: `f${Math.random()}`, label: "Repaired without a new draft", detail: (e.fixes as string[]).join(" · "), state: "done" });
             if (e.stage === "passed") push({ id: "p", label: "Checks complete", detail: (e.checks as string[]).join(" · "), state: "done" });
@@ -169,7 +173,18 @@ export function WebsiteBuilder(props: {
         final = { status: res.status, body: await res.json().catch(() => ({})) };
       }
       if (!final) throw new Error("The connection closed before the draft arrived. Please try again.");
-      if (final.status !== 200) throw new Error(final.body.error ?? "A draft could not be produced. Please try again.");
+      if (final.status !== 200) {
+        // The 503 body carries a per-provider diagnostics summary ("openrouter:
+        // http 503; groq: draft failed checks: …") — the only record of why
+        // each provider failed. It used to be discarded here: only the
+        // generic error sentence was thrown, so the UI could never show it
+        // and the console never saw it. Keep the sentence unchanged, but
+        // surface the summary under it and log it.
+        const diagnostics = final.body.diagnostics ?? null;
+        setErrorDetails(diagnostics);
+        if (diagnostics) console.error("[ForgeAI] Generation failed:", diagnostics);
+        throw new Error(final.body.error ?? "A draft could not be produced. Please try again.");
+      }
       const next = cleanPlan(final.body.plan);
       if (!next) throw new Error("The draft came back in a shape the preview cannot show. Please generate again.");
       setStages((list) => list.map((x) => (x.state === "active" ? { ...x, state: "done" } : x)));
@@ -255,6 +270,7 @@ export function WebsiteBuilder(props: {
         {errorText && (
           <div className="mt-6 rounded-xl border border-destructive/40 bg-destructive/10 p-4" role="alert">
             <p className="text-sm">{errorText}</p>
+            {errorDetails && <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Why it failed: {errorDetails}</p>}
             <div className="mt-3 flex gap-2">
               <Button size="sm" variant="forge" onClick={() => void generate()}>Try again</Button>
               <Button size="sm" variant="outline" onClick={() => setStep(3)}>Back to review</Button>
