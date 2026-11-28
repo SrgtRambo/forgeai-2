@@ -29,6 +29,7 @@ In Replit, go to **Secrets** (lock icon in the sidebar) and add:
 |--------|-------|----------|
 | `OPENROUTER_API_KEY` | Your OpenRouter API key | Yes (primary AI provider) |
 | `GROQ_API_KEY` | Your Groq API key | No (fast fallback when OpenRouter rate-limits) |
+| `OPENAI_API_KEY` | Your OpenAI API key | No (third fallback when Groq fails; gpt-5-mini) |
 | `KILO_API_KEY` | Your Kilo API key | No (free-tier fallback) |
 | `AI_ENDPOINT` + `AI_API_KEY` | Custom OpenAI-compatible endpoint | No (custom provider) |
 | `UNSPLASH_ACCESS_KEY` | Your Unsplash access key | Yes (stock imagery) |

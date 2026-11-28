@@ -38,6 +38,7 @@ npm test                # runs the engine tests, no keys needed
 | --- | --- |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | A Supabase project you own → Project Settings → API. Run `sql/schema.sql` in its SQL editor first. |
 | `OPENROUTER_API_KEY` | openrouter.ai/keys |
+| `OPENAI_API_KEY` | platform.openai.com/api-keys (third provider, gpt-5-mini; only runs if OpenRouter and Groq both fail) |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe dashboard (optional at first) |
 
 Without Stripe keys the server still runs. Set `ALLOW_FREE_GENERATION=true` to test the whole

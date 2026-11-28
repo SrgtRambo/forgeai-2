@@ -53,6 +53,7 @@ Go to **Secrets** (lock icon) and add:
 |--------|-------|----------|
 | `OPENROUTER_API_KEY` | OpenRouter API key | No (Kilo works free with no key) |
 | `GROQ_API_KEY` | Groq API key | No (fast fallback) |
+| `OPENAI_API_KEY` | OpenAI API key | No (third fallback, gpt-5-mini — only runs if OpenRouter and Groq both fail) |
 | `KILO_API_KEY` | Kilo API key | No (free-tier fallback, works without) |
 | `UNSPLASH_ACCESS_KEY` | Unsplash access key | Yes (stock imagery) |
 | `PEXELS_API_KEY` | Pexels API key | No (fallback, optional) |
