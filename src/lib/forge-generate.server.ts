@@ -7,7 +7,7 @@ import { checkPlan } from "./site-validate";
 import { cleanRequest, requestFromBrief, requestToMessage } from "./website-request";
 import { SITE_DESIGN_SCHEMA } from "./site-design";
 
-export const LIMITS = { perUser: 5, perUserWindowMinutes: 60, dailyCap: 150, maxOutputTokens: 3000, timeoutMs: 25000, briefMax: 1700, nameMax: 100 };
+export const LIMITS = { perUser: 5, perUserWindowMinutes: 60, dailyCap: 150, maxOutputTokens: 3000, timeoutMs: 60000, briefMax: 1700, nameMax: 100 };
 
 export type ProviderId = "openrouter" | "groq" | "openai";
 export interface Provider { id: ProviderId; env: string; url: string; model: string }

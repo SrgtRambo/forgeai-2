@@ -21,7 +21,7 @@ import {
 } from "@/lib/website-request";
 
 const STEPS = ["Business", "Goals & pages", "Style", "Review"] as const;
-const GENERATION_TIMEOUT_MS = 60_000;
+const GENERATION_TIMEOUT_MS = 180_000;
 type Stage = { id: string; label: string; detail?: string; state: "done" | "active" | "warn" };
 
 const chip = "h-auto min-h-9 rounded-full border border-border bg-background/40 px-3.5 py-1.5 text-sm font-normal text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground";

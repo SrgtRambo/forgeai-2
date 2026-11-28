@@ -103,7 +103,7 @@ describe("WebsiteBuilder generation failures", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(180_000);
     });
 
     expect(screen.getByRole("alert")).toHaveTextContent("Generation timed out. Please try again.");
