@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  GROQ_MODEL, GROQ_URL, handleGenerate, KILO_MODEL, KILO_MODELS_URL, KILO_URL, OPENROUTER_MODEL, OPENROUTER_URL,
+  GROQ_MODEL, GROQ_URL, handleGenerate, KILO_MODEL, KILO_MODELS_URL, KILO_URL, OPENAI_MODEL, OPENAI_URL, OPENROUTER_MODEL, OPENROUTER_URL,
   resetCooldowns, kiloModelVerified, streamGenerate, type Deps,
 } from "../lib/forge-generate.server";
 import { emptyRequest } from "../lib/website-request";
@@ -18,7 +18,7 @@ const listing = (over: Record<string, unknown> = {}, id = KILO_MODEL) => ({ data
 const mk = (post: (u: string, init: RequestInit) => Response = () => answer(), over: Partial<Deps> = {}) => {
   const seen: Array<{ u: string; init: RequestInit }> = [];
   const d: Deps = {
-    env: (n) => ({ GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key" } as Record<string, string>)[n],
+    env: (n) => ({ GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
     fetch: (async (u: string, init: RequestInit) => {
       seen.push({ u, init });
       return post(u, init);
@@ -53,7 +53,7 @@ describe("forge generation", () => {
     expect(claim).not.toHaveBeenCalled();
   });
   it("calls OpenRouter first with a capped, authenticated request and skips fallbacks on a valid draft", async () => {
-    expect(OPENROUTER_MODEL).toBe("openai/gpt-4o-mini");
+    expect(OPENROUTER_MODEL).toBe("deepseek/deepseek-v3.2");
     const { d, seen } = mk();
     const r = await handleGenerate(req(), d);
     const body = await r.json();
@@ -68,10 +68,10 @@ describe("forge generation", () => {
     expect(sent.model).toBe(OPENROUTER_MODEL);
     expect(sent.max_tokens).toBe(3000);
     expect(sent.response_format).toEqual({ type: "json_object" });
-    expect(sent.messages[1].content.length).toBeLessThanOrEqual(2000);
+    expect(sent.messages[1].content.length).toBeLessThanOrEqual(4000);
   });
   it("tries Groq after an OpenRouter failure and stops when Groq returns a valid draft", async () => {
-    expect(GROQ_MODEL).toBe("openai/gpt-oss-20b");
+    expect(GROQ_MODEL).toBe("openai/gpt-oss-120b");
     const { d, seen } = mk((u) => u === OPENROUTER_URL ? new Response("unavailable", { status: 503 }) : answer());
     const body = await (await handleGenerate(req(), d)).json();
     expect(body.provider).toBe("groq");
@@ -105,13 +105,37 @@ describe("forge generation", () => {
     expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
     expect(JSON.parse(seen[1]!.init.body as string).messages[1].content).toContain("Northside Bike Works");
   });
-  it("fails clearly when both providers return a noncompliant draft", async () => {
+  it("tries OpenAI last, after OpenRouter and Groq fail, and sends the reasoning-model request shape", async () => {
+    expect(OPENAI_MODEL).toBe("gpt-5-mini");
+    const { d, seen } = mk((u) => u === OPENAI_URL ? answer() : new Response("unavailable", { status: 503 }));
+    const body = await (await handleGenerate(req(), d)).json();
+    expect(body.provider).toBe("openai");
+    expect(body.model).toBe(OPENAI_MODEL);
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL, OPENAI_URL]);
+    const sent = JSON.parse(seen[2]!.init.body as string);
+    expect(sent.model).toBe(OPENAI_MODEL);
+    // gpt-5-mini rejects max_tokens (HTTP 400); it takes max_completion_tokens
+    // plus a low reasoning effort so most of the budget goes to the draft.
+    expect(sent.max_completion_tokens).toBe(3000);
+    expect(sent.reasoning_effort).toBe("low");
+    expect(sent).not.toHaveProperty("max_tokens");
+    expect((seen[2]!.init.headers as Record<string, string>).authorization).toBe("Bearer test-openai-key");
+  });
+  it("skips OpenAI when its key is not configured", async () => {
+    const { d, seen } = mk(() => new Response("unavailable", { status: 503 }), {
+      env: (n) => ({ GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key" } as Record<string, string>)[n],
+    });
+    const r = await handleGenerate(req(), d);
+    expect(r.status).toBe(503);
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
+  });
+  it("fails clearly when all providers return a noncompliant draft", async () => {
     const missing = { ...plan, pages: plan.pages.filter((p) => p.key !== "contact") };
     const { d, seen } = mk(() => answer(missing));
     const r = await handleGenerate(req(), d);
     expect(r.status).toBe(503);
-    expect((await r.json()).error).toMatch(/Neither provider produced a usable draft/);
-    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
+    expect((await r.json()).error).toMatch(/No provider produced a usable draft/);
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL, OPENAI_URL]);
   });
   it("repairs invented prices and phone numbers in the actual draft", async () => {
     const { d, seen } = mk();

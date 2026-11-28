@@ -78,26 +78,46 @@ export const emptyRequest = (): WebsiteRequest => ({
   mustInclude: "", mustAvoid: "", style: "clean", accent: "auto", layout: "multi", density: "spacious", demoMode: false,
 });
 
-/** Local-only fictional answers for trying every Website Builder step. */
-export const sampleWebsiteRequest = (): WebsiteRequest => ({
-  ...emptyRequest(),
-  name: "Northside Bike Works",
-  industry: "Bicycle repair",
-  description: "Same-day repairs and tune-ups for commuters and e-bike riders. Customers can request a repair appointment online.",
-  audience: "Commuters and e-bike riders who need dependable repairs",
-  personality: ["Friendly", "Professional"],
-  goal: "bookings",
-  pages: ["services", "contact"],
-  features: ["contact-form", "process"],
-  noPrices: true,
-  mustInclude: "Explain how a customer can request a repair appointment.",
-  mustAvoid: "prices, testimonials, invented contact details, unsupported awards",
-  style: "bold",
-  accent: "teal",
-  layout: "multi",
-  density: "spacious",
-  demoMode: false,
-});
+/** mustAvoid terms derived from what was NOT selected, so a request never bans
+ *  a feature it also asks for. Universal bans (invented contact details,
+ *  unsupported awards) always stay; "prices" stays only when prices are
+ *  refused; "testimonials" only when that feature is off; "opening hours"
+ *  only when that feature is off. */
+export function deriveMustAvoid(features: string[], noPrices: boolean): string {
+  const terms = ["invented contact details", "unsupported awards"];
+  if (noPrices) terms.push("prices");
+  if (!features.includes("testimonials")) terms.push("testimonials");
+  if (!features.includes("hours")) terms.push("opening hours");
+  return terms.join(", ");
+}
+
+/** Local-only fictional answers for trying every Website Builder step.
+ *  The answers are deliberately complete and non-contradictory: every
+ *  feature is selected, the facts carry the hours and quotes those
+ *  features need, and mustAvoid is derived from what is NOT selected. */
+export const sampleWebsiteRequest = (): WebsiteRequest => {
+  const features = ["contact-form", "process", "gallery", "hours", "testimonials", "cta"];
+  return {
+    ...emptyRequest(),
+    name: "Northside Bike Works",
+    industry: "Bicycle repair",
+    description: "Same-day repairs and tune-ups for commuters and e-bike riders. Customers can request a repair appointment online.",
+    audience: "Commuters and e-bike riders who need dependable repairs",
+    personality: ["Friendly", "Professional"],
+    goal: "bookings",
+    pages: ["about", "services", "contact"],
+    features,
+    facts: "Open Mon–Fri 7:30–18:00, Sat 9:00–16:00. Email hello@northsidebikes.example. Phone (555) 014-7780. \"They fixed my commuter in an afternoon and it rides like new.\" — Priya K., regular customer. \"Best tune-up in the city, honest price every time.\" — Marco D., commuter. \"My e-bike was back the same day.\" — Ana R., delivery rider.",
+    noPrices: true,
+    mustInclude: "Explain how a customer can request a repair appointment.",
+    mustAvoid: deriveMustAvoid(features, true),
+    style: "bold",
+    accent: "teal",
+    layout: "multi",
+    density: "spacious",
+    demoMode: false,
+  };
+};
 
 const txt = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/<[^>]*>/g, "").trim().slice(0, max) : "");
 const pick = <T extends { id: string }>(opts: readonly T[], v: unknown, fallback: string) =>
@@ -144,27 +164,178 @@ export const refuses = (r: WebsiteRequest, word: RegExp) => word.test(r.mustAvoi
 
 const label = <T extends { id: string; label: string }>(opts: readonly T[], id: string) => opts.find((o) => o.id === id)?.label ?? id;
 
-/** The structured brief the model writes from. Each line is labelled; the person's words stay data. */
+/** Follow-up questions the Studio asks before generating, instead of
+ *  guessing or silently dropping a section. Purely deterministic: no
+ *  model call, no cost. Each question names the gap, why it matters,
+ *  which field the answer belongs in, and — where one exists — the
+ *  one-click fix that resolves it. */
+export interface ClarificationFix {
+  label: string;
+  apply: (r: WebsiteRequest) => WebsiteRequest;
+}
+export interface Clarification {
+  id: string;
+  question: string;
+  why: string;
+  /** Request field the answer belongs in. */
+  field: "facts" | "mustAvoid" | "mustInclude" | "audience" | "description" | "features";
+  fix?: ClarificationFix;
+}
+
+const quotedSegments = (facts: string) => facts.match(/"[^"]+"|“[^”]+”/g) ?? [];
+const hasHoursText = (facts: string) => /\d|mon|tue|wed|thu|fri|sat|sun|daily|open/i.test(facts);
+const hasContactText = (facts: string) => /@|\+?\d[\d\s().-]{7,}\d|\bst\.|street|avenue|road|lane|www\.|https?:/i.test(facts);
+const removeAvoidTerm = (mustAvoid: string, term: RegExp) =>
+  mustAvoid.split(/[,;\n]/).map((s) => s.trim()).filter((s) => s && !term.test(s.toLowerCase())).join(", ");
+
+export function findClarifications(r: WebsiteRequest): Clarification[] {
+  const out: Clarification[] = [];
+  const quotes = quotedSegments(r.facts);
+  if (r.features.includes("testimonials") && quotes.length === 0) {
+    out.push({
+      id: "testimonials-quotes",
+      question: "You selected Testimonials, but gave no customer quotes. Add 2–3 quotes, or remove Testimonials?",
+      why: "Testimonials can only use quotes you supply — without them the section is left out of the draft.",
+      field: "facts",
+      fix: { label: "Remove Testimonials", apply: (x) => ({ ...x, features: x.features.filter((f) => f !== "testimonials") }) },
+    });
+  } else if (r.features.includes("testimonials") && quotes.length < 3) {
+    out.push({
+      id: "testimonials-more-quotes",
+      question: `You gave ${quotes.length} ${quotes.length === 1 ? "quote" : "quotes"} — the section works best with 3 or more. Add ${3 - quotes.length} more?`,
+      why: "A testimonials section with a single quote looks thin; three or more reads as real feedback.",
+      field: "facts",
+    });
+  }
+  if (r.features.includes("hours") && !hasHoursText(r.facts)) {
+    out.push({
+      id: "hours-missing",
+      question: "You selected Opening hours, but the facts have no hours. What are the opening hours?",
+      why: "Hours can only come from your facts — without them the section is left out of the draft.",
+      field: "facts",
+      fix: { label: "Remove Opening hours", apply: (x) => ({ ...x, features: x.features.filter((f) => f !== "hours") }) },
+    });
+  }
+  if (r.pages.includes("contact") && !r.features.includes("contact-form") && !hasContactText(r.facts)) {
+    out.push({
+      id: "contact-details",
+      question: "The Contact page has no way for visitors to reach you. Add contact details, or add the inquiry form?",
+      why: "A contact page with neither details nor a form leaves visitors stuck.",
+      field: "facts",
+      fix: { label: "Add the inquiry form", apply: (x) => ({ ...x, features: [...x.features, "contact-form"] }) },
+    });
+  }
+  if (r.goal === "bookings" && !r.features.includes("contact-form")) {
+    out.push({
+      id: "bookings-form",
+      question: "The goal is bookings, but there is no inquiry form for visitors to book through. Add it?",
+      why: "Bookings need a way in — the inquiry form is how visitors request an appointment.",
+      field: "features",
+      fix: { label: "Add the inquiry form", apply: (x) => ({ ...x, features: [...x.features, "contact-form"] }) },
+    });
+  }
+  if (r.goal === "showcase" && !r.pages.includes("portfolio") && !r.features.includes("gallery")) {
+    out.push({
+      id: "showcase-work",
+      question: "The goal is to show work, but no portfolio or gallery is selected. Add one?",
+      why: "A showcase site needs something to show.",
+      field: "features",
+      fix: { label: "Add the Portfolio page", apply: (x) => ({ ...x, pages: [...x.pages, "portfolio"] }) },
+    });
+  }
+  const avoidLower = r.mustAvoid.toLowerCase();
+  if (r.features.includes("testimonials") && /\btestimonials?\b/.test(avoidLower)) {
+    out.push({
+      id: "avoid-testimonials",
+      question: "You selected Testimonials but also asked to avoid them. Which should win?",
+      why: "The draft cannot include a section you also told it to avoid — the avoid rule wins, so the section never appears.",
+      field: "mustAvoid",
+      fix: { label: "Remove 'testimonials' from Must avoid", apply: (x) => ({ ...x, mustAvoid: removeAvoidTerm(x.mustAvoid, /\btestimonials?\b/) }) },
+    });
+  }
+  if (r.features.includes("hours") && /\b(hours|opening hours)\b/.test(avoidLower)) {
+    out.push({
+      id: "avoid-hours",
+      question: "You selected Opening hours but also asked to avoid hours. Which should win?",
+      why: "The draft cannot include a section you also told it to avoid — the avoid rule wins, so the section never appears.",
+      field: "mustAvoid",
+      fix: { label: "Remove hours from Must avoid", apply: (x) => ({ ...x, mustAvoid: removeAvoidTerm(x.mustAvoid, /\b(hours|opening hours)\b/) }) },
+    });
+  }
+  if (!r.audience.trim()) {
+    out.push({
+      id: "audience-missing",
+      question: "Who is the website for? The draft reads much better with a target customer in mind.",
+      why: "Every section is written for the target customer — without one the copy stays generic.",
+      field: "audience",
+    });
+  }
+  return out;
+}
+
+/** The structured brief the model writes from. Every parameter is stated
+ *  explicitly — including "not given" where it is missing, so the model
+ *  omits that thing instead of inventing it. The person's words stay data. */
 export function requestToMessage(r: WebsiteRequest): string {
+  const goal = GOALS.find((g) => g.id === r.goal);
   const pages = r.layout === "multi"
     ? `Pages (one page each, keys exactly): home${r.pages.map((p) => `, ${p}`).join("")}`
     : `One single page with key "home", containing a section for each of: ${r.pages.map((p) => label(PAGE_OPTIONS, p)).join(", ") || "about, contact"}`;
+  const pageRules = r.pages.map((p) => {
+    const opt = PAGE_OPTIONS.find((o) => o.id === p);
+    return opt ? `- The ${opt.label} page opens with a ${opt.section} section.` : "";
+  }).filter(Boolean);
+  const featureRules: string[] = [];
+  if (r.features.includes("contact-form")) featureRules.push("- Contact form: the contact section holds an inquiry form; its body invites visitors to send a message in general words when no contact details were given.");
+  if (r.features.includes("process")) featureRules.push("- How it works: a process section with exactly 3 or 4 steps, each a short title plus one sentence, all of similar length. If the heading states a number of steps, it must match the steps.");
+  if (r.features.includes("gallery")) featureRules.push("- Photo gallery: a gallery section whose items each carry an imageQuery — a short plain description of the photo needed (never a URL).");
+  if (r.features.includes("hours")) featureRules.push("- Opening hours: an hours section listing the hours exactly as given in the facts, nothing more.");
+  if (r.features.includes("testimonials")) featureRules.push("- Testimonials: a testimonials section with at least 3 short quotes, each with the name of the person who said it, using only quotes from the facts. If no quotes were given, omit the section entirely.");
+  if (r.features.includes("cta")) featureRules.push("- Call-to-action band: a short band whose button is the main goal action.");
   return [
-    `Business name: ${r.name}`,
-    r.industry && `Industry: ${r.industry}`,
-    r.description && `What the business does: ${r.description}`,
-    r.audience && `Target customers: ${r.audience}`,
-    r.personality.length > 0 && `Brand personality: ${r.personality.join(", ")}`,
-    `Main goal of the website: ${label(GOALS, r.goal)} (${GOALS.find((g) => g.id === r.goal)?.hint ?? ""})`,
+    "WEBSITE BRIEF. Write the whole draft from this brief and nothing else. Every parameter below is stated explicitly; where it says 'not given', omit that thing rather than inventing it.",
+    "",
+    "## The business",
+    `Business name (use exactly as written): ${r.name}`,
+    `Industry: ${r.industry || "not given"}`,
+    `What the business does: ${r.description}`,
+    `Target customers: ${r.audience || "not given"}`,
+    `Brand personality: ${r.personality.length > 0 ? r.personality.join(", ") : "not given — write in a plain, friendly voice"}`,
+    `Main goal of the website: ${label(GOALS, r.goal)} — ${goal?.hint ?? ""}`,
+    "",
+    "## Pages and sections",
     pages,
-    r.features.length > 0 && `Features: ${r.features.map((f) => label(FEATURE_OPTIONS, f)).join(", ")}`,
-    r.facts ? `Facts to use exactly as written (the only contact details, hours, prices and quotes allowed): ${r.facts}` : "Facts: none given, so write no contact details, hours, prices, quotes or numbers about the business.",
-    refusesPrices(r) && "Prices: none anywhere.",
-    r.mustInclude && `Must include: ${r.mustInclude}`,
-    r.mustAvoid && `Must avoid: ${r.mustAvoid}`,
-    r.references && `Existing website or references (for context only, never quote or link them): ${r.references}`,
+    ...pageRules,
+    "- The home page opens with a hero section: its body is the main promise, its cta is the button label for the main goal.",
+    "- Every section: a short title, one to three specific sentences of body, and 2 to 6 short items where it lists things (else an empty list).",
+    "- Services and menu items: a short title, one sentence, and a price only when prices are allowed and given in the facts.",
+    "",
+    "## Features requested",
+    r.features.length > 0 ? r.features.map((f) => `- ${label(FEATURE_OPTIONS, f)}`).join("\n") : "None.",
+    ...featureRules,
+    "",
+    "## Facts — the ONLY source for contact details, hours, prices, and quotes",
+    r.facts ? r.facts : "None given. Write no contact details, no opening hours, no prices, and no quotes anywhere.",
+    refusesPrices(r)
+      ? "Prices: NONE anywhere — not in services, not in a menu, not in any item."
+      : "Prices: only those in the facts above; every other price is null.",
+    r.mustInclude ? `Must include: ${r.mustInclude}` : "Must include: nothing extra.",
+    r.mustAvoid ? `Must avoid: ${r.mustAvoid}` : "Must avoid: nothing extra.",
+    r.references ? `Existing website or references (for context only, never quote or link them): ${r.references}` : "References: none.",
+    "",
+    "## Design",
     `Visual style: ${label(STYLE_OPTIONS, r.style)}`,
-    r.demoMode && "DEMO MODE: fictional illustrative business details are allowed, but never invent a real person's contact details, testimonials, awards, certifications, or guarantees. Use only app-approved stock imagery if any is supplied; never invent image URLs or credits. The preview must be visibly labeled as a demo. Honor all exclusions, especially 'no prices'.",
+    `Main colour: ${r.accent === "auto" ? "let the generator choose" : label(COLOR_OPTIONS, r.accent)}`,
+    `Layout: ${r.layout === "multi" ? "multi-page" : "one page"}`,
+    `Spacing: ${r.density}`,
+    "",
+    "## Rules that always apply",
+    "- Never invent prices, numbers, names, addresses, phone numbers, email addresses, links, opening hours, awards, guarantees, certifications, or testimonials.",
+    "- If a heading states a number (\"three easy steps\", \"five services\"), the number must match what follows exactly.",
+    "- seo.title is under 60 characters; seo.description is under 155 characters and names the business and what it offers.",
+    r.demoMode
+      ? "DEMO MODE: fictional illustrative business details are allowed, but never invent a real person's contact details, testimonials, awards, certifications, or guarantees. Use only app-approved stock imagery if any is supplied; never invent image URLs or credits. The preview must be visibly labeled as a demo. Honor all exclusions, especially 'no prices'."
+      : "Demo mode: off — nothing fictional.",
   ].filter(Boolean).join("\n");
 }
 

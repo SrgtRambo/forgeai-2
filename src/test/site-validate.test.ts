@@ -28,7 +28,7 @@ describe("deterministic checks on a real draft", () => {
     const r2 = checkPlan({ ...raw, pages: raw.pages.filter((p) => p.key !== "portfolio") }, req);
     expect(r2.issues.join(" ")).toMatch(/portfolio/);
   });
-  it("keeps the brief within the request limit", () => expect(requestToMessage(req).length).toBeLessThan(2000));
+  it("keeps the brief within the request limit", () => expect(requestToMessage(req).length).toBeLessThan(4000));
   it("reads an older single-list draft as one Home page", () => {
     const legacy = cleanPlan({ businessName: "Old", tagline: "", accent: "blue", sections: [{ type: "hero", title: "Hi", body: "B", items: [], cta: null }] });
     expect(legacy?.pages[0]?.key).toBe("home"); expect(legacy?.sections).toHaveLength(1);

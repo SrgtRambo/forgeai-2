@@ -17,7 +17,7 @@ import { backend } from "@/lib/backend";
 import { saveProject, updateProjectDraft } from "@/lib/api";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import {
-  COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, requestToMessage, sampleWebsiteRequest, type WebsiteRequest,
+  COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, findClarifications, requestToMessage, sampleWebsiteRequest, type Clarification, type WebsiteRequest,
 } from "@/lib/website-request";
 
 const STEPS = ["Business", "Goals & pages", "Style", "Review"] as const;
@@ -59,6 +59,7 @@ export function WebsiteBuilder(props: {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sampleNotice, setSampleNotice] = useState<string | null>(null);
+  const [dismissedQuestions, setDismissedQuestions] = useState<string[]>([]);
   const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
   const abortRef = useRef<AbortController | null>(null);
   // Fields the person has typed in or chosen this session: a profile prefill never overwrites them.
@@ -82,6 +83,7 @@ export function WebsiteBuilder(props: {
     setReport(null);
     setErrorText(null);
     setStages([]);
+    setDismissedQuestions([]);
     touched.current.clear();
     if (savedId) props.onDetachSaved();
     setSampleNotice("Test answers filled. Edit any answer; Demo mode remains off until you choose it.");
@@ -90,6 +92,27 @@ export function WebsiteBuilder(props: {
   const step1Ok = r.name.trim().length > 0 && r.description.trim().length >= 10;
   const step2Ok = r.pages.length > 0;
   const words = requestToMessage(r).length;
+  // Follow-up questions for the Review step: asked before generating, never
+  // blocking — a dismissed or unanswered question just means the checker may
+  // still leave that section out of the draft.
+  const questions = findClarifications(r).filter((q) => !dismissedQuestions.includes(q.id));
+  const jumpToField = (q: Clarification) => {
+    const target: Record<Clarification["field"], { step: number; id: string }> = {
+      facts: { step: 3, id: "w-facts2" },
+      mustAvoid: { step: 3, id: "w-avoid" },
+      mustInclude: { step: 3, id: "w-inc" },
+      audience: { step: 0, id: "w-aud" },
+      description: { step: 0, id: "w-desc" },
+      features: { step: 1, id: "s2" },
+    };
+    const t = target[q.field];
+    if (t.step !== step) setStep(t.step);
+    window.setTimeout(() => {
+      const el = document.getElementById(t.id);
+      el?.scrollIntoView({ block: "center" });
+      (el as HTMLElement | null)?.focus?.();
+    }, 80);
+  };
 
   async function generate() {
     setErrorText(null); setBusy(true); setStages([]); setReport(null); setStep(5);
@@ -125,12 +148,16 @@ export function WebsiteBuilder(props: {
             if (e.stage === "provider") {
               const provider = String(e.provider);
               const label = provider === "openrouter" ? "Starting with OpenRouter (paid)"
+                : provider === "openai" ? "Trying OpenAI"
                 : "Trying Groq";
               push({ id: `p-${provider}`, label, detail: String(e.model), state: "done" });
             }
             if (e.stage === "fallback") {
               const provider = String(e.provider);
-              push({ id: `fb-${provider}`, label: "OpenRouter unavailable; trying Groq", state: "done" });
+              const label = provider === "groq" ? "OpenRouter unavailable; trying Groq"
+                : provider === "openai" ? "Groq unavailable; trying OpenAI"
+                : "Trying another provider";
+              push({ id: `fb-${provider}`, label, state: "done" });
             }
             if (e.stage === "drafting") push({ id: `d${e.attempt}`, label: e.attempt === 1 ? "Planning pages and writing copy" : `Writing a corrected draft (attempt ${String(e.attempt)})`, state: "active" });
             if (e.stage === "checking") push({ id: `c${e.attempt}`, label: "Checking against your requirements", state: "active" });
@@ -319,7 +346,7 @@ export function WebsiteBuilder(props: {
                   {report.fixes.map((f) => <li key={f} className="flex gap-2"><Wand2 className="size-3.5 shrink-0 text-primary" aria-hidden />{f}</li>)}
                 </ul>
                 {report.model && <p className="mt-3 text-[11px] text-muted-foreground">
-                  Written by {report.provider === "openrouter" ? "OpenRouter's paid service" : "Groq"} ({report.model}).
+                  Written by {report.provider === "openrouter" ? "OpenRouter's paid service" : report.provider === "openai" ? "OpenAI" : "Groq"} ({report.model}).
                 </p>}
               </div>
             )}
@@ -492,8 +519,27 @@ export function WebsiteBuilder(props: {
             <Field id="w-inc" label="Must include"><Textarea id="w-inc" rows={2} maxLength={TEXT_LIMITS.mustInclude} value={r.mustInclude} onChange={(e) => set("mustInclude", e.target.value)} placeholder="Mention free safety checks with every tune-up" /></Field>
             <Field id="w-avoid" label="Must avoid" hint="Separate with commas. Each is checked in the draft after it is written."><Textarea id="w-avoid" rows={2} maxLength={TEXT_LIMITS.mustAvoid} value={r.mustAvoid} onChange={(e) => set("mustAvoid", e.target.value)} placeholder="testimonials, jargon" /></Field>
           </div>
+          {questions.length > 0 && (
+            <div className="mt-6 rounded-xl border border-amber-400/40 bg-amber-400/5 p-4" role="group" aria-label="Questions before generating">
+              <h3 className="text-sm font-semibold">A few questions before generating</h3>
+              <p className="mt-1 text-xs text-muted-foreground">Answer these so nothing gets guessed or silently left out. You can fix or dismiss each one — generating still works either way, and the draft checks still guard what comes back.</p>
+              <ul className="mt-3 space-y-3">
+                {questions.map((q) => (
+                  <li key={q.id} className="rounded-lg border border-border bg-background/40 p-3">
+                    <p className="text-sm font-medium">{q.question}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{q.why}</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {q.fix && <Button size="sm" variant="outline" onClick={() => setRequest(q.fix!.apply(r))}>{q.fix.label}</Button>}
+                      <Button size="sm" variant="outline" onClick={() => jumpToField(q)}>Answer it</Button>
+                      <Button size="sm" variant="ghost" onClick={() => setDismissedQuestions([...dismissedQuestions, q.id])}>Dismiss</Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <p className="mt-4 text-xs text-muted-foreground">
-            Starts with OpenRouter, a paid provider, when its key is configured. If it is unavailable, rate-limited, or returns a draft that fails checks, generation tries Groq next. OpenRouter usage may incur charges. {words}/2000 characters of brief.
+            Starts with OpenRouter, a paid provider, when its key is configured. If it is unavailable, rate-limited, or returns a draft that fails checks, generation tries Groq next, then OpenAI. OpenRouter and OpenAI usage may incur charges. {words}/4000 characters of brief.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
             <Button variant="ghost" onClick={() => (plan ? setStep(4) : setStep(2))}><ArrowLeft aria-hidden /> {plan ? "Back to preview" : "Back"}</Button>

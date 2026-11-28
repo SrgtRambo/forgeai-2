@@ -1,5 +1,6 @@
 // Deterministic checks of a draft against what the person asked for, and the repairs that need no model.
 import type { PlanSection, SitePlan } from "./site-plan";
+import { SECTION_TYPES } from "./site-plan";
 import { PAGE_OPTIONS, personText, refuses, refusesPrices, type WebsiteRequest } from "./website-request";
 
 export interface CheckResult {
@@ -94,6 +95,8 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   const home = pages[0];
   if (!home || home.sections[0]?.type !== "hero") issues.push("The home page must open with a hero section.");
   else passed.push("Home page opens with a clear hero");
+  if (home?.sections[0]?.type === "hero" && !home.sections[0].cta) issues.push("The hero needs a call-to-action button for the main goal.");
+  else if (home?.sections[0]?.type === "hero") passed.push("Hero has a call to action");
 
   const all = pages.flatMap((p) => p.sections);
   const missing = req.pages.filter((id) => {
@@ -103,8 +106,32 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   });
   if (missing.length) issues.push(`Missing requested ${req.layout === "multi" ? "pages" : "sections"}: ${missing.join(", ")}.`);
   else passed.push(`Every requested ${req.layout === "multi" ? "page" : "section"} is there`);
-  if (req.features.includes("process") && !all.some((s) => s.type === "process")) issues.push("Add a 'process' section with the steps a customer takes.");
+  if (req.features.includes("process")) {
+    const process = all.filter((s) => s.type === "process");
+    if (!process.length) issues.push("Add a 'process' section with the steps a customer takes.");
+    else if (process[0]!.items.length < 3 || process[0]!.items.length > 4) issues.push("The process section needs 3 or 4 steps.");
+    else passed.push("Process section with 3–4 steps");
+  }
   if (req.features.includes("contact-form") && !all.some((s) => s.type === "contact")) issues.push("Add a 'contact' section to hold the inquiry form.");
+  // Positive completeness: every selected feature must survive as a section.
+  // (The drops above are the guard against invented content; these checks
+  // catch the opposite failure — a requested section that never appeared.)
+  if (req.features.includes("testimonials") && quotesGiven) {
+    const t = all.filter((s) => s.type === "testimonials");
+    if (!t.length) issues.push("Add a 'testimonials' section with at least 3 quotes from the facts.");
+    else if (t[0]!.items.length < 3) issues.push("The testimonials section needs at least 3 quotes.");
+    else passed.push("Testimonials section with 3 or more quotes");
+  }
+  if (req.features.includes("hours") && hoursGiven) {
+    if (!all.some((s) => s.type === "hours")) issues.push("Add an 'hours' section with the opening hours from the facts.");
+    else passed.push("Opening hours section is there");
+  }
+  if (req.features.includes("gallery") && !all.some((s) => s.type === "gallery")) issues.push("Add a 'gallery' section for the photo gallery.");
+  if (req.features.includes("cta") && !all.some((s) => s.type === "cta")) issues.push("Add a 'cta' band for the call to action.");
+  // Every section type must be one the builder supports (variants are picked
+  // downstream; the catalog check itself lives in backend/src/site/spec.js).
+  if (all.some((s) => !(SECTION_TYPES as readonly string[]).includes(s.type))) issues.push("The draft uses a section type the builder does not support.");
+  else passed.push("Every section type is one the builder supports");
   if (all.length < 3) issues.push("The draft needs at least three sections.");
   if (req.layout === "multi" && pages.some((p) => p.sections.length === 0)) issues.push("Every page needs at least one section.");
   const short = all.filter((s) => s.type !== "cta" && !s.body && s.items.length === 0).length;

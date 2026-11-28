@@ -11,8 +11,8 @@ export const STYLES = ["clean", "warm", "bold", "elegant", "muted"] as const;
 export type SectionType = (typeof SECTION_TYPES)[number];
 export type Accent = (typeof ACCENTS)[number];
 export type SiteStyle = (typeof STYLES)[number];
-export interface PlanItem { title: string; text: string; price: string | null }
-export interface PlanSection { type: SectionType; title: string; body: string; items: PlanItem[]; cta: string | null }
+export interface PlanItem { title: string; text: string; price: string | null; /** Plain description of the photo this item needs; never a URL. */ imageQuery: string | null }
+export interface PlanSection { type: SectionType; title: string; body: string; items: PlanItem[]; cta: string | null; /** Plain description of the photo this section needs; never a URL. */ imageQuery: string | null }
 export interface PlanPage { key: string; label: string; sections: PlanSection[] }
 export interface SitePlan {
   businessName: string;
@@ -49,9 +49,9 @@ function cleanSections(raw: unknown): PlanSection[] {
     if (!type) continue;
     const items: PlanItem[] = (Array.isArray(o.items) ? o.items.slice(0, 8) : [])
       .filter((i): i is Record<string, unknown> => !!i && typeof i === "object")
-      .map((i) => ({ title: str(i.title, 120), text: str(i.text, 320), price: str(i.price, 40) || null }))
+      .map((i) => ({ title: str(i.title, 120), text: str(i.text, 320), price: str(i.price, 40) || null, imageQuery: str(i.imageQuery, 120) || null }))
       .filter((i) => i.title || i.text);
-    out.push({ type, title: str(o.title, 120), body: str(o.body, 700), items, cta: str(o.cta, 60) || null });
+    out.push({ type, title: str(o.title, 120), body: str(o.body, 700), items, cta: str(o.cta, 60) || null, imageQuery: str(o.imageQuery, 120) || null });
   }
   return out;
 }
