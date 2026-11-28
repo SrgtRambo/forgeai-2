@@ -124,4 +124,57 @@ export const variants = {
       .testimonial-role { font-family:var(--font-body); margin:0; font-size:clamp(0.85rem,1vw + 0.25rem,0.95rem); color:var(--muted); }
     `,
   },
+  // Autoplay carousel, driven by the effects kit (fx-kit.js). One quote per
+  // slide; autoplay pauses on hover/focus and stops once the visitor takes
+  // control. Dots are built by the kit script; prev/next are in the markup.
+  carousel: {
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "What people say");
+      const quotes = Array.isArray(content.quotes) ? content.quotes : [];
+      if (!quotes.length) return "";
+      const id = sectionId(content);
+      return `
+        <section class="testimonials carousel" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          <h2 id="${id}-heading">${heading}</h2>
+          <div class="fx-carousel" role="region" aria-roledescription="carousel" aria-label="${heading}">
+            <div class="fx-carousel-track">
+              ${quotes
+                .map(
+                  (q) => `
+                <figure class="fx-carousel-slide">
+                  <blockquote class="testimonial-text">${esc(q.text || q.quote || "")}</blockquote>
+                  <figcaption class="testimonial-author">${esc(q.name || "")}${q.role ? `, ${esc(q.role)}` : ""}</figcaption>
+                </figure>
+              `,
+                )
+                .join("")}
+            </div>
+            <div class="fx-carousel-controls">
+              <button type="button" class="fx-carousel-btn fx-carousel-prev" aria-label="Previous testimonial">‹</button>
+              <div class="fx-carousel-dots" role="tablist" aria-label="Choose testimonial"></div>
+              <button type="button" class="fx-carousel-btn fx-carousel-next" aria-label="Next testimonial">›</button>
+            </div>
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .testimonials.carousel { padding:calc(var(--space-unit) * 3) 0; background:var(--bg); color:var(--ink); }
+      .testimonials.carousel > * { max-width:1120px; margin:0 auto; padding:0 var(--space-unit); }
+      .testimonials.carousel h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 2); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); text-align:center; }
+      .testimonials.carousel .fx-carousel-slide { text-align:center; padding:0 calc(var(--space-unit) * 1.5); margin:0; }
+      .testimonials.carousel .testimonial-text { font-family:var(--font-display); font-style:italic; margin:0 0 calc(var(--space-unit) * 1); font-size:clamp(1.1rem,1.25vw + 0.4rem,1.25rem); line-height:1.5; color:var(--ink); }
+      .testimonials.carousel .testimonial-author { font-family:var(--font-body); font-weight:600; margin:0; color:var(--muted); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
+      .fx-carousel-controls { display:flex; align-items:center; justify-content:center; gap:calc(var(--space-unit) * 1); margin-top:calc(var(--space-unit) * 1.5); }
+      .fx-carousel-dots { display:flex; align-items:center; gap:0.5rem; }
+      /* Base carousel layout lives here (not in the kit CSS) so the
+         slides never render as a broken row when the kit is absent
+         (motion "none"). The kit only adds the sliding transition,
+         dots and button styling, and the autoplay behaviour. */
+      .fx-carousel { overflow:hidden; }
+      .fx-carousel-track { display:flex; }
+      .fx-carousel-slide { flex:0 0 100%; min-width:0; }
+    `,
+  },
 };

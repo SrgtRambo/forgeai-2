@@ -1,0 +1,172 @@
+/* ==========================================================================
+   Forge AI — Effects Kit, integrated copy (fx-kit.css)
+   Trimmed from ~/workspace/forge-ai-effects-kit/forge-effects.css for the
+   ZIP builder. Only the gaps are here — what build.js already ships is
+   NOT duplicated:
+     - scroll reveal (.revealed), kinetic hero splitter (.w spans),
+       FAQ accordion (.faq-question), tilt cards, stat counters, marquee
+       (logos), gallery carousel, hero variants: all already in build.js.
+   Included: header shadow, sticky stacking cards, marquee, testimonial
+   carousel. --fx-accent is set per site by buildSite (appended after
+   this file); the default below is only a fallback.
+   Base state is always the finished, readable state: nothing here hides
+   content on its own. prefers-reduced-motion disables every animation.
+   ========================================================================== */
+
+:root {
+  --fx-accent: #006a63;
+  --fx-accent-soft: color-mix(in srgb, var(--fx-accent) 12%, white);
+  --fx-header-h: 64px;
+  --fx-marquee-duration: 40s;
+  --fx-radius: 16px;
+}
+
+/* ------------------------------------------------------------------ */
+/* 1. Sticky header shadow (.fx-header)                                */
+/*    fx-kit.js toggles .fx-scrolled once the page is scrolled. The    */
+/*    class is added to the nav section by sections/nav.js.            */
+/* ------------------------------------------------------------------ */
+.fx-header {
+  transition: box-shadow 0.3s ease;
+}
+.fx-header.fx-scrolled {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. Sticky stacking cards (.fx-stack > .fx-stack-card)              */
+/*    Each card sticks under the header; the next card slides over    */
+/*    it as you scroll. Works with zero JS (position: sticky).       */
+/*    In browsers with CSS scroll-driven animations, the covered      */
+/*    card also scales down and dims, driven by ONE view timeline     */
+/*    named on the shared wrapper (a timeline named on one card is    */
+/*    only visible to that card and its descendants — siblings        */
+/*    cannot share it; verified in the Northloop demo).               */
+/*    Stacking is disabled on small screens — tall sticky cards      */
+/*    are cramped on a phone, so they just flow normally.             */
+/* ------------------------------------------------------------------ */
+.fx-stack-card {
+  position: sticky;
+  top: calc(var(--fx-header-h) + 32px);
+}
+
+@keyframes fx-stack-dim {
+  from { transform: scale(1); filter: brightness(1); }
+  to   { transform: scale(0.92); filter: brightness(0.85); }
+}
+
+@supports (animation-timeline: view()) {
+  .fx-stack {
+    view-timeline-name: --fx-stack;
+  }
+  .fx-stack .fx-stack-card {
+    animation: fx-stack-dim 1ms linear both;
+    animation-timeline: --fx-stack;
+  }
+  /* 4 cards (measured on the Northloop demo, 1280x800) */
+  .fx-stack[data-cards="4"] .fx-stack-card:nth-child(1) { animation-range: cover 33% cover 48%; }
+  .fx-stack[data-cards="4"] .fx-stack-card:nth-child(2) { animation-range: cover 49% cover 64%; }
+  .fx-stack[data-cards="4"] .fx-stack-card:nth-child(3) { animation-range: cover 65% cover 80%; }
+  /* 3 cards (same pattern, wider windows) */
+  .fx-stack[data-cards="3"] .fx-stack-card:nth-child(1) { animation-range: cover 25% cover 46%; }
+  .fx-stack[data-cards="3"] .fx-stack-card:nth-child(2) { animation-range: cover 50% cover 71%; }
+  /* Last card never dims — nothing covers it. */
+  .fx-stack .fx-stack-card:last-child {
+    animation-timeline: view();
+    animation-range: exit 0% exit 100%;
+  }
+}
+
+@media (max-width: 767px) {
+  .fx-stack-card {
+    position: static;
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. Marquee (.fx-marquee > .fx-marquee-track)                       */
+/*    Pure CSS. fx-kit.js duplicates the track content once so the    */
+/*    loop is seamless; the duplicate is aria-hidden. Pauses on      */
+/*    hover. Slow (40s) on purpose — it is a backdrop, not a show.   */
+/* ------------------------------------------------------------------ */
+.fx-marquee {
+  overflow: hidden;
+}
+.fx-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: fx-marquee var(--fx-marquee-duration) linear infinite;
+}
+.fx-marquee-group {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2.5rem;
+  padding-right: 2.5rem;
+}
+.fx-marquee:hover .fx-marquee-track {
+  animation-play-state: paused;
+}
+@keyframes fx-marquee {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+
+/* ------------------------------------------------------------------ */
+/* 4. Testimonial carousel (.fx-carousel)                             */
+/*    Base layout (overflow, track flex, slide width) lives in the    */
+/*    carousel variant's own CSS so it never renders broken when     */
+/*    the kit is absent. This file only adds the sliding transition,  */
+/*    dots and buttons. fx-kit.js drives it. Dots and buttons use    */
+/*    the site accent. No autoplay motion in CSS.                     */
+/* ------------------------------------------------------------------ */
+.fx-carousel-track {
+  transition: transform 0.5s ease;
+  will-change: transform;
+}
+.fx-carousel-dot {
+  height: 10px;
+  width: 10px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  background: #cbd5d3;
+  transition: width 0.25s ease, background 0.25s ease;
+}
+.fx-carousel-dot[aria-current="true"] {
+  width: 32px;
+  background: var(--fx-accent);
+}
+.fx-carousel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid #cbd5d3;
+  background: #fff;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  color: inherit;
+  transition: background 0.2s ease;
+}
+.fx-carousel-btn:hover {
+  background: var(--fx-accent-soft);
+}
+
+/* ------------------------------------------------------------------ */
+/* 5. Reduced motion — everything stops, content stays readable.      */
+/* ------------------------------------------------------------------ */
+@media (prefers-reduced-motion: reduce) {
+  .fx-marquee-track {
+    animation: none;
+  }
+  .fx-carousel-track,
+  .fx-header {
+    transition: none;
+  }
+}

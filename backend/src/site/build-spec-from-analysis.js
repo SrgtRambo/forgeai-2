@@ -135,7 +135,7 @@ export function buildSpecFromAnalysis(analysis) {
   if (analysis.needs?.testimonials) {
     pages[0].sections.splice(pages[0].sections.length - 1, 0, {
       type: "testimonials",
-      variant: "cards",
+      variant: analysis.testimonialsVariant === "carousel" ? "carousel" : "cards",
       content: {
         heading: "What people say",
         body: "Happy clients.",

@@ -32,7 +32,7 @@ export const variants = {
       const { content, palette, density, radius: rad } = ctx;
       const brand = esc(content.brand || ctx.content.businessName || "Forge AI");
       return `
-        <section class="nav-section split" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="nav-heading">
+        <section class="nav-section split fx-header" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="nav-heading">
           <h2 id="nav-heading" class="sr-only">Primary navigation</h2>
           <div class="nav-inner">
             <div class="nav-brand">${brand}</div>
@@ -57,7 +57,7 @@ export const variants = {
       const { content, density, radius: rad } = ctx;
       const brand = esc(content.brand || ctx.content.businessName || "Forge AI");
       return `
-        <section class="nav-section centered" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="nav-heading">
+        <section class="nav-section centered fx-header" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="nav-heading">
           <h2 id="nav-heading" class="sr-only">Primary navigation</h2>
           <div class="nav-inner centered-inner">
             <div class="nav-brand">${brand}</div>
@@ -82,7 +82,7 @@ export const variants = {
       const ctaLabel = esc(content.ctaLabel || "Contact");
       const ctaHref = esc(content.ctaHref || "#");
       return `
-        <section class="nav-section minimal" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="nav-heading">
+        <section class="nav-section minimal fx-header" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="nav-heading">
           <h2 id="nav-heading" class="sr-only">Primary navigation</h2>
           <div class="nav-inner minimal-inner">
             <div class="nav-brand">${brand}</div>

@@ -1,0 +1,231 @@
+// Effects kit integration tests: the trimmed kit files ship in the ZIP
+// only when the spec allows motion, the new carousel / steps-stacked
+// variants render their kit hooks, and the nav carries the header class.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { variants as testimonialsVariants } from "../src/site/sections/testimonials.js";
+import { variants as processVariants } from "../src/site/sections/process.js";
+import { variants as navVariants } from "../src/site/sections/nav.js";
+import { isValidSection, sectionVariants } from "../src/site/catalog.js";
+import { buildSpecFromAnalysis } from "../src/site/build-spec-from-analysis.js";
+import { buildSite, buildFxCss, buildFxJs, fxEnabled } from "../src/site/build.js";
+
+const FIXTURE_DIR = path.join(process.cwd(), "test", "fixtures");
+
+const baseCtx = (over = {}) => ({
+  content: {
+    heading: "What people say",
+    quotes: [
+      { text: "Great work.", name: "Sam", role: "Owner" },
+      { text: "Fast and friendly.", name: "Jo", role: "Manager" },
+      { text: "Would hire again.", name: "Alex", role: "Director" },
+    ],
+  },
+  images: {},
+  imageCredits: {},
+  palette: {},
+  fonts: {},
+  density: "regular",
+  radius: "soft",
+  motion: "subtle",
+  imageStyle: "natural",
+  ...over,
+});
+
+function fixtureSpec() {
+  const analysis = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "plumber.json"), "utf8"));
+  return buildSpecFromAnalysis(analysis);
+}
+
+test("catalog: carousel and steps-stacked are valid variants", () => {
+  assert.ok(sectionVariants("testimonials").includes("carousel"));
+  assert.ok(sectionVariants("process").includes("steps-stacked"));
+  assert.ok(isValidSection("testimonials", "carousel"));
+  assert.ok(isValidSection("process", "steps-stacked"));
+});
+
+test("testimonials carousel: fx-carousel skeleton with slides, controls and dots container", () => {
+  const html = testimonialsVariants.carousel.render(baseCtx());
+  assert.ok(html.includes('class="fx-carousel"'));
+  assert.ok(html.includes('class="fx-carousel-track"'));
+  assert.equal((html.match(/fx-carousel-slide/g) || []).length, 3);
+  assert.ok(html.includes("Great work."));
+  assert.ok(html.includes("Would hire again."));
+  assert.ok(html.includes("fx-carousel-prev"));
+  assert.ok(html.includes("fx-carousel-next"));
+  assert.ok(html.includes("fx-carousel-dots"));
+  // Base layout lives in the variant CSS so the slides never render as
+  // a broken row when the kit is absent (motion "none").
+  assert.ok(testimonialsVariants.carousel.css.includes(".fx-carousel { overflow:hidden; }"));
+  assert.ok(testimonialsVariants.carousel.css.includes(".fx-carousel-slide { flex:0 0 100%"));
+
+  const empty = testimonialsVariants.carousel.render(
+    baseCtx({ content: { heading: "What people say", quotes: [] } }),
+  );
+  assert.equal(empty, "");
+});
+
+test("process steps-stacked: fx-stack wrapper with a card per step", () => {
+  const html = processVariants["steps-stacked"].render(
+    baseCtx({
+      content: {
+        heading: "How it works",
+        steps: [
+          { heading: "Call", body: "Tell us what broke." },
+          { heading: "Quote", body: "Fixed price, no surprises." },
+          { heading: "Fix", body: "We come and fix it." },
+        ],
+      },
+    }),
+  );
+  assert.ok(html.includes('class="fx-stack"'));
+  assert.ok(html.includes('data-cards="3"'));
+  assert.equal((html.match(/fx-stack-card/g) || []).length, 3);
+  assert.ok(html.includes("How it works"));
+  assert.ok(html.includes("Fixed price"));
+  assert.ok(processVariants["steps-stacked"].css.includes("min-height:220px"));
+});
+
+test("nav: all three variants carry the fx-header class for the kit header shadow", () => {
+  for (const name of ["split", "centered", "minimal"]) {
+    const html = navVariants[name].render(baseCtx({ content: {} }));
+    assert.ok(html.includes("fx-header"), `${name} has fx-header`);
+  }
+});
+
+test("fxEnabled: motion none disables the kit, subtle and expressive enable it", () => {
+  assert.equal(fxEnabled({ design: { motion: "none" } }), false);
+  assert.equal(fxEnabled({ design: { motion: "subtle" } }), true);
+  assert.equal(fxEnabled({ design: { motion: "expressive" } }), true);
+  assert.equal(fxEnabled({ design: {} }), false);
+  assert.equal(fxEnabled({}), false);
+});
+
+test("buildFxCss: kit CSS with the brand accent appended; empty when motion is none", () => {
+  const css = buildFxCss({ design: { motion: "subtle", palette: { brand: "#123456" } } });
+  assert.ok(css.includes(".fx-carousel-dot"));
+  assert.ok(css.includes(".fx-stack-card"));
+  assert.ok(css.includes(".fx-header.fx-scrolled"));
+  assert.ok(css.includes(":root { --fx-accent: #123456; }"));
+  // A non-hex brand never lands in the stylesheet (CSS injection guard).
+  const bad = buildFxCss({ design: { motion: "subtle", palette: { brand: "red; } body{display:none" } } });
+  assert.ok(bad.includes("--fx-accent: #006a63;"));
+  assert.ok(!bad.includes("display:none"));
+  assert.equal(buildFxCss({ design: { motion: "none", palette: { brand: "#123456" } } }), "");
+});
+
+test("buildFxJs: kit script present when motion is allowed, empty when none", () => {
+  const js = buildFxJs({ design: { motion: "expressive" } });
+  assert.ok(js.includes("ForgeEffects"));
+  assert.ok(js.includes("fx-carousel"));
+  assert.ok(js.includes("Lenis"));
+  assert.equal(buildFxJs({ design: { motion: "none" } }), "");
+});
+
+test("buildSite: kit files, vendor libs and page wiring ship when motion is allowed", async () => {
+  const spec = fixtureSpec();
+  spec.design.motion = "expressive";
+  const { files } = await buildSite(spec, spec.images, { baseUrl: "https://example.com" });
+
+  assert.ok(files["css/fx.css"], "css/fx.css exists");
+  assert.ok(files["js/fx.js"], "js/fx.js exists");
+  assert.ok(files["js/vendor/gsap.min.js"], "vendored gsap exists");
+  assert.ok(files["js/vendor/ScrollTrigger.min.js"], "vendored ScrollTrigger exists");
+  assert.ok(files["js/vendor/lenis.min.js"], "vendored lenis exists");
+  // Vendored libs are the real libraries, not stubs.
+  assert.ok(files["js/vendor/gsap.min.js"].length > 50000);
+  assert.ok(files["js/vendor/lenis.min.js"].length > 10000);
+  assert.ok(files["css/fx.css"].includes(".fx-carousel-dot"));
+  assert.ok(files["js/fx.js"].includes("window.ForgeEffects"));
+
+  const html = files["index.html"];
+  assert.ok(html.includes('<link rel="stylesheet" href="css/fx.css">'));
+  assert.ok(html.includes('<script defer src="js/vendor/gsap.min.js"></script>'));
+  assert.ok(html.includes('<script defer src="js/vendor/ScrollTrigger.min.js"></script>'));
+  assert.ok(html.includes('<script defer src="js/vendor/lenis.min.js"></script>'));
+  assert.ok(html.includes('<script defer src="js/fx.js"></script>'));
+  assert.ok(html.includes('<script defer src="js/app.js"></script>'));
+  // Expressive motion enables velocity skew; subtle does not.
+  assert.ok(html.includes('"skew":true'));
+  assert.ok(html.includes("fx-header"));
+});
+
+test("buildSite: subtle motion ships the kit but disables skew", async () => {
+  const spec = fixtureSpec();
+  spec.design.motion = "subtle";
+  const { files } = await buildSite(spec, spec.images, { baseUrl: "https://example.com" });
+  assert.ok(files["css/fx.css"]);
+  assert.ok(files["index.html"].includes('"skew":false'));
+});
+
+test("buildSite: no kit files, links or scripts when motion is none", async () => {
+  const spec = fixtureSpec();
+  spec.design.motion = "none";
+  const { files } = await buildSite(spec, spec.images, { baseUrl: "https://example.com" });
+  assert.equal(files["css/fx.css"], undefined);
+  assert.equal(files["js/fx.js"], undefined);
+  assert.equal(files["js/vendor/gsap.min.js"], undefined);
+  assert.equal(files["js/vendor/lenis.min.js"], undefined);
+  const html = files["index.html"];
+  assert.ok(!html.includes("fx.css"));
+  assert.ok(!html.includes("js/fx.js"));
+  assert.ok(!html.includes("FORGE_EFFECTS"));
+  assert.ok(html.includes('<script defer src="js/app.js"></script>'));
+});
+
+test("buildSite: a carousel section renders its markup and the kit wires it up", async () => {
+  const spec = fixtureSpec();
+  spec.design.motion = "subtle";
+  spec.pages[0].sections.push({
+    type: "testimonials",
+    variant: "carousel",
+    content: {
+      heading: "What people say",
+      quotes: [
+        { text: "Great work.", name: "Sam" },
+        { text: "Fast.", name: "Jo" },
+      ],
+    },
+  });
+  const { files } = await buildSite(spec, spec.images, { baseUrl: "https://example.com" });
+  assert.ok(files["index.html"].includes("fx-carousel"));
+  assert.ok(files["index.html"].includes("Great work."));
+  assert.ok(files["css/site.css"].includes(".fx-carousel { overflow:hidden; }"));
+  assert.ok(files["css/fx.css"].includes(".fx-carousel-dot"));
+});
+
+test("buildSite: real image bytes land in the ZIP instead of the placeholder string", async () => {
+  const spec = fixtureSpec();
+  spec.design.motion = "subtle";
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  // The fixture hero references imageId "hero-1".
+  const { files } = await buildSite(spec, spec.images, {
+    baseUrl: "https://example.com",
+    imageContents: { "hero-1": png },
+  });
+  assert.ok(Buffer.isBuffer(files["assets/images/hero-1.jpg"]));
+  assert.deepEqual(files["assets/images/hero-1.jpg"], png);
+
+  // An image id referenced by a section but never resolved still gets a
+  // placeholder entry rather than a broken <img> src.
+  const { files: files2 } = await buildSite(spec, [], { baseUrl: "https://example.com" });
+  assert.equal(files2["assets/images/hero-1.jpg"], "// placeholder image");
+});
+
+test("build-spec-from-analysis: carousel variant only when the analysis asks for it", () => {
+  const base = JSON.parse(fs.readFileSync(path.join(FIXTURE_DIR, "plumber.json"), "utf8"));
+  const withCarousel = { ...base, needs: { ...(base.needs || {}), testimonials: true }, testimonialsVariant: "carousel" };
+  const spec = buildSpecFromAnalysis(withCarousel);
+  const t = spec.pages[0].sections.find((s) => s.type === "testimonials");
+  assert.equal(t.variant, "carousel");
+
+  const without = { ...base, needs: { ...(base.needs || {}), testimonials: true } };
+  const spec2 = buildSpecFromAnalysis(without);
+  const t2 = spec2.pages[0].sections.find((s) => s.type === "testimonials");
+  assert.equal(t2.variant, "cards");
+});

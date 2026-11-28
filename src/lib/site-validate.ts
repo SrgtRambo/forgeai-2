@@ -70,7 +70,7 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
       const items = s.items.map((i) => {
         let price = i.price;
         if (price && (noPrices || (!req.demoMode && (!sourceDigits.includes(digits(price)) || digits(price) === "")))) { price = null; counts.price++; }
-        return { title: cleanText(i.title), text: cleanText(i.text), price };
+        return { title: cleanText(i.title), text: cleanText(i.text), price, imageQuery: i.imageQuery ?? null };
       }).filter((i) => i.title || i.text);
       return [{ ...s, title: cleanText(s.title) || s.title.replace(URL_RE, "").replace(EMAIL, ""), body: cleanText(s.body), items, cta: s.cta && invented(s.cta).e ? null : s.cta }];
     }).filter((s) => s.title || s.body || s.items.length),

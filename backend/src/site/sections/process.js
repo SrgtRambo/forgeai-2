@@ -85,4 +85,45 @@ export const variants = {
       .step-vert p { font-family:var(--font-body); margin:0; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); line-height:1.5; color:var(--ink); }
     `,
   },
+  // Sticky stacking cards, driven by the effects kit CSS (fx-kit.css).
+  // Each step is an opaque card that sticks while the next slides over
+  // it; the kit dims the covered card. Works with zero JS. Steps must
+  // be similar height — the planner is told to write 3–4 steps of
+  // similar length — and stacking is disabled on small screens.
+  "steps-stacked": {
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "How it works");
+      const steps = Array.isArray(content.steps) ? content.steps : [];
+      const id = sectionId(content);
+      return `
+        <section class="process steps-stacked" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
+          <h2 id="${id}-heading">${heading}</h2>
+          <div class="fx-stack" data-cards="${Math.min(steps.length, 4)}">
+            ${steps
+              .map(
+                (step, i) => `
+              <article class="fx-stack-card">
+                <span class="step-num">${i + 1}</span>
+                <h3>${esc(step.heading || step.title || `Step ${i + 1}`)}</h3>
+                <p>${esc(step.body || step.description || "")}</p>
+              </article>
+            `,
+              )
+              .join("")}
+          </div>
+        </section>
+      `;
+    },
+    css: `
+      .process.steps-stacked { padding:calc(var(--space-unit) * 3) 0; background:var(--bg); color:var(--ink); }
+      .process.steps-stacked > * { max-width:1120px; margin:0 auto; padding:0 var(--space-unit); }
+      .process.steps-stacked h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 2); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); text-align:center; }
+      .process.steps-stacked .fx-stack { display:flex; flex-direction:column; gap:calc(var(--space-unit) * 2); }
+      .process.steps-stacked .fx-stack-card { background:var(--surface); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 2); min-height:220px; }
+      .process.steps-stacked .step-num { font-family:var(--font-display); font-weight:700; font-size:clamp(1.5rem,2vw,2rem); color:var(--brand); display:block; margin-bottom:calc(var(--space-unit) * 0.75); }
+      .process.steps-stacked h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.5); font-size:clamp(1.1rem,1.25vw + 0.4rem,1.25rem); color:var(--ink); }
+      .process.steps-stacked p { font-family:var(--font-body); margin:0; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); line-height:1.5; color:var(--ink); }
+    `,
+  },
 };

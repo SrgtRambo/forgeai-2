@@ -191,6 +191,7 @@ function stepBSystemPrompt() {
     "- Pick section variants that fit the business analysis. Vary variant choice across sections. Do not use the same variant for two consecutive sections of the same type.",
     "- Feature sections: use the bento variant for 4 to 6 short benefit points (content.items with heading, body, and an icon name from: check, bolt, shield, star, chart, chat, clock, leaf; the first item may carry an imageId). Use image-left or image-right for a single story with one photo.",
     "- Hero variant: editorial for bold consumer brands, split-image when a strong photo exists, full-bleed for restaurants and hospitality.",
+    "- Testimonials: use the carousel variant when there are 3 or more quotes and the site wants motion; otherwise cards. Process: use steps-stacked when there are 3 or 4 steps of similar length and the site wants a scrolling showcase; otherwise steps-horizontal or steps-vertical.",
     "- Home page order: nav, hero, then 3 to 6 content sections chosen from the needs flags and the analysis, then contact or cta, then footer.",
     "- Write all copy for this business. Headings are specific to the offer. Body copy is 1 to 3 sentences.",
     "- Images are referenced by id. Each image slot must have an alt written for the specific picture.",

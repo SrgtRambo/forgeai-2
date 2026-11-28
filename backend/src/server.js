@@ -45,6 +45,7 @@ import { runQA } from "./qa/index.js";
 import { validateSpec } from "./site/spec.js";
 import { createUnsplashProvider } from "./images/unsplash.js";
 import { createPexelsProvider } from "./images/pexels.js";
+import { createOpenverseProvider } from "./images/openverse.js";
 import { createCommonsProvider } from "./images/commons.js";
 import { isPrivateAddress, processImageUrl } from "./images/resolve.js";
 import JSZip from "jszip";
@@ -827,12 +828,14 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
     const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
     const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
     const commonsProvider = createCommonsProvider();
+    const openverseProvider = createOpenverseProvider();
     const images = await collectBriefImages({
       db,
       briefId,
       spec,
       unsplash: unsplashProvider,
       pexels: pexelsProvider,
+      openverse: openverseProvider,
       commons: commonsProvider,
       storageGet,
     });
@@ -1025,12 +1028,14 @@ export function createApp({ config, db, stripe, jobs, chat, analyzer, unsplash, 
       const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
       const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
       const commonsProvider = createCommonsProvider();
+      const openverseProvider = createOpenverseProvider();
       const images = await collectBriefImages({
         db,
         briefId: req.params.id,
         spec,
         unsplash: unsplashProvider,
         pexels: pexelsProvider,
+        openverse: openverseProvider,
         commons: commonsProvider,
         storageGet,
       });
@@ -2667,6 +2672,7 @@ Stage: ${proj.stage || "complete"}`);
       const unsplash = createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
       const pexels = createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
       const commons = createCommonsProvider();
+      const openverse = createOpenverseProvider();
       for (const asset of assetRows) {
         if (asset.source === "stock") {
           const slot = spec.images?.find((i) => i.id === asset.slot_id);
@@ -2676,6 +2682,7 @@ Stage: ${proj.stage || "complete"}`);
               destPath: `/tmp/${briefId}-${asset.slot_id}.jpg`,
               unsplash,
               pexels,
+              openverse,
               commons,
             });
             if (result.filePath) {

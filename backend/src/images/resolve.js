@@ -69,12 +69,13 @@ async function downloadImage(url, destPath, { maxWidth = DOWNLOAD_WIDTH, quality
   return { path: destPath, bytes: body.byteLength };
 }
 
-export function createImageResolver({ unsplash, pexels, commons }) {
+export function createImageResolver({ unsplash, pexels, openverse, commons }) {
   async function resolveImage(slot) {
     const { id, query, aspect } = slot;
     const providers = [];
     if (unsplash) providers.push(unsplash);
     if (pexels) providers.push(pexels);
+    if (openverse) providers.push(openverse);
     if (commons) providers.push(commons);
 
     let lastError = null;
@@ -108,8 +109,8 @@ export function createImageResolver({ unsplash, pexels, commons }) {
   return { resolveImage };
 }
 
-export async function resolveAndDownload({ slot, destPath, unsplash, pexels, commons }) {
-  const resolver = createImageResolver({ unsplash, pexels, commons });
+export async function resolveAndDownload({ slot, destPath, unsplash, pexels, openverse, commons }) {
+  const resolver = createImageResolver({ unsplash, pexels, openverse, commons });
   const result = await resolver.resolveImage(slot);
 
   if (!result.photo) {
@@ -135,14 +136,16 @@ export async function resolveAndDownload({ slot, destPath, unsplash, pexels, com
       ? "unsplash"
       : result.provider === pexels
         ? "pexels"
-        : "commons";
+        : result.provider === openverse
+          ? "openverse"
+          : "commons";
 
   let downloadUrl = null;
   if (providerName === "unsplash") {
     downloadUrl = photo.urls?.full || photo.urls?.regular;
     await unsplash.downloadLocation(photo);
   } else {
-    // Pexels and Commons photos share the src.large/original shape.
+    // Pexels, Openverse and Commons photos share the src.large/original shape.
     downloadUrl = photo.src?.large || photo.src?.original;
   }
 
@@ -169,8 +172,16 @@ export async function resolveAndDownload({ slot, destPath, unsplash, pexels, com
             sourceUrl: photo.url || downloadUrl,
             license: "Pexels License",
           }
-        : {
-            provider: "Wikimedia Commons",
+        : providerName === "openverse"
+          ? {
+              provider: "Openverse",
+              photographer: photo.photographer || "Unknown",
+              photographerUrl: "",
+              sourceUrl: photo.url || downloadUrl,
+              license: photo.license || "CC",
+            }
+          : {
+              provider: "Wikimedia Commons",
             photographer: photo.photographer || "Unknown",
             photographerUrl: photo.photographerUrl || "",
             sourceUrl: photo.url || downloadUrl,

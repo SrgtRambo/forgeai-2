@@ -16,6 +16,7 @@ import { createMultiProviderChat } from "./ai-client.js";
 import { validateSpec } from "./site/spec.js";
 import { createUnsplashProvider } from "./images/unsplash.js";
 import { createPexelsProvider } from "./images/pexels.js";
+import { createOpenverseProvider } from "./images/openverse.js";
 import { createCommonsProvider } from "./images/commons.js";
 import { buildSite } from "./site/build.js";
 import { collectBriefImages } from "./site/brief-images.js";
@@ -357,12 +358,14 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
       const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
       const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
       const commonsProvider = createCommonsProvider();
+      const openverseProvider = createOpenverseProvider();
       const images = await collectBriefImages({
         db,
         briefId: req.params.id,
         spec,
         unsplash: unsplashProvider,
         pexels: pexelsProvider,
+        openverse: openverseProvider,
         commons: commonsProvider,
         storageGet,
       });
@@ -527,6 +530,7 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
       const unsplashProvider = unsplash ?? createUnsplashProvider({ accessKey: process.env.UNSPLASH_ACCESS_KEY });
       const pexelsProvider = pexels ?? createPexelsProvider({ accessKey: process.env.PEXELS_API_KEY });
       const commonsProvider = createCommonsProvider();
+      const openverseProvider = createOpenverseProvider();
 
       const slotSpec = briefRows[0].spec.images?.find((i) => i.id === slot);
       if (!slotSpec) return res.status(404).json({ error: "Slot not found in spec." });
@@ -537,6 +541,7 @@ export function registerSiteRoutes(app, { config, db, jobs, chat, analyzer, unsp
         destPath: `/tmp/${req.params.id}-${slot}.jpg`,
         unsplash: unsplashProvider,
         pexels: pexelsProvider,
+        openverse: openverseProvider,
         commons: commonsProvider,
       });
 

@@ -2,10 +2,41 @@
 // buildSite(spec, images) → { files: { [path]: content } }.
 // No build step: plain HTML/CSS/JS that opens by double-clicking index.html.
 
+import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import { rootVariables } from "./design/tokens.js";
 import { contrastRatio } from "./design/palette.js";
 import { SECTION_MODULES } from "./sections/index.js";
 import { isValidFontPairing } from "./design/fonts.js";
+
+// Effects kit (fx-kit.css / fx-kit.js, trimmed from the kit in
+// ~/workspace/forge-ai-effects-kit) plus the vendored motion libs. Read
+// once at module load; the kit ships only when the spec allows motion.
+// The vendor files are GSAP 3.15.1, ScrollTrigger 3.15.1 and Lenis 1.3.29
+// (MIT licensed), verified against the kit README's SRI hashes.
+const __dirname = dirname(fileURLToPath(import.meta.url));
+function readAsset(rel) {
+  try { return readFileSync(join(__dirname, rel), "utf8"); } catch { return ""; }
+}
+const FX_KIT_CSS = readAsset("fx-kit.css");
+const FX_KIT_JS = readAsset("fx-kit.js");
+const FX_VENDOR = {
+  "gsap.min.js": readAsset("vendor/gsap.min.js"),
+  "ScrollTrigger.min.js": readAsset("vendor/ScrollTrigger.min.js"),
+  "lenis.min.js": readAsset("vendor/lenis.min.js"),
+};
+
+/** The effects kit ships when the spec allows motion; skew only for expressive. */
+export function fxEnabled(spec) { return !!spec.design?.motion && spec.design.motion !== "none"; }
+export function buildFxCss(spec) {
+  if (!fxEnabled(spec) || !FX_KIT_CSS) return "";
+  const brand = spec.design?.palette?.brand;
+  const accent = /^#[0-9a-fA-F]{6}$/.test(brand || "") ? brand : "#006a63";
+  return `${FX_KIT_CSS}\n:root { --fx-accent: ${accent}; }\n`;
+}
+export function buildFxJs(spec) { return fxEnabled(spec) ? FX_KIT_JS : ""; }
 
 const ASSET_IMAGE_DIR = "assets/images";
 
@@ -63,6 +94,7 @@ function buildPage(page, spec, images, baseUrl) {
     `<link rel="preconnect" href="https://fonts.googleapis.com">`,
     `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>`,
     `<link rel="stylesheet" href="css/site.css">`,
+    fxEnabled(spec) ? `<link rel="stylesheet" href="css/fx.css">` : "",
     spec.meta.businessName && baseUrl
       ? `<link rel="canonical" href="${esc(baseUrl)}/${slug}.html">`
       : "",
@@ -124,7 +156,12 @@ function buildPage(page, spec, images, baseUrl) {
 
   const dedupedBody = dedupeIds(bodySections);
 
-  const scripts = `<script defer src="js/app.js"></script>`;
+  // Effects kit: vendored motion libs + kit script before app.js, plus the
+  // config the kit reads (skew only for expressive motion). All deferred;
+  // if a lib is missing the kit degrades cleanly and the page stays readable.
+  const scripts = fxEnabled(spec)
+    ? `<script>window.FORGE_EFFECTS = ${JSON.stringify({ smooth: true, skew: spec.design.motion === "expressive" })};</script>\n<script defer src="js/vendor/gsap.min.js"></script>\n<script defer src="js/vendor/ScrollTrigger.min.js"></script>\n<script defer src="js/vendor/lenis.min.js"></script>\n<script defer src="js/fx.js"></script>\n<script defer src="js/app.js"></script>`
+    : `<script defer src="js/app.js"></script>`;
 
   return [head, dedupedBody, scripts, `</main>`, `</body>`, `</html>`].join("\n");
 }
@@ -806,10 +843,13 @@ function buildRobots() {
   return "User-agent: *\nAllow: /\n";
 }
 
-/** Check output for placeholder text or banned patterns. */
+/** Check output for placeholder text or banned patterns. Binary files
+ *  (resolved photos) are skipped — their bytes are not text to scan. */
 function checkForbiddenOutput(files) {
   const issues = [];
+  const TEXT_EXT = /\.(html|css|js|md|json|xml|txt)$/;
   for (const [path, content] of Object.entries(files)) {
+    if (!TEXT_EXT.test(path)) continue;
     if (/\{\{[^}]+\}\}/.test(content))
       issues.push(`${path}: contains unresolved {{...}} placeholder`);
     if (/\[insert[^\]]*\]/i.test(content)) issues.push(`${path}: contains [insert] placeholder`);
@@ -845,7 +885,19 @@ export async function buildSite(spec, images = [], options = {}) {
   // JS.
   files["js/app.js"] = buildJs(spec);
 
-  // Images: add placeholder entries for referenced images without content.
+  // Effects kit: vendored motion libs + kit files, only when motion is allowed.
+  if (fxEnabled(spec)) {
+    files["css/fx.css"] = buildFxCss(spec);
+    if (FX_KIT_JS) files["js/fx.js"] = FX_KIT_JS;
+    for (const [name, content] of Object.entries(FX_VENDOR)) {
+      if (content) files[`js/vendor/${name}`] = content;
+    }
+  }
+
+  // Images: real bytes whenever the caller resolved them — inline content
+  // via options.imageContents, a stored buffer, or the downloaded file on
+  // disk. The "// placeholder image" string is only the last resort, when
+  // no content exists anywhere for that id.
   const referencedImageIds = new Set();
   for (const page of spec.pages) {
     for (const section of page.sections) {
@@ -855,16 +907,20 @@ export async function buildSite(spec, images = [], options = {}) {
     }
   }
   for (const img of images || []) {
-    if (img.filePath) {
-      // Actual image content is set by the caller via options.imageContents.
+    if (!img.id || files[`assets/images/${img.id}.jpg`]) continue;
+    const key = `assets/images/${img.id}.jpg`;
+    if (options.imageContents?.[img.id] !== undefined) { files[key] = options.imageContents[img.id]; continue; }
+    if (img._buffer) { files[key] = img._buffer; continue; }
+    if (img.filePath && !img.filePath.startsWith("assets/")) {
+      try { files[key] = await readFile(img.filePath); continue; }
+      catch { /* fall through to the placeholder */ }
     }
-    if (img.id && !files[`assets/images/${img.id}.jpg`]) {
-      files[`assets/images/${img.id}.jpg`] = "// placeholder image"; // replaced by caller with real binary
-    }
+    files[key] = "// placeholder image";
   }
   for (const id of referencedImageIds) {
     if (!files[`assets/images/${id}.jpg`]) {
-      files[`assets/images/${id}.jpg`] = "// placeholder image";
+      const provided = options.imageContents?.[id];
+      files[`assets/images/${id}.jpg`] = provided !== undefined ? provided : "// placeholder image";
     }
   }
 
