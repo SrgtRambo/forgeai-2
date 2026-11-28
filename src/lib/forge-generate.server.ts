@@ -3,8 +3,10 @@
 // (strong, ~$0.005/generation at the 6,000-token cap), Groq's free 120B model
 // is the fallback, and the owner's OpenAI key (gpt-5-mini) is the last resort.
 import { parsePlan, SECTION_TYPES, ACCENTS, type SitePlan } from "./site-plan";
-import { checkPlan } from "./site-validate";
-import { cleanRequest, requestFromBrief, requestToMessage } from "./website-request";
+import { checkPlan, photoRequirementIssue } from "./site-validate";
+import { artFor } from "./site-images";
+import type { PhotoFinder } from "./openverse.server";
+import { cleanRequest, findContradictions, requestFromBrief, requestToMessage } from "./website-request";
 import { SITE_DESIGN_SCHEMA } from "./site-design";
 
 export const LIMITS = { perUser: 20, perUserWindowMinutes: 60, dailyCap: 500, timeoutMs: 120000, briefMax: 1700, nameMax: 100 };
@@ -109,6 +111,28 @@ export interface Deps {
   /** Atomic claim before billable attempts. */
   claim: (userId: string) => Promise<"ok" | "user_limit" | "daily_cap">;
   now?: () => number;
+  /** Photo lookup for gallery items (Openverse). Absent: every gallery item gets site-specific art. */
+  photos?: () => PhotoFinder;
+}
+
+/** Gives every gallery/portfolio item a real credited photo when one loads, else site-specific art.
+ *  The model never supplies an image: any image field it wrote is discarded first. */
+export async function attachImages(plan: SitePlan, req: { industry: string; name: string }, finder: PhotoFinder | null): Promise<SitePlan> {
+  let n = 0;
+  const pages = await Promise.all(plan.pages.map(async (page) => ({
+    ...page,
+    sections: await Promise.all(page.sections.map(async (s) => {
+      if (s.type !== "gallery" && s.type !== "portfolio") return { ...s, image: null, items: s.items.map((i) => ({ ...i, image: null })) };
+      const items = [];
+      for (const i of s.items) {
+        const query = i.imageQuery || `${req.industry} ${i.title}`;
+        const photo = finder ? await finder.find(query).catch(() => null) : null;
+        items.push({ ...i, image: photo ?? artFor(`${req.industry} ${i.title}`, n++) });
+      }
+      return { ...s, image: null, items };
+    })),
+  })));
+  return { ...plan, pages, sections: pages.flatMap((p) => p.sections) };
 }
 
 // Per-isolate 429 cooldowns prevent repeat requests to a provider before its wait expires.
@@ -200,6 +224,10 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   }
   if (req.description.length + req.facts.length < 10) return json(400, { error: "Describe the business in at least 10 characters." });
 
+  // "Include X" and "avoid X" together is refused here, not guessed at; the Studio resolves it before sending.
+  const clash = findContradictions(req);
+  if (clash.length) return json(400, { error: `The request both includes and avoids: ${clash.join(", ")}. Remove it from one side and try again.`, diagnostics: `contradictory request: ${clash.join(", ")}` });
+
   const configured = PROVIDERS.flatMap((provider) => {
     const key = deps.env(provider.env)?.trim();
     return provider.model && key ? [{ provider, key }] : [];
@@ -216,6 +244,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // The detailed brief runs longer than the old 2,000-character cap; 4,000
   // characters is roughly 1,000 tokens, still far inside every provider's
   // context window alongside the system prompt and schema.
+  const finder = deps.photos?.() ?? null;
   const message = requestToMessage(req).slice(0, 4000);
   let attempt = 0;
   // One short line per provider outcome, returned with the 503 so a failed
@@ -303,7 +332,14 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
           design: raw.design,
           warnings: [],
         };
-        const checked = checkPlan(styled, req);
+        let withImages = styled;
+        try { withImages = await attachImages(styled, req, finder); } catch { withImages = await attachImages(styled, req, null); }
+        const checked = checkPlan(withImages, req);
+        if (!checked.issues.length) {
+          const photoIssue = photoRequirementIssue(checked.plan, req);
+          // The model cannot supply photos, so this fails closed without a retry.
+          if (photoIssue) return json(422, { error: photoIssue, diagnostics: `photo lookup: no usable licensed photo (openverse); ${diagnostics.join("; ")}`.trim() });
+        }
         if (checked.issues.length) {
           logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: true, checkIssues: checked.issues, outcome: "check_failed" });
           if (!retried) {
@@ -381,9 +417,11 @@ export async function streamGenerate(request: Request, deps: Deps): Promise<Resp
 
 export async function respond(request: Request): Promise<Response> {
   const { serverBackend } = await import("./backend.server");
+  const { photoFinder } = await import("./openverse.server");
   return streamGenerate(request, {
     env: (n) => process.env[n],
     fetch: (input, init) => globalThis.fetch(input, init),
+    photos: () => photoFinder(),
     authenticate: async (token) => {
       const { data, error } = await serverBackend().auth.getUser(token);
       if (error && !data.user) { if ((error as { status?: number }).status && (error as { status?: number }).status! >= 500) throw error; return null; }

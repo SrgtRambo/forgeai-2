@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { ImageIcon, Menu, X } from "lucide-react";
+import { Menu, X } from "lucide-react";
 import { composeSections, type SiteDesignPlan, type SiteComposition } from "@/lib/site-design";
+import { creditLine, type ArtImage } from "@/lib/site-images";
 import type { Accent, PlanSection, SitePlan, SiteStyle } from "@/lib/site-plan";
 
 // A fixed renderer: the draft is data, shown through these components only. Layout follows the preview frame's own
@@ -25,6 +26,21 @@ const LOOK: Record<SiteStyle, { page: string; alt: string; heading: string; card
   elegant: { page: "#fdfcfa", alt: "#f6f3ee", heading: "font-serif font-normal tracking-wide", card: "border-t border-slate-300 bg-transparent", radius: "rounded-none", heroDark: false, center: true },
   muted: { page: "#f7f5f2", alt: "#efebe6", heading: "font-sans font-semibold", card: "bg-white/70", radius: "rounded-xl", heroDark: false, center: false },
 };
+
+/** Site-specific SVG art in the accent colour: a deliberate visual, never a grey tile. Marked as art, not a photo. */
+function ArtTile({ motif, seed }: { motif: ArtImage["motif"]; seed: number }) {
+  const o = (seed % 5) * 12;
+  return (
+    <svg role="img" aria-label="Illustration" data-visual="art" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" className="size-full" fill="none" stroke="currentColor" strokeWidth="6">
+      <rect width="400" height="300" fill="currentColor" fillOpacity="0.1" stroke="none" />
+      {motif === "wheel" && <g strokeOpacity="0.75"><circle cx={170 + o} cy="160" r="86" /><circle cx={170 + o} cy="160" r="12" /><path d={`M${170 + o} 74v172M${84 + o} 160h172M${109 + o} 99l122 122M${231 + o} 99L${109 + o} 221`} strokeWidth="3" /><circle cx={300} cy="200" r="46" strokeOpacity="0.5" /></g>}
+      {motif === "waves" && <g strokeOpacity="0.7">{[0, 1, 2, 3].map((k) => <path key={k} d={`M-10 ${90 + k * 48}q50 -${30 + o / 4} 100 0t100 0t100 0t100 0`} />)}</g>}
+      {motif === "grid" && <g strokeOpacity="0.5" strokeWidth="3">{[0, 1, 2, 3, 4].map((k) => <path key={k} d={`M${40 + k * 80} 0v300M0 ${30 + k * 60}h400`} />)}<circle cx={120 + o} cy="150" r="56" strokeWidth="6" strokeOpacity="0.8" /></g>}
+      {motif === "rings" && <g strokeOpacity="0.65">{[30, 62, 94, 126].map((r) => <circle key={r} cx={200 + o - 24} cy="150" r={r} />)}</g>}
+      {motif === "peaks" && <g strokeOpacity="0.7" strokeLinejoin="round"><path d="M-10 250L110 100l70 90 60-70 170 130z" /><path d="M0 280L150 170l90 70 120-60" strokeOpacity="0.45" /></g>}
+    </svg>
+  );
+}
 
 type C = (typeof ACCENT)[Accent];
 type L = (typeof LOOK)[SiteStyle];
@@ -90,9 +106,21 @@ function Items({ s, c, l, composition, design, palette }: {
       <ul data-image-direction={design.imagery} className={`mt-6 grid grid-cols-1 gap-4 @md:grid-cols-2 ${composition === "showcase" || design.layout === "gallery" ? "@2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]" : design.layout === "grid" ? "@3xl:grid-cols-3" : ""}`}>
         {s.items.map((i, n) => (
           <li key={n} className={composition === "showcase" && n === 0 ? "@2xl:row-span-2" : ""}>
-            <div style={{ background: c.soft, color: c.bg }} className={`flex ${design.imagery === "product" ? "aspect-square" : design.imagery === "workspace" ? "aspect-[3/2]" : "aspect-[4/3]"} items-center justify-center ${l.radius}`}>
-              <ImageIcon aria-hidden className="size-8 opacity-60" />
-            </div>
+            <figure className="m-0">
+              <div style={{ background: c.soft, color: c.bg }} className={`relative overflow-hidden ${design.imagery === "product" ? "aspect-square" : design.imagery === "workspace" ? "aspect-[3/2]" : "aspect-[4/3]"} ${l.radius}`}>
+                {i.image?.kind === "photo" ? (
+                  <img src={i.image.thumbUrl} alt={i.image.alt || i.title} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="size-full object-cover" />
+                ) : (
+                  <ArtTile motif={i.image?.kind === "art" ? i.image.motif : "grid"} seed={i.image?.kind === "art" ? i.image.seed : n} />
+                )}
+              </div>
+              {i.image?.kind === "photo" && (
+                <figcaption className="mt-1 text-[11px]" style={{ color: palette.muted }}>
+                  <a href={i.image.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline">{creditLine(i.image)}</a>
+                  {i.image.licenseUrl && <> · <a href={i.image.licenseUrl} target="_blank" rel="noopener noreferrer" className="underline">licence</a></>}
+                </figcaption>
+              )}
+            </figure>
             <p className="mt-2 text-sm font-semibold">{i.title}</p>
             {i.text && <p style={{ color: palette.muted }} className="text-sm">{i.text}</p>}
           </li>

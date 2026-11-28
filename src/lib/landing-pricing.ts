@@ -28,7 +28,6 @@ export const LANDING_PLANS: LandingPlan[] = [
     unit: "/site",
     features: [
       "Unlimited sections",
-      "Stock imagery",
       "QA tested",
       "Downloadable ZIP",
       "No watermark",

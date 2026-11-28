@@ -347,3 +347,36 @@ export function requestFromBrief(name: string, brief: string): WebsiteRequest {
     features: /inquir|enquir|contact form|form/.test(b) ? ["contact-form"] : [],
     mustAvoid: /no testimonials?/.test(b) ? "testimonials" : "" };
 }
+
+/** Words in "Must avoid" that contradict a selected feature. */
+export const FEATURE_AVOID_PATTERNS: Record<string, RegExp> = {
+  testimonials: /\b(testimonials?|reviews?|quotes?)\b/i,
+  hours: /\b(opening hours|hours)\b/i,
+  gallery: /\b(gallery|galleries|photos?|photo gallery)\b/i,
+  process: /\b(process|steps|how it works)\b/i,
+  cta: /\b(call[- ]to[- ]action|cta)\b/i,
+  "contact-form": /\b(contact form|inquiry form|enquiry form|forms?)\b/i,
+};
+const avoidTerms = (s: string) => s.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean);
+
+/** Features that are selected while "Must avoid" names them. */
+export function findContradictions(r: Pick<WebsiteRequest, "features" | "mustAvoid">): string[] {
+  const terms = avoidTerms(r.mustAvoid);
+  return r.features.filter((f) => FEATURE_AVOID_PATTERNS[f] && terms.some((t) => FEATURE_AVOID_PATTERNS[f]!.test(t)));
+}
+
+/** Resolves a contradiction at once, both ways: the side the person just changed wins.
+ *  "features": they ticked a feature, so matching avoid terms are removed.
+ *  "avoid": they typed an avoid term, so the matching features are unticked. */
+export function reconcile<T extends Pick<WebsiteRequest, "features" | "mustAvoid">>(r: T, changed: "features" | "avoid"): { request: T; notes: string[] } {
+  const clash = findContradictions(r);
+  if (!clash.length) return { request: r, notes: [] };
+  const notes: string[] = [];
+  if (changed === "features") {
+    const kept = avoidTerms(r.mustAvoid).filter((t) => !clash.some((f) => FEATURE_AVOID_PATTERNS[f]!.test(t)));
+    notes.push(`Removed ${clash.join(", ")} from Must avoid because you selected ${clash.length > 1 ? "them" : "it"}.`);
+    return { request: { ...r, mustAvoid: kept.join(", ") }, notes };
+  }
+  notes.push(`Unselected ${clash.join(", ")} because Must avoid names ${clash.length > 1 ? "them" : "it"}.`);
+  return { request: { ...r, features: r.features.filter((f) => !clash.includes(f)) }, notes };
+}

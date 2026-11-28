@@ -1,10 +1,10 @@
 {
   "id": "forge-site-plan",
-  "name": "ForgeAI guided website generation",
+  "name": "ForgeAI Website Builder",
   "kind": "generator",
-  "job": "Improve existing structured website drafts from guided business requirements. Preserve custom server-side Kilo-first routing only, no Foundable AI, no silent paid fallback, no invented business facts or executing generated code.",
+  "job": "Improve the existing provider-backed generator: derive original layout from verified reference metadata and a structured brief, generate content and repair only rejected fields. Never invent business facts, quotes, or photo URLs; preserve existing provider routing and billing, no new paid web AI",
   "audience": "signed_in",
-  "appears": "Studio",
+  "appears": "Studio Website Builder",
   "model": "default",
   "tools": [],
   "knows": [],
@@ -15,14 +15,14 @@
   ],
   "examples": [
     {
-      "ask": "Bike repair shop for commuters; no prices; repair and contact pages",
-      "good": "Commuter-focused copy, requested pages and no invented prices or contacts",
+      "ask": "Northside Bike Works demo with gallery and no prices",
+      "good": "Return a checked draft with credited relevant gallery media, CTA hero first and no prices",
       "uses": [],
       "avoids": []
     },
     {
-      "ask": "Wedding photographer with muted colors, portfolio and inquiry, no testimonials",
-      "good": "Portfolio-led layout, accessible navigation, no testimonials or invented claims",
+      "ask": "Three repair steps, testimonials but no quotes supplied",
+      "good": "Match three items and resolve missing quotes at intake rather than inventing them",
       "uses": [],
       "avoids": []
     }

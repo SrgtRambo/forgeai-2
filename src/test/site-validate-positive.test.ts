@@ -77,7 +77,7 @@ describe("positive completeness checks", () => {
           // photo the brief asked for. The contact section below is also
           // copy-free on purpose — before the fix, both counted as "no copy"
           // sections and the draft failed on that alone.
-          { type: "gallery", title: "In the workshop", body: "", items: [{ title: "", text: "", price: null, imageQuery: "bicycle mechanic repairing a wheel in a workshop" }] },
+          { type: "gallery", title: "In the workshop", body: "", items: [{ title: "", text: "", price: null, imageQuery: "bicycle mechanic repairing a wheel in a workshop", image: { kind: "art", motif: "wheel", seed: 0 } }] },
         ] },
         { key: "services", label: "Services", sections: [section("services", [{ title: "Tune-up", text: "Gears and brakes.", price: null }])] },
         { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Contact", body: "", items: [], cta: null }] },

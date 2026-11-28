@@ -18,6 +18,7 @@ import { saveProject, updateProjectDraft } from "@/lib/api";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import {
   COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, findClarifications, requestToMessage, sampleWebsiteRequest, type Clarification, type WebsiteRequest,
+  reconcile,
 } from "@/lib/website-request";
 
 const STEPS = ["Business", "Goals & pages", "Style", "Review"] as const;
@@ -70,6 +71,7 @@ export function WebsiteBuilder(props: {
   const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string; provider: string } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [reconcileNote, setReconcileNote] = useState<string | null>(null);
   const [sampleNotice, setSampleNotice] = useState<string | null>(null);
   const [dismissedQuestions, setDismissedQuestions] = useState<string[]>([]);
   const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
@@ -84,7 +86,11 @@ export function WebsiteBuilder(props: {
       setDirty(true);
       if (v === true) setPlan({ ...plan, demoMode: true });
     }
-    setRequest({ ...r, [k]: v });
+    const next = { ...r, [k]: v };
+    // Resolve "include X" vs "avoid X" at once, the side just changed winning.
+    const fixed = k === "features" || k === "mustAvoid" ? reconcile(next, k === "features" ? "features" : "avoid") : null;
+    setReconcileNote(fixed?.notes.join(" ") || null);
+    setRequest(fixed ? fixed.request : next);
   };
   const fillTestAnswers = () => {
     if ((hasWebsiteAnswers(r) || plan || savedId) &&
@@ -490,6 +496,7 @@ export function WebsiteBuilder(props: {
                   </label>
                 ))}
               </div>
+              {reconcileNote && <p role="status" className="text-xs text-muted-foreground">{reconcileNote}</p>}
             </fieldset>
             <Field id="w-facts" label="Facts to use exactly (optional)" hint="Contact details, opening hours, prices or customer quotes. Only what you write here can appear on the site.">
               <Textarea id="w-facts" rows={3} maxLength={TEXT_LIMITS.facts} value={r.facts} onChange={(e) => set("facts", e.target.value)} placeholder="Open Mon–Fri 7:30–18:00. Email hello@northsidebikes.example" />

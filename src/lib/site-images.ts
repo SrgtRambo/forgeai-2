@@ -1,0 +1,61 @@
+// Typed image, attribution and licence data for generated sites.
+// A model never writes any of this: photos come from Openverse on the server,
+// and a visual "art" fallback is a site-specific SVG, never a grey tile.
+export interface PhotoImage {
+  kind: "photo";
+  source: "openverse";
+  url: string;
+  thumbUrl: string;
+  alt: string;
+  title: string;
+  creator: string;
+  creatorUrl: string | null;
+  license: string;          // e.g. "by", "by-sa", "cc0", "pdm"
+  licenseVersion: string | null;
+  licenseUrl: string | null;
+  sourceUrl: string;        // the photo's page, for the credit link
+}
+export const ART_MOTIFS = ["wheel", "waves", "grid", "rings", "peaks"] as const;
+export interface ArtImage { kind: "art"; motif: (typeof ART_MOTIFS)[number]; seed: number }
+export type PlanImage = PhotoImage | ArtImage;
+
+const httpsUrl = (v: unknown, max = 600): string | null => {
+  if (typeof v !== "string" || v.length > max) return null;
+  try { const u = new URL(v); return u.protocol === "https:" ? u.toString() : null; } catch { return null; }
+};
+const text = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, max) : "");
+
+/** Accepts only well-formed photo (https, with creator and licence) or art data; anything else is dropped. */
+export function cleanImage(raw: unknown): PlanImage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  if (o.kind === "art") {
+    const motif = ART_MOTIFS.find((m) => m === o.motif);
+    return motif ? { kind: "art", motif, seed: Number.isFinite(o.seed) ? Math.abs(Math.trunc(o.seed as number)) % 1000 : 0 } : null;
+  }
+  if (o.kind !== "photo") return null;
+  const url = httpsUrl(o.url), thumbUrl = httpsUrl(o.thumbUrl) ?? url, sourceUrl = httpsUrl(o.sourceUrl);
+  const creator = text(o.creator, 120), license = text(o.license, 20).toLowerCase();
+  if (!url || !thumbUrl || !sourceUrl || !creator || !license) return null;
+  return {
+    kind: "photo", source: "openverse", url, thumbUrl, sourceUrl, creator, license,
+    alt: text(o.alt, 160), title: text(o.title, 160), creatorUrl: httpsUrl(o.creatorUrl),
+    licenseVersion: text(o.licenseVersion, 10) || null, licenseUrl: httpsUrl(o.licenseUrl),
+  };
+}
+
+/** Licences that permit commercial use and adaptation without a share-alike duty on the site. */
+export const ALLOWED_LICENSES = ["cc0", "pdm", "by"] as const;
+
+export const creditLine = (p: PhotoImage) =>
+  `${p.title ? `“${p.title}” ` : "Photo "}by ${p.creator} · ${p.license.toUpperCase()}${p.licenseVersion ? ` ${p.licenseVersion}` : ""}`;
+
+const MOTIF_BY_WORD: Array<[RegExp, ArtImage["motif"]]> = [
+  [/bike|bicycle|wheel|cycle|repair|tire|tyre/i, "wheel"],
+  [/water|sea|surf|swim|pool|coast/i, "waves"],
+  [/mountain|hike|climb|outdoor/i, "peaks"],
+  [/cafe|food|bak|restaurant|table|menu/i, "rings"],
+];
+export const artFor = (query: string, n: number): ArtImage => ({
+  kind: "art", motif: MOTIF_BY_WORD.find(([re]) => re.test(query))?.[1] ?? ART_MOTIFS[n % ART_MOTIFS.length]!, seed: n,
+});

@@ -5,7 +5,6 @@ import {
   Code2,
   FileArchive,
   Gift,
-  Image as ImageIcon,
   LayoutGrid,
   MessageSquareText,
   PenLine,
@@ -170,11 +169,6 @@ export function Features() {
       text: "Specific, professional copy with zero banned phrases.",
     },
     {
-      icon: ImageIcon,
-      title: "Stock Imagery",
-      text: "Unsplash photos with photographer attribution, automatically matched to your business.",
-    },
-    {
       icon: ShieldCheck,
       title: "QA Tested",
       text: "Every site passes accessibility (axe-core), contrast, and overflow checks.",
@@ -196,7 +190,7 @@ export function Features() {
         <SectionHeading
           eyebrow="Features"
           title="Everything a small business site needs"
-          sub="Built-in design, copy, imagery and quality checks — no plugins, no page builder."
+          sub="Built-in design, copy and quality checks — no plugins, no page builder."
         />
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {features.map(({ icon: Icon, title, text }) => (

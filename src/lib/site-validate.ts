@@ -20,12 +20,31 @@ const PHONE = /\+?\d[\d\s().-]{7,}\d/g;
 const URL_RE = /\b(https?:\/\/|www\.)\S+/gi;
 const MONEY = /([$€£¥]\s?\d[\d,.]*|\d[\d,.]*\s?(mxn|usd|eur|gbp|pesos|dollars|euros)\b)/gi;
 
+const REQUIRES_PHOTOS = /\b(real|actual|genuine) (photos?|photography|photographs)\b|\bphotos? required\b/i;
 const digits = (s: string) => s.replace(/\D/g, "");
 
 /** Drops each sentence of a text that fails a test; keeps the rest word for word. */
 function dropSentences(text: string, bad: (sentence: string) => boolean): string {
   const parts = text.split(/(?<=[.!?])\s+/).filter(Boolean);
   return parts.filter((p) => !bad(p)).join(" ").trim();
+}
+
+/** Fail-closed check run after images are attached: a brief that requires real photos never passes on art alone.
+ *  The model cannot fix this, so it is reported, not retried. */
+export function photoRequirementIssue(plan: SitePlan, req: WebsiteRequest): string | null {
+  if (!req.features.includes("gallery") || !REQUIRES_PHOTOS.test(personText(req))) return null;
+  const items = plan.sections.filter((s) => s.type === "gallery" || s.type === "portfolio").flatMap((s) => s.items);
+  return items.some((i) => i.image?.kind === "photo") ? null : "The brief requires real photos, but no relevant photo with a licence that allows commercial use and adaptation could be loaded.";
+}
+
+const NUMBER_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+/** A heading that states a count ("three easy steps") must match the list beneath it. */
+export function countMismatch(s: PlanSection): string | null {
+  if (!s.items.length) return null;
+  const m = /\b(\d|two|three|four|five|six|seven|eight)\s+(?:[a-z-]+\s+){0,2}(steps?|services?|ways|reasons|repairs?|stages?|tips|options|plans)\b/i.exec(s.title);
+  if (!m) return null;
+  const n = NUMBER_WORDS[m[1]!.toLowerCase()] ?? Number(m[1]);
+  return n && n !== s.items.length ? `The heading "${s.title}" says ${n} but the list has ${s.items.length}; make them match.` : null;
 }
 
 export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
@@ -70,7 +89,7 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
       const items = s.items.map((i) => {
         let price = i.price;
         if (price && (noPrices || (!req.demoMode && (!sourceDigits.includes(digits(price)) || digits(price) === "")))) { price = null; counts.price++; }
-        return { title: cleanText(i.title), text: cleanText(i.text), price, imageQuery: i.imageQuery ?? null };
+        return { title: cleanText(i.title), text: cleanText(i.text), price, imageQuery: i.imageQuery ?? null, image: i.image ?? null };
         // Same rule as cleanSections in site-plan.ts: an item that carries
         // only an imageQuery is a gallery photo, not an empty item.
       }).filter((i) => i.title || i.text || i.imageQuery);
@@ -129,11 +148,22 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
     else passed.push("Opening hours section is there");
   }
   if (req.features.includes("gallery") && !all.some((s) => s.type === "gallery")) issues.push("Add a 'gallery' section for the photo gallery.");
+  // Rendered gallery: every item needs a real credited photo or intentional art, never a bare tile.
+  const galleries = all.filter((s) => s.type === "gallery" || s.type === "portfolio");
+  if (req.features.includes("gallery") && galleries.length) {
+    const items = galleries.flatMap((s) => s.items);
+    const bare = items.filter((i) => !i.image).length;
+    const photos = items.filter((i) => i.image?.kind === "photo").length;
+    if (bare) issues.push(`${bare} gallery item${bare > 1 ? "s have" : " has"} no image or visual.`);
+    else passed.push(photos ? `Gallery: ${photos} of ${items.length} items use credited photos; the rest use site-specific art` : "Gallery uses site-specific art, not photos");
+  }
   if (req.features.includes("cta") && !all.some((s) => s.type === "cta")) issues.push("Add a 'cta' band for the call to action.");
   // Every section type must be one the builder supports (variants are picked
   // downstream; the catalog check itself lives in backend/src/site/spec.js).
   if (all.some((s) => !(SECTION_TYPES as readonly string[]).includes(s.type))) issues.push("The draft uses a section type the builder does not support.");
   else passed.push("Every section type is one the builder supports");
+  for (const s of all) { const c = countMismatch(s); if (c) issues.push(c); }
+  if (!all.some(countMismatch)) passed.push("Heading numbers match their lists");
   if (all.length < 3) issues.push("The draft needs at least three sections.");
   if (req.layout === "multi" && pages.some((p) => p.sections.length === 0)) issues.push("Every page needs at least one section.");
   const short = all.filter((s) => s.type !== "cta" && !s.body && s.items.length === 0).length;
