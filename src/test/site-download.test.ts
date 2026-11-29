@@ -4,6 +4,7 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { buildFxJs } from "../../backend/src/site/build.js";
+import { fakeTestKey } from "./fake-stripe-key";
 import { createDownloadHandler, specForAvailableKit } from "../lib/site-download.server";
 import type {
   DbResult,
@@ -254,7 +255,7 @@ describe("GET /api/site/download", () => {
   it("builds the site with payments configured when the key lives in forge_site_payment_keys", async () => {
     const res = await get(
       handlerWith([projectRow()], undefined, {}, [
-        { project_id: "proj-1", stripe_secret_key: "sk_test_4eC39HqLyjWDarjtT1zdp7dc" },
+        { project_id: "proj-1", stripe_secret_key: fakeTestKey() },
       ]),
       "proj-1",
       "token-1",

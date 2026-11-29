@@ -4,6 +4,7 @@
 // Stripe key, no real network call to Stripe — the stub records the key
 // it was given and would throw on any real URL.
 import { describe, expect, it } from "vitest";
+import { fakeLiveKey, fakeTestKey } from "./fake-stripe-key";
 import {
   extractPricedItems,
   findPricedItem,
@@ -271,7 +272,7 @@ class FakeStripe implements StripeClientLike {
   };
 }
 
-const TEST_KEY = "sk_test_4eC39HqLyjWDarjtT1zdp7dc";
+const TEST_KEY = fakeTestKey();
 
 const OWNER = "owner-1";
 const PROJECT = "proj-1";
@@ -717,7 +718,7 @@ describe("payments-key handler", () => {
     expect(await set.json()).toEqual({ paymentsConfigured: true });
     expect(keyRow(d)?.stripe_secret_key).toBe(TEST_KEY);
 
-    const live = await handle(keyReq("POST", { projectId: PROJECT, key: "sk_live_4eC39HqLyjWDarjtT1zdp7dc" }));
+    const live = await handle(keyReq("POST", { projectId: PROJECT, key: fakeLiveKey() }));
     expect(live.status).toBe(400);
     expect(keyRow(d)?.stripe_secret_key).toBe(TEST_KEY);
 

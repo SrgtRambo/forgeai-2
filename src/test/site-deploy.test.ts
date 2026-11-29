@@ -3,6 +3,7 @@
 // (fetch injection). No live database, no network to api.vercel.com — the
 // stub throws on any URL outside https://api.vercel.com/.
 import { describe, expect, it } from "vitest";
+import { fakeTestKey } from "./fake-stripe-key";
 import {
   APPROVED_STAGE,
   createDeployHandler,
@@ -463,7 +464,7 @@ describe("POST /api/site/deploy", () => {
 
   it("deploys the site with payments configured when the key lives in forge_site_payment_keys", async () => {
     const { handler, vercel, db } = handlerWith({ projects: [projectRow()] });
-    db.paymentKeys.push({ project_id: "proj-1", stripe_secret_key: "sk_test_4eC39HqLyjWDarjtT1zdp7dc" });
+    db.paymentKeys.push({ project_id: "proj-1", stripe_secret_key: fakeTestKey() });
     const res = await post(handler, { projectId: "proj-1" }, "token-1");
     expect(res.status).toBe(200);
     const deploy = vercel.calls.find((c) =>
