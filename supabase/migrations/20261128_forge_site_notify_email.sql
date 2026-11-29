@@ -3,6 +3,8 @@
 -- The owner enters their address in Studio (website builder, step 4);
 -- the submit route mails them on each new submission via Foundable's
 -- own mailer (src/lib/email.server.ts). Null means notifications off.
+-- NOTE: no CHECK constraint on this column — Foundable's migration
+-- runner refuses CHECK constraints on existing tables (SQLSTATE 0A000);
+-- length/format is validated in the website instead.
 alter table public.forge_projects
-  add column if not exists notify_email text
-    check (notify_email is null or (char_length(notify_email) between 3 and 254));
+  add column if not exists notify_email text;

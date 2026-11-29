@@ -16,9 +16,11 @@
 -- the guarantee is enforced by those explicit column lists + the
 -- server-only routes, not by a column-level policy; see the design doc
 -- §2C.) Null means payments are not configured for the site.
+-- NOTE: no CHECK constraint on this column — Foundable's migration
+-- runner refuses CHECK constraints on existing tables (SQLSTATE 0A000);
+-- the key format (sk_test_…) is validated by the payments-key route.
 alter table public.forge_projects
-  add column if not exists stripe_secret_key text
-    check (stripe_secret_key is null or char_length(stripe_secret_key) <= 200);
+  add column if not exists stripe_secret_key text;
 comment on column public.forge_projects.stripe_secret_key is
   'Owner Stripe secret key (test mode, sk_test_…) for this generated site. Service-role only: never select it from browser code and never return it from any API.';
 
@@ -45,3 +47,8 @@ create index if not exists forge_site_orders_project_idx
   on public.forge_site_orders (project_id, created_at desc);
 create index if not exists forge_site_orders_session_idx
   on public.forge_site_orders (stripe_session_id);
+-- Same access pattern as forge_site_submissions: service_role only,
+-- nothing for anon/authenticated/public (Foundable gives new tables
+-- no access until granted — error 42501 without this).
+revoke all on public.forge_site_orders from anon, authenticated, public;
+grant select, insert, update, delete on public.forge_site_orders to service_role;

@@ -22,3 +22,8 @@ alter table public.forge_site_submissions enable row level security;
 -- be bypassed. Deliberately NOT private.anyone_adds.
 create index if not exists forge_site_submissions_project_idx
   on public.forge_site_submissions (project_id, created_at desc);
+-- Foundable's database gives new tables no access until granted
+-- (error 42501 without this): the server routes run as service_role,
+-- so grant it explicitly and revoke from everyone else.
+revoke all on public.forge_site_submissions from anon, authenticated, public;
+grant select, insert, update, delete on public.forge_site_submissions to service_role;
