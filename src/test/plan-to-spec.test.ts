@@ -131,4 +131,13 @@ describe("planToSpec — Northside Bike Works plan", () => {
     expect(result.errors).toEqual([]);
     expect(result.ok).toBe(true);
   });
+
+  it("carries paymentsConfigured on meta only when the owner connected a key — never the key", () => {
+    const plan = northsidePlan();
+    const { spec } = planToSpec(plan, PROJECT_ID, { paymentsConfigured: true });
+    expect((spec.meta as Record<string, unknown>).paymentsConfigured).toBe(true);
+    expect(JSON.stringify(spec)).not.toContain("sk_test_");
+    const { spec: off } = planToSpec(plan, PROJECT_ID);
+    expect((off.meta as Record<string, unknown>).paymentsConfigured).toBeUndefined();
+  });
 });

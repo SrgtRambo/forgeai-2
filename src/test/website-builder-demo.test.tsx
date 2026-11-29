@@ -25,6 +25,8 @@ vi.mock("@/lib/api", () => ({
   downloadProjectZip: vi.fn(),
   getProjectDeployState: vi.fn().mockResolvedValue({ approved: false, liveUrl: null, vercelProjectId: null }),
   getProjectNotifyState: vi.fn().mockResolvedValue({ notifyEmail: null }),
+  getProjectPaymentsState: vi.fn().mockResolvedValue({ paymentsConfigured: false }),
+  updateProjectStripeKey: vi.fn(),
   updateProjectNotifyEmail: vi.fn(),
   approveProject: vi.fn(),
   deployProject: vi.fn(),

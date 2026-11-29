@@ -45,6 +45,10 @@ export interface PlanToSpecOptions {
   /** Image ids whose bytes the caller could fetch. Any other plan photo
    *  is left out of the spec entirely (no placeholder, no dead img). */
   availableImageIds?: Set<string>;
+  /** Whether the owner connected a Stripe key for this site (design doc
+   *  §2C). Carried on spec.meta so buildSite can render real Checkout
+   *  buttons; only ever a boolean, never the key. */
+  paymentsConfigured?: boolean;
 }
 
 type Section = Record<string, unknown>;
@@ -693,6 +697,7 @@ export function planToSpec(
     siteKey: projectId,
     demoMode: plan.demoMode,
   };
+  if (options.paymentsConfigured) meta.paymentsConfigured = true;
   if (contact.email || contact.phone) {
     meta.contact = {
       ...(contact.email ? { email: contact.email } : {}),

@@ -19,8 +19,46 @@ function sectionId(content) {
 
 // A plan button: the plan's own link when real, else the page's
 // primary-action target. No destination means no button — never "#".
+//
+// Payments (design doc §2C): when the build says payments are
+// configured (ctx.paymentsConfigured === true) and the plan's price
+// parses to a one-time amount, the button starts a Stripe Checkout
+// session instead of linking anywhere — app.js wires
+// [data-forge-checkout]. When payments are explicitly NOT configured
+// (=== false) on a real keyed site, a buy-like label is an honest
+// "not set up yet" note, never a fake checkout button. When
+// paymentsConfigured is undefined (a section rendered without a
+// build, e.g. in unit tests) or there is no site key (a local-only
+// build that was never deployed), the legacy link behaviour is kept
+// so existing renders do not change.
+function parsePriceToCents(price) {
+  if (typeof price !== "string") return null;
+  const raw = price.trim();
+  if (!raw) return null;
+  if (/\/\s*(mo|month|yr|year)\b|per\s+(month|year)|monthly|annual|subscription/i.test(raw)) return null;
+  const cleaned = raw.replace(/[$€£¥\s,]/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+  const cents = Math.round(parseFloat(cleaned) * 100);
+  if (!Number.isFinite(cents) || cents < 50 || cents > 10000000) return null;
+  return cents;
+}
+
+const PURCHASE_LABEL_RE = /buy|purchase|checkout|\bpay\b|pay now|order|subscribe/i;
+function isPurchaseLabel(label) {
+  return PURCHASE_LABEL_RE.test(String(label || ""));
+}
+
 function planButton(ctx, plan) {
   if (!plan.buttonLabel) return "";
+  if (ctx.paymentsConfigured === true) {
+    const cents = parsePriceToCents(plan.price);
+    if (cents !== null) {
+      return `<button type="button" class="btn forge-checkout-btn" data-forge-checkout data-plan-name="${esc(plan.name || "")}" data-amount-cents="${cents}">${esc(plan.buttonLabel)}</button><p class="forge-checkout-message" data-checkout-message hidden></p>`;
+    }
+  }
+  if (ctx.paymentsConfigured === false && ctx.siteKey && isPurchaseLabel(plan.buttonLabel)) {
+    return `<p class="payments-off-note">Payments aren't set up yet — contact us to arrange payment.</p>`;
+  }
   const href = isRealHref(plan.buttonHref) ? plan.buttonHref : (ctx.navCta ? ctx.navCta.href : "");
   if (!href) return "";
   return `<a href="${esc(href)}" class="btn">${esc(plan.buttonLabel)}</a>`;
@@ -71,6 +109,8 @@ export const variants = {
       .plan-features li { font-family:var(--font-body); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); margin:0 0 calc(var(--space-unit) * 0.5); color:var(--ink); }
       .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
       .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+      .payments-off-note { font-family:var(--font-body); font-size:0.9rem; color:var(--ink); margin:0 0 calc(var(--space-unit) * 1.5); }
+      .forge-checkout-message { font-family:var(--font-body); font-size:0.9rem; margin:calc(var(--space-unit) * 0.75) 0 0; }
     `,
   },
   "single-plan": {
@@ -106,6 +146,8 @@ export const variants = {
       .plan-features li { font-family:var(--font-body); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); margin:0 0 calc(var(--space-unit) * 0.5); color:var(--ink); }
       .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
       .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+      .payments-off-note { font-family:var(--font-body); font-size:0.9rem; color:var(--ink); margin:0 0 calc(var(--space-unit) * 1.5); }
+      .forge-checkout-message { font-family:var(--font-body); font-size:0.9rem; margin:calc(var(--space-unit) * 0.75) 0 0; }
     `,
   },
   compare: {
@@ -161,6 +203,8 @@ export const variants = {
       .compare-card .btn { margin-top:auto; }
       .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
       .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+      .payments-off-note { font-family:var(--font-body); font-size:0.9rem; color:var(--ink); margin:0 0 calc(var(--space-unit) * 1.5); }
+      .forge-checkout-message { font-family:var(--font-body); font-size:0.9rem; margin:calc(var(--space-unit) * 0.75) 0 0; }
       @property --angle { syntax:'<angle>'; initial-value:0deg; inherits:false; }
       @keyframes compare-angle { to { --angle:360deg; } }
       @media (min-width:1024px) { .compare-card.featured { transform:scale(1.04); } }

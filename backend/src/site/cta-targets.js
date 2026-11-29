@@ -212,8 +212,10 @@ export function turnstileWidgetHtml(siteKey) {
 }
 
 // Values a form's data-form-type may carry — the submissions API only
-// accepts these two.
-export const FORM_TYPES = ["contact", "booking"];
+// accepts contact/booking; "account" is the customer sign-up/sign-in
+// forms, which app.js handles separately and never sends to the
+// submissions endpoint.
+export const FORM_TYPES = ["contact", "booking", "account"];
 
 /** Extract the window.FORGE_SITE config ({ siteKey, submitUrl }) from built HTML, if any. */
 export function extractForgeSite(html) {
@@ -231,8 +233,9 @@ export function extractForgeSite(html) {
 const DELIVERY_CLAIMS = /has been sent|has been received|booking received|message sent|we('| a)?ll be in touch|we will get back to you/i;
 
 // Button classes app.js / fx.js actually wire. Any other <button> in
-// built output has no handler and is dead.
-const WIRED_BUTTON_CLASSES = ["faq-question", "showcase-tab", "fx-carousel-btn"];
+// built output has no handler and is dead. forge-checkout-btn starts a
+// Stripe Checkout session; forge-signout-btn signs the customer out.
+const WIRED_BUTTON_CLASSES = ["faq-question", "showcase-tab", "fx-carousel-btn", "forge-checkout-btn", "forge-signout-btn"];
 
 /**
  * Dead-link audit for built output: every link must go somewhere real,

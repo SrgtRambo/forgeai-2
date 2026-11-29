@@ -22,6 +22,11 @@ export interface DownloadHandlerDeps {
   /** Public Cloudflare Turnstile site key (TURNSTILE_SITE_KEY). Absent →
    *  the built forms carry no challenge widget. */
   turnstileSiteKey?: string;
+  /** Whether the owner connected a Stripe key for this project.
+   *  Defaults to false when the caller does not know (e.g. the column
+   *  does not exist yet) — the built site then shows the honest
+   *  "payments not set up yet" state instead of a checkout button. */
+  paymentsConfigured?: boolean;
 }
 
 const json = (status: number, body: Record<string, unknown>) =>
@@ -62,7 +67,7 @@ export async function buildSiteFilesForPlan(
   plan: SitePlan,
   projectId: string,
   fetchPhoto: (url: string) => Promise<Uint8Array | null>,
-  options: { turnstileSiteKey?: string } = {},
+  options: { turnstileSiteKey?: string; paymentsConfigured?: boolean } = {},
 ): Promise<Record<string, string | Uint8Array | Buffer>> {
   const wanted = collectPlanImages(plan);
   const buffers = new Map<string, Uint8Array>();
@@ -74,6 +79,7 @@ export async function buildSiteFilesForPlan(
   );
   const { spec: convertedSpec, images } = planToSpec(plan, projectId, {
     availableImageIds: new Set(buffers.keys()),
+    ...(options.paymentsConfigured ? { paymentsConfigured: true } : {}),
   });
   const spec = specForAvailableKit(convertedSpec, buildFxJs(convertedSpec));
   const buildImages: BuildImage[] = images.map((img) => ({
@@ -85,6 +91,7 @@ export async function buildSiteFilesForPlan(
   }));
   const { files } = await buildSite(spec, buildImages, {
     siteKey: projectId,
+    ...(options.paymentsConfigured ? { paymentsConfigured: true } : {}),
     ...(options.turnstileSiteKey ? { turnstileSiteKey: options.turnstileSiteKey } : {}),
   });
   return files;
@@ -129,14 +136,43 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
     if (!projectId) return json(400, { error: "Add the project to download." });
 
     // Unknown project and not-the-owner answer identically: 404.
-    const { data, error } = await deps.db
+    // The full select names stripe_secret_key (migration
+    // supabase/migrations/20261128_forge_site_customer_payments.sql);
+    // until it is applied the full select fails, so fall back to the
+    // columns that already exist and treat payments as not configured.
+    // The key itself is never returned — only whether one is set, so
+    // the built site knows to render real Checkout buttons or the
+    // honest "not set up yet" note.
+    type ProjectRow = {
+      id: string;
+      user_id: string;
+      name: string;
+      plan: unknown;
+      stripe_secret_key?: string | null;
+    };
+    let row: ProjectRow | null = null;
+    const full = await deps.db
       .from("forge_projects")
-      .select("id, user_id, name, plan")
+      .select("id, user_id, name, plan, stripe_secret_key")
       .eq("id", projectId)
       .maybeSingle();
-    if (error || !data) return json(404, { error: "That project could not be found." });
-    const row = data as { id: string; user_id: string; name: string; plan: unknown };
+    if (!full.error && full.data) {
+      row = full.data as ProjectRow;
+    } else if (full.error) {
+      const base = await deps.db
+        .from("forge_projects")
+        .select("id, user_id, name, plan")
+        .eq("id", projectId)
+        .maybeSingle();
+      if (base.error) {
+        return json(503, { error: "The project could not be loaded right now. Try again shortly." });
+      }
+      row = (base.data as ProjectRow | null) ?? null;
+    }
+    if (!row) return json(404, { error: "That project could not be found." });
     if (row.user_id !== userId) return json(404, { error: "That project could not be found." });
+    const paymentsConfigured =
+      typeof row.stripe_secret_key === "string" && row.stripe_secret_key.trim().length > 0;
 
     const plan = cleanPlan(row.plan);
     if (!plan) {
@@ -150,6 +186,7 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
     try {
       files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto, {
         turnstileSiteKey: deps.turnstileSiteKey,
+        paymentsConfigured,
       });
     } catch {
       return json(503, { error: "The download could not be built right now. Try again shortly." });

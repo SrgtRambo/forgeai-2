@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { InboxList } from "@/components/studio/inbox";
-import { getProject, getProjectDeployState, getProjectNotifyState, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
+import { getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
 
 export const Route = createFileRoute("/_authenticated/inbox/$projectId")({
   head: () => ({
@@ -27,6 +27,7 @@ export function InboxPage({ projectId }: { projectId: string }) {
   const [liveUrl, setLiveUrl] = useState<string | null>(null);
   const [notifyEmail, setNotifyEmail] = useState<string | null>(null);
   const [notifyLoaded, setNotifyLoaded] = useState(false);
+  const [paymentsConfigured, setPaymentsConfigured] = useState<boolean | null>(null);
   const [submissions, setSubmissions] = useState<InboxSubmission[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [markError, setMarkError] = useState<string | null>(null);
@@ -38,7 +39,7 @@ export function InboxPage({ projectId }: { projectId: string }) {
         // getProject goes through the browser client (RLS): a project that
         // is not yours comes back null, which is the friendly not-owner
         // error below — never a crash, and never another owner's name.
-        const [project, inbox, deployState, notifyState] = await Promise.all([getProject(projectId), listInbox(projectId), getProjectDeployState(projectId), getProjectNotifyState(projectId)]);
+        const [project, inbox, deployState, notifyState, paymentsState] = await Promise.all([getProject(projectId), listInbox(projectId), getProjectDeployState(projectId), getProjectNotifyState(projectId), getProjectPaymentsState(projectId)]);
         if (cancelled) return;
         if (!project) {
           setError("This project could not be found, or it belongs to someone else.");
@@ -48,6 +49,7 @@ export function InboxPage({ projectId }: { projectId: string }) {
         setLiveUrl(deployState.liveUrl);
         setNotifyEmail(notifyState.notifyEmail);
         setNotifyLoaded(true);
+        setPaymentsConfigured(paymentsState.paymentsConfigured);
         setSubmissions(inbox);
       } catch (e) {
         if (cancelled) return;
@@ -86,6 +88,13 @@ export function InboxPage({ projectId }: { projectId: string }) {
           {notifyEmail
             ? `Email notifications on — new submissions are emailed to ${notifyEmail}.`
             : "Email notifications off — add a notification email in the website builder to get emailed about new submissions."}
+        </p>
+      )}
+      {paymentsConfigured !== null && (
+        <p className="mt-2 text-sm text-muted-foreground" role="status">
+          {paymentsConfigured
+            ? "Stripe payments on (test mode) — visitors can pay through Checkout on this site."
+            : "Stripe payments not configured — add a Stripe test key in the website builder to take payments."}
         </p>
       )}
 

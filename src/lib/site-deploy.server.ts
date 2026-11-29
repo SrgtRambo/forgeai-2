@@ -203,11 +203,12 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
       stage: string;
       vercel_project_id?: string | null;
       live_url?: string | null;
+      stripe_secret_key?: string | null;
     };
     let row: ProjectRow | null = null;
     const full = await deps.db
       .from("forge_projects")
-      .select("id, user_id, name, plan, stage, vercel_project_id, live_url")
+      .select("id, user_id, name, plan, stage, vercel_project_id, live_url, stripe_secret_key")
       .eq("id", projectId)
       .maybeSingle();
     if (!full.error && full.data) {
@@ -242,6 +243,8 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
     try {
       files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto, {
         turnstileSiteKey: deps.turnstileSiteKey,
+        paymentsConfigured:
+          typeof row.stripe_secret_key === "string" && row.stripe_secret_key.trim().length > 0,
       });
     } catch {
       return json(503, { error: "The site could not be built right now. Try again shortly." });

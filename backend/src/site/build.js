@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { rootVariables } from "./design/tokens.js";
 import { contrastRatio } from "./design/palette.js";
 import { SECTION_MODULES } from "./sections/index.js";
+import { accountCss, accountHtml } from "./account.js";
 import { isValidFontPairing } from "./design/fonts.js";
 import {
   auditBuiltFiles,
@@ -50,6 +51,11 @@ const ASSET_IMAGE_DIR = "assets/images";
 // A key is the saved forge_projects.id; the endpoint is Forge AI's own
 // API, so a generated site needs no per-site backend of its own.
 export const DEFAULT_SUBMIT_URL = "https://forgeai.foundable.app/api/site/submit";
+
+// Default Stripe Checkout endpoint for generated sites with a site key.
+// The owner's key decides whether checkout works; without one the
+// route answers 503 "Payments are not set up yet." (design doc §2C).
+export const DEFAULT_CHECKOUT_URL = "https://forgeai.foundable.app/api/site/checkout";
 
 function esc(s) {
   return String(s ?? "").replace(
@@ -190,6 +196,12 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
         // (see turnstileWidgetHtml) — only when the forms actually deliver
         // (a site key exists). A local-only form never shows a challenge.
         turnstileSiteKey: siteCtx.siteKey ? siteCtx.turnstileSiteKey || "" : "",
+        // Payments (design doc §2C): whether the owner connected a
+        // Stripe key for this site. The pricing sections read this to
+        // decide between a real Checkout button and the honest
+        // "not set up yet" note; the key itself never ships here.
+        paymentsConfigured: siteCtx.paymentsConfigured === true,
+        checkoutUrl: siteCtx.checkoutUrl || "",
       };
       const rendered = variant.render(ctx);
       if (!rendered) return "";
@@ -226,13 +238,19 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
   // Submissions config: only when the site has a key — the inline script
   // runs before the deferred app.js, so the handler can read it.
   const forgeSiteScript = siteCtx.siteKey
-    ? `<script>window.FORGE_SITE = ${JSON.stringify({ siteKey: siteCtx.siteKey, submitUrl: siteCtx.submitUrl, ...(siteCtx.turnstileSiteKey ? { turnstileSiteKey: siteCtx.turnstileSiteKey } : {}) }).replace(/</g, "\\u003c")};</script>`
+    ? `<script>window.FORGE_SITE = ${JSON.stringify({ siteKey: siteCtx.siteKey, submitUrl: siteCtx.submitUrl, ...(siteCtx.turnstileSiteKey ? { turnstileSiteKey: siteCtx.turnstileSiteKey } : {}), paymentsConfigured: siteCtx.paymentsConfigured === true, checkoutUrl: siteCtx.checkoutUrl }).replace(/</g, "\\u003c")};</script>`
     : "";
   const scripts = (forgeSiteScript ? forgeSiteScript + "\n" : "") + (fxEnabled(spec)
     ? `<script>window.FORGE_EFFECTS = ${JSON.stringify({ smooth: true, skew: spec.design.motion === "expressive" })};</script>\n<script defer src="js/vendor/gsap.min.js"></script>\n<script defer src="js/vendor/ScrollTrigger.min.js"></script>\n<script defer src="js/vendor/lenis.min.js"></script>\n<script defer src="js/fx.js"></script>\n<script defer src="js/app.js"></script>`
     : `<script defer src="js/app.js"></script>`);
 
-  return [head, dedupedBody, scripts, `</main>`, `</body>`, `</html>`].join("\n");
+  // Customer account UI (design doc §2C): sign-up / sign-in forms plus
+  // "My bookings", on every page of a site with a key — a visitor can
+  // reach their account from anywhere. Key-less builds stay exactly as
+  // they were: no account section, no auth JS surface.
+  const accountSection = siteCtx.siteKey ? accountHtml() : "";
+
+  return [head, dedupedBody, accountSection, scripts, `</main>`, `</body>`, `</html>`].join("\n");
 }
 
 /**
@@ -734,6 +752,10 @@ function buildJs(spec) {
   }
 
   document.querySelectorAll('form').forEach((form) => {
+    // Account forms (data-form-type="account") are not submissions:
+    // the customer-auth block below handles them, never the
+    // submissions endpoint.
+    if (form.getAttribute('data-form-type') === 'account') return;
     const messageEl = document.getElementById(form.id + '-message');
     const successEl = document.getElementById(form.id + '-success');
     const successMessage = successEl ? successEl.textContent : 'Thanks!';
@@ -1112,6 +1134,216 @@ function buildJs(spec) {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     document.documentElement.style.setProperty('--space-unit', '1rem');
   }
+
+  // Customer accounts + Stripe payments (design doc §2C). Only when
+  // the site has a key (window.FORGE_SITE): signed-out is the honest
+  // default, the token lives in localStorage under a per-site key and
+  // is sent as Authorization: Bearer to the protected Forge routes
+  // only — never to any other origin, never logged.
+  if (forgeSite && forgeSite.siteKey && typeof fetch === 'function') {
+    var forgeApiBase = String(forgeSite.submitUrl || '').split('/api/site/submit')[0];
+    var forgeTokenKey = 'forge_customer_token_' + forgeSite.siteKey;
+    var forgeEmailKey = 'forge_customer_email_' + forgeSite.siteKey;
+    var forgeReadToken = function () { try { return window.localStorage.getItem(forgeTokenKey) || ''; } catch (e) { return ''; } };
+    var forgeSaveSession = function (token, email) {
+      try { window.localStorage.setItem(forgeTokenKey, token); window.localStorage.setItem(forgeEmailKey, email || ''); } catch (e) {}
+    };
+    var forgeClearSession = function () {
+      try { window.localStorage.removeItem(forgeTokenKey); window.localStorage.removeItem(forgeEmailKey); } catch (e) {}
+    };
+    var forgeShowSignedIn = function (email) {
+      document.querySelectorAll('[data-forge-signed-out]').forEach(function (el) { el.hidden = true; });
+      document.querySelectorAll('[data-forge-signed-in]').forEach(function (el) { el.hidden = false; });
+      document.querySelectorAll('[data-forge-customer-email]').forEach(function (el) { el.textContent = email || ''; });
+    };
+    var forgeShowSignedOut = function () {
+      document.querySelectorAll('[data-forge-signed-out]').forEach(function (el) { el.hidden = false; });
+      document.querySelectorAll('[data-forge-signed-in]').forEach(function (el) { el.hidden = true; });
+      document.querySelectorAll('[data-forge-my-bookings]').forEach(function (el) { el.textContent = ''; });
+    };
+    var forgeRenderBookings = function (container, submissions) {
+      if (!container) return;
+      if (!submissions || !submissions.length) {
+        container.textContent = 'You have no bookings yet.';
+        return;
+      }
+      var html = '<ul>' + submissions.map(function (s) {
+        var when = [s.bookingDate, s.bookingTime].filter(Boolean).join(' ');
+        var label = s.type === 'booking' ? 'Booking' : 'Message';
+        var text = s.message || '';
+        var safe = String(label + (when ? ' — ' + when : '') + ': ' + text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        return '<li>' + safe + '</li>';
+      }).join('') + '</ul>';
+      container.innerHTML = html;
+    };
+    var forgeLoadBookings = function () {
+      var token = forgeReadToken();
+      if (!token) { forgeShowSignedOut(); return; }
+      fetch(forgeApiBase + '/api/site/auth/my-submissions?siteKey=' + encodeURIComponent(forgeSite.siteKey), {
+        headers: { 'Authorization': 'Bearer ' + token }
+      }).then(function (response) {
+        if (response.status === 401) { forgeClearSession(); forgeShowSignedOut(); return null; }
+        if (!response.ok) return null;
+        return response.json();
+      }).then(function (body) {
+        if (!body) return;
+        var email = '';
+        try { email = window.localStorage.getItem(forgeEmailKey) || ''; } catch (e) {}
+        forgeShowSignedIn(email);
+        document.querySelectorAll('[data-forge-my-bookings]').forEach(function (el) {
+          forgeRenderBookings(el, body.submissions || []);
+        });
+      }).catch(function () { forgeShowSignedOut(); });
+    };
+    var forgeAuthSubmit = function (form, path, messageEl, successEl, onAuthed) {
+      var fields = {};
+      form.querySelectorAll('input').forEach(function (field) { if (field.name) fields[field.name] = field.value; });
+      var email = String(fields.email || '').trim();
+      var password = String(fields.password || '');
+      if (!email || password.length < 8) {
+        if (messageEl) messageEl.textContent = 'Add a valid email and a password of at least 8 characters.';
+        return;
+      }
+      if (messageEl) messageEl.textContent = '';
+      fetch(forgeApiBase + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ siteKey: forgeSite.siteKey, email: email, password: password })
+      }).then(function (response) {
+        return response.json().then(function (body) { return { status: response.status, body: body }; });
+      }).then(function (result) {
+        if (result.status === 201 || result.status === 200) {
+          if (result.body && result.body.accessToken) {
+            forgeSaveSession(result.body.accessToken, email);
+            if (successEl) { successEl.hidden = false; successEl.textContent = 'You are signed in.'; }
+            form.reset();
+            onAuthed(email);
+            return;
+          }
+          // Signup answers 201 without a token: sign in with the same
+          // credentials so the customer lands signed in.
+          if (result.status === 201) {
+            fetch(forgeApiBase + '/api/site/auth/login', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ siteKey: forgeSite.siteKey, email: email, password: password })
+            }).then(function (loginResponse) {
+              return loginResponse.json().then(function (loginBody) { return { status: loginResponse.status, body: loginBody }; });
+            }).then(function (loginResult) {
+              if (loginResult.status === 200 && loginResult.body && loginResult.body.accessToken) {
+                forgeSaveSession(loginResult.body.accessToken, email);
+                if (successEl) { successEl.hidden = false; successEl.textContent = 'Account created — you are signed in.'; }
+                form.reset();
+                onAuthed(email);
+              } else if (messageEl) {
+                messageEl.textContent = 'Account created — please sign in below.';
+              }
+            }).catch(function () {
+              if (messageEl) messageEl.textContent = 'Account created — please sign in below.';
+            });
+            return;
+          }
+        }
+        if (messageEl) {
+          messageEl.textContent = (result.body && result.body.error) ||
+            (result.status === 401 ? 'That email or password was not recognised for this site.' : 'Sorry — that did not work. Try again.');
+        }
+      }).catch(function () {
+        if (messageEl) messageEl.textContent = 'Sorry — that could not be sent. Try again.';
+      });
+    };
+    var forgeSignupForm = document.getElementById('forge-signup-form');
+    if (forgeSignupForm) {
+      forgeSignupForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        forgeAuthSubmit(forgeSignupForm, '/api/site/auth/signup',
+          document.getElementById('forge-signup-form-message'),
+          document.getElementById('forge-signup-form-success'),
+          function () { forgeLoadBookings(); });
+      });
+    }
+    var forgeLoginForm = document.getElementById('forge-login-form');
+    if (forgeLoginForm) {
+      forgeLoginForm.addEventListener('submit', function (event) {
+        event.preventDefault();
+        forgeAuthSubmit(forgeLoginForm, '/api/site/auth/login',
+          document.getElementById('forge-login-form-message'),
+          document.getElementById('forge-login-form-success'),
+          function () { forgeLoadBookings(); });
+      });
+    }
+    document.querySelectorAll('[data-forge-signout]').forEach(function (button) {
+      button.addEventListener('click', function () { forgeClearSession(); forgeShowSignedOut(); });
+    });
+    // A stored token is only trusted after the server verifies it for
+    // this site: forgeLoadBookings signs out on any 401.
+    forgeLoadBookings();
+
+    // Stripe Checkout: a pricing button with [data-forge-checkout]
+    // starts a real Checkout Session with the owner's key and redirects
+    // to Stripe. Without a configured key the route answers 503 and the
+    // button says so honestly — it never pretends to check out.
+    document.querySelectorAll('[data-forge-checkout]').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var messageEl = button.parentElement ? button.parentElement.querySelector('[data-checkout-message]') : null;
+        var setMessage = function (text) {
+          if (messageEl) { messageEl.hidden = false; messageEl.textContent = text; }
+        };
+        var planName = button.getAttribute('data-plan-name') || '';
+        var amountCents = parseInt(button.getAttribute('data-amount-cents') || '0', 10);
+        if (!planName || !amountCents) { setMessage('Sorry — that price is not available right now.'); return; }
+        button.disabled = true;
+        setMessage('Starting checkout…');
+        var here = window.location.origin + window.location.pathname;
+        var forgeCheckoutHeaders = { 'Content-Type': 'application/json' };
+        var forgeCustomerToken = forgeReadToken();
+        if (forgeCustomerToken) forgeCheckoutHeaders['Authorization'] = 'Bearer ' + forgeCustomerToken;
+        fetch(forgeSite.checkoutUrl, {
+          method: 'POST',
+          headers: forgeCheckoutHeaders,
+          body: JSON.stringify({
+            siteKey: forgeSite.siteKey,
+            planName: planName,
+            amountCents: amountCents,
+            successUrl: here + '?payment=success&session_id={CHECKOUT_SESSION_ID}',
+            cancelUrl: here + '?payment=cancelled'
+          })
+        }).then(function (response) {
+          return response.json().then(function (body) { return { status: response.status, body: body }; });
+        }).then(function (result) {
+          if (result.status === 200 && result.body && result.body.url) {
+            window.location.href = result.body.url;
+            return;
+          }
+          button.disabled = false;
+          setMessage((result.body && result.body.error) || 'Sorry — checkout could not be started. Try again.');
+        }).catch(function () {
+          button.disabled = false;
+          setMessage('Sorry — checkout could not be started. Try again.');
+        });
+      });
+    });
+    // Returning from Stripe: confirm the session server-side, honestly.
+    try {
+      var forgeParams = new URLSearchParams(window.location.search);
+      var forgeSessionId = forgeParams.get('session_id') || '';
+      if (forgeParams.get('payment') === 'success' && forgeSessionId) {
+        var forgeStatusEl = document.querySelector('[data-checkout-message]');
+        fetch(forgeSite.checkoutUrl + '/' + encodeURIComponent(forgeSessionId)).then(function (response) {
+          return response.json().then(function (body) { return { status: response.status, body: body }; });
+        }).then(function (result) {
+          if (!forgeStatusEl) return;
+          if (result.status === 200 && result.body && result.body.paymentStatus === 'paid') {
+            forgeStatusEl.hidden = false;
+            forgeStatusEl.textContent = 'Payment received — thank you!';
+          } else if (result.status === 200) {
+            forgeStatusEl.hidden = false;
+            forgeStatusEl.textContent = 'Your payment has not been confirmed yet — check back shortly.';
+          }
+        }).catch(function () {});
+      }
+    } catch (e) {}
+  }
 })();
 `;
 }
@@ -1219,12 +1451,20 @@ export async function buildSite(spec, images = [], options = {}) {
   const siteKey = String(options.siteKey || spec.meta?.siteKey || "").trim();
   const submitUrl = options.submitUrl || DEFAULT_SUBMIT_URL;
   const turnstileSiteKey = String(options.turnstileSiteKey || "").trim();
+  // Payments (design doc §2C): options win, then the converted spec's
+  // meta (planToSpec carries it when the download/deploy route knows
+  // the owner connected a key). Never a key — only a boolean.
+  const paymentsConfigured =
+    options.paymentsConfigured === true || spec.meta?.paymentsConfigured === true;
+  const checkoutUrl = options.checkoutUrl || DEFAULT_CHECKOUT_URL;
   const siteCtx = {
     contact: collectContact(spec),
     formEndpoint: spec.meta?.formEndpoint || "",
     siteKey,
     submitUrl,
     turnstileSiteKey,
+    paymentsConfigured,
+    checkoutUrl,
   };
 
   // Collect used section type/variant pairs for CSS deduplication.
@@ -1243,7 +1483,7 @@ export async function buildSite(spec, images = [], options = {}) {
   }
 
   // CSS.
-  files["css/site.css"] = buildCss(spec, usedSections);
+  files["css/site.css"] = buildCss(spec, usedSections) + (siteKey ? `\n${accountCss}` : "");
 
   // JS.
   files["js/app.js"] = buildJs(spec);

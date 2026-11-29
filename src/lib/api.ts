@@ -234,6 +234,38 @@ export async function updateProjectNotifyEmail(projectId: string, email: string 
   if (error) throw new Error(error.message);
 }
 
+// ── Per-site Stripe payments (design doc §2C) ──
+// The owner's Stripe test key is set and removed through the server
+// route (service role); the browser never sees the key — the route
+// answers only { paymentsConfigured: boolean }, and no select on
+// forge_projects in this file names the key column.
+export interface ProjectPaymentsState {
+  paymentsConfigured: boolean;
+}
+
+export async function getProjectPaymentsState(projectId: string): Promise<ProjectPaymentsState> {
+  const res = await fetch(`/api/site/payments-key?projectId=${encodeURIComponent(projectId)}`, {
+    headers: { authorization: `Bearer ${await inboxToken()}` },
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not load the payments state."));
+  return { paymentsConfigured: (body as { paymentsConfigured?: unknown }).paymentsConfigured === true };
+}
+
+export async function updateProjectStripeKey(
+  projectId: string,
+  key: string | null,
+): Promise<ProjectPaymentsState> {
+  const res = await fetch("/api/site/payments-key", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
+    body: JSON.stringify(key ? { projectId, key } : { projectId, remove: true }),
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not save the Stripe key."));
+  return { paymentsConfigured: (body as { paymentsConfigured?: unknown }).paymentsConfigured === true };
+}
+
 export async function deployProject(projectId: string): Promise<{ url: string; projectName: string }> {
   const res = await fetch("/api/site/deploy", {
     method: "POST",

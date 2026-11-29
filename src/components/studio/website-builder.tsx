@@ -15,7 +15,7 @@ import { SitePreview } from "@/components/site-preview";
 import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
 import { savePreviewDraft } from "@/lib/preview-draft";
 import { backend } from "@/lib/backend";
-import { approveProject, deployProject, downloadProjectZip, getProjectDeployState, getProjectNotifyState, saveProject, updateProjectDraft, updateProjectNotifyEmail } from "@/lib/api";
+import { approveProject, deployProject, downloadProjectZip, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, saveProject, updateProjectDraft, updateProjectNotifyEmail, updateProjectStripeKey } from "@/lib/api";
 import { isValidEmailAddress } from "@/lib/site-submissions";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import {
@@ -90,6 +90,13 @@ export function WebsiteBuilder(props: {
   const [notifyEmailError, setNotifyEmailError] = useState<string | null>(null);
   const [savingNotifyEmail, setSavingNotifyEmail] = useState(false);
 
+  // Per-site Stripe payments (design doc §2C): the owner's own test key,
+  // stored server-side and never shown again. Blank means payments off.
+  const [stripeKey, setStripeKey] = useState("");
+  const [paymentsConfigured, setPaymentsConfigured] = useState(false);
+  const [stripeKeyError, setStripeKeyError] = useState<string | null>(null);
+  const [savingStripeKey, setSavingStripeKey] = useState(false);
+
   useEffect(() => {
     if (!savedId) {
       setApproved(false);
@@ -97,6 +104,8 @@ export function WebsiteBuilder(props: {
       setDeployStateLoaded(true);
       setNotifyEmail("");
       setNotifyEmailSaved(null);
+      setStripeKey("");
+      setPaymentsConfigured(false);
       return;
     }
     let cancelled = false;
@@ -117,6 +126,14 @@ export function WebsiteBuilder(props: {
         if (cancelled) return;
         setNotifyEmail(s.notifyEmail ?? "");
         setNotifyEmailSaved(s.notifyEmail ?? null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+      });
+    getProjectPaymentsState(savedId)
+      .then((s) => {
+        if (cancelled) return;
+        setPaymentsConfigured(s.paymentsConfigured);
       })
       .catch(() => {
         if (cancelled) return;
@@ -393,6 +410,31 @@ export function WebsiteBuilder(props: {
     }
   };
 
+  // Per-site Stripe payments (design doc §2C): save the owner's own
+  // TEST secret key (sk_test_…). The key is stored server-side and
+  // never shown again — the field is cleared on save, and removing the
+  // key turns payments off. Test mode only: no real money moves.
+  const saveStripeKey = async () => {
+    if (!savedId) return;
+    const trimmed = stripeKey.trim();
+    if (trimmed && !trimmed.startsWith("sk_test_")) {
+      setStripeKeyError("Use a Stripe test key — it starts with sk_test_. Live keys are not accepted yet.");
+      return;
+    }
+    setStripeKeyError(null);
+    setSavingStripeKey(true);
+    try {
+      const s = await updateProjectStripeKey(savedId, trimmed || null);
+      setPaymentsConfigured(s.paymentsConfigured);
+      setStripeKey("");
+      toast.success(trimmed ? "Stripe test key saved — pricing buttons on the site now open Checkout." : "Stripe payments turned off.");
+    } catch (e) {
+      setStripeKeyError("Could not save that key: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setSavingStripeKey(false);
+    }
+  };
+
   async function save() {
     if (!plan) return;
     setSaving(true);
@@ -557,6 +599,51 @@ export function WebsiteBuilder(props: {
               <Button variant="outline" size="sm" onClick={() => void saveNotifyEmail()} disabled={savingNotifyEmail || notifyEmail.trim() === (notifyEmailSaved ?? "")}>
                 {savingNotifyEmail ? "Saving…" : "Save email"}
               </Button>
+            </div>
+          </div>
+        )}
+
+        {savedId && (
+          <div className="mt-6 rounded-xl border border-border bg-card/60 p-4">
+            <h3 className="text-sm font-semibold">Stripe payments (test mode)</h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Take payments on this site with your own Stripe account. Paste a test secret key
+              (sk_test_…) — test mode only for now, so no real money moves. The key is stored
+              server-side and never shown again; download or deploy again after saving so the
+              site&apos;s pricing buttons open Checkout. Remove the key to turn payments off.
+            </p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-start">
+              <div className="flex-1">
+                <Label htmlFor="stripe-key" className="sr-only">Stripe test secret key</Label>
+                <Input
+                  id="stripe-key"
+                  type="password"
+                  placeholder="sk_test_…"
+                  autoComplete="off"
+                  value={stripeKey}
+                  onChange={(e) => { setStripeKey(e.target.value); setStripeKeyError(null); }}
+                  aria-label="Stripe test secret key"
+                />
+                {stripeKeyError && (
+                  <p className="mt-1 text-xs text-destructive" role="alert">{stripeKeyError}</p>
+                )}
+                {!stripeKeyError && paymentsConfigured && (
+                  <p className="mt-1 text-xs text-muted-foreground" role="status">Payments on (test mode) — pricing buttons on the site open Stripe Checkout.</p>
+                )}
+                {!stripeKeyError && !paymentsConfigured && (
+                  <p className="mt-1 text-xs text-muted-foreground">Payments off — pricing buttons show that payments aren&apos;t set up yet.</p>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={() => void saveStripeKey()} disabled={savingStripeKey || (!stripeKey.trim() && !paymentsConfigured)}>
+                  {savingStripeKey ? "Saving…" : "Save key"}
+                </Button>
+                {paymentsConfigured && (
+                  <Button variant="outline" size="sm" onClick={() => void saveStripeKey()} disabled={savingStripeKey || !!stripeKey.trim()}>
+                    Remove key
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
         )}

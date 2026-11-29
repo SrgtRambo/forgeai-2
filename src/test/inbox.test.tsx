@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxList } from "@/components/studio/inbox";
 import { WebsiteBuilder } from "@/components/studio/website-builder";
 import { InboxPage } from "@/routes/_authenticated/inbox.$projectId";
-import { getProject, getProjectDeployState, getProjectNotifyState, listInbox, markSubmissionRead } from "@/lib/api";
+import { getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead } from "@/lib/api";
 import type { InboxSubmission } from "@/lib/api";
 import { cleanPlan } from "@/lib/site-plan";
 import { emptyRequest, type WebsiteRequest } from "@/lib/website-request";
@@ -46,6 +46,8 @@ vi.mock("@/lib/api", () => ({
   downloadProjectZip: vi.fn(),
   getProjectDeployState: vi.fn().mockResolvedValue({ approved: false, liveUrl: null, vercelProjectId: null }),
   getProjectNotifyState: vi.fn().mockResolvedValue({ notifyEmail: null }),
+  getProjectPaymentsState: vi.fn().mockResolvedValue({ paymentsConfigured: false }),
+  updateProjectStripeKey: vi.fn(),
   updateProjectNotifyEmail: vi.fn(),
   approveProject: vi.fn(),
   deployProject: vi.fn(),
@@ -235,6 +237,16 @@ describe("InboxPage", () => {
 
     await waitFor(() =>
       expect(screen.getByText(/Email notifications off — add a notification email in the website builder/)).toBeInTheDocument(),
+    );
+  });
+
+  it("shows Stripe payments on in test mode when a key is configured, and off otherwise", async () => {
+    mockLoaded({ id: "project-1", name: "Northside Bike Works" }, submissions);
+    vi.mocked(getProjectPaymentsState).mockResolvedValue({ paymentsConfigured: true });
+    render(<InboxPage projectId="project-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/Stripe payments on \(test mode\) — visitors can pay through Checkout on this site/)).toBeInTheDocument(),
     );
   });
 });

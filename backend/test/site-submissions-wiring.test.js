@@ -163,12 +163,14 @@ test("site-submissions: keyed build emits FORGE_SITE, typed forms and honeypot",
   const html = files["index.html"];
   assert.ok(
     html.includes(
-      `window.FORGE_SITE = {"siteKey":"${SITE_KEY}","submitUrl":"${DEFAULT_SUBMIT_URL}"}`,
+      `window.FORGE_SITE = {"siteKey":"${SITE_KEY}","submitUrl":"${DEFAULT_SUBMIT_URL}","paymentsConfigured":false,"checkoutUrl":"https://forgeai.foundable.app/api/site/checkout"}`,
     ),
-    "FORGE_SITE emitted with the key and the default submit URL",
+    "FORGE_SITE emitted with the key, the default submit URL, and the payments wiring",
   );
   const forms = parseForms(html);
-  assert.equal(forms.length, 1, "one form on the page");
+  assert.equal(forms.length, 3, "one submission form + signup + login on the page");
+  assert.equal(forms.filter((f) => f.formType === "contact").length, 1);
+  assert.equal(forms.filter((f) => f.formType === "account").length, 2, "account forms ship with a key");
   assert.equal(forms[0].formType, "contact");
   assert.equal(forms[0].siteKey, SITE_KEY);
   assert.equal(forms[0].honeypot, true, "honeypot field present");
@@ -187,8 +189,14 @@ test("site-submissions: keyed booking build types both forms", async () => {
   const { files } = await buildSite(spec, spec.images, { siteKey: SITE_KEY });
   const html = files["index.html"];
   const forms = parseForms(html);
-  assert.equal(forms.length, 2, "contact + booking forms");
-  const byType = Object.fromEntries(forms.map((f) => [f.formType, f]));
+  assert.equal(forms.length, 4, "contact + booking forms + signup + login");
+  const byType = Object.fromEntries(
+    forms.filter((f) => f.formType !== "account").map((f) => [f.formType, f]),
+  );
+  assert.deepEqual(
+    forms.filter((f) => f.formType === "account").map((f) => f.id),
+    ["forge-signup-form", "forge-login-form"],
+  );
   assert.equal(byType.contact.siteKey, SITE_KEY);
   assert.equal(byType.booking.siteKey, SITE_KEY);
   assert.equal(byType.contact.honeypot, true);

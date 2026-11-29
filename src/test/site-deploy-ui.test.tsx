@@ -48,6 +48,8 @@ vi.mock("@/lib/api", () => ({
   downloadProjectZip: vi.fn(),
   getProjectDeployState: vi.fn(),
   getProjectNotifyState: vi.fn().mockResolvedValue({ notifyEmail: null }),
+  getProjectPaymentsState: vi.fn().mockResolvedValue({ paymentsConfigured: false }),
+  updateProjectStripeKey: vi.fn(),
   updateProjectNotifyEmail: vi.fn(),
   approveProject: vi.fn(),
   deployProject: vi.fn(),
@@ -106,6 +108,16 @@ afterEach(() => {
 });
 
 describe("WebsiteBuilder Approve & deploy", () => {
+  it("shows the Stripe payments field in test mode and reports payments off", async () => {
+    renderBuilder("saved-project");
+
+    await waitFor(() =>
+      expect(screen.getByText(/Payments off — pricing buttons show that payments aren/)).toBeInTheDocument(),
+    );
+    expect(screen.getByLabelText("Stripe test secret key")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save key" })).toBeInTheDocument();
+  });
+
   it("disables Deploy before approval and explains why", async () => {
     renderBuilder("saved-project");
 
