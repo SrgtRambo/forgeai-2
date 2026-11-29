@@ -14,7 +14,9 @@ export interface CheckResult {
 }
 
 const CLAIMS = /\b(award[- ]winning|number one|#1|no\.? ?1|best in (town|the city|the area|class)|world[- ]class|5[- ]star|five[- ]star|guarantee[ds]?|certified|licensed|insured|trusted by \d|\d+\+? (years|clients|customers|projects|weddings|happy))/i;
-const FILLER = /\b(welcome to our website|we are passionate about|one[- ]stop shop|cutting[- ]edge|look no further|unlock your|elevate your|in today'?s fast[- ]paced)/i;
+// Filler list: the Cudic brand-sheet banned-words list (2026-11-28). Kept in
+// step with the same list in quality-score.ts and the generation prompt.
+const FILLER = /\b(welcome to our website|we are passionate about|one[- ]stop shop|cutting[- ]edge|look no further|unlock your|elevate your|in today'?s fast[- ]paced|seamless|empower|supercharge|ecosystem|journey|delight|robust|revolutionary|game[- ]changing|next[- ]gen|unleash|effortless|all[- ]in[- ]one)/i;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/g;
 const PHONE = /\+?\d[\d\s().-]{7,}\d/g;
 const URL_RE = /\b(https?:\/\/|www\.)\S+/gi;

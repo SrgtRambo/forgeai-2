@@ -39,7 +39,7 @@ const PHONE = /\+?\d[\d\s().-]{7,}\d/g;
 const URL_RE = /\b(https?:\/\/|www\.)\S+/gi;
 const MONEY = /([$€£¥]\s?\d[\d,.]*|\d[\d,.]*\s?(mxn|usd|eur|gbp|pesos|dollars|euros)\b)/gi;
 const CLAIMS = /\b(award[- ]winning|number one|#1|no\.? ?1|best in (town|the city|the area|class)|world[- ]class|5[- ]star|five[- ]star|guarantee[ds]?|certified|licensed|insured|trusted by \d|\d+\+? (years|clients|customers|projects|weddings|happy))/i;
-const FILLER = /\b(welcome to our website|we are passionate about|one[- ]stop shop|cutting[- ]edge|look no further|unlock your|elevate your|in today'?s fast[- ]paced)/i;
+const FILLER = /\b(welcome to our website|we are passionate about|one[- ]stop shop|cutting[- ]edge|look no further|unlock your|elevate your|in today'?s fast[- ]paced|seamless|empower|supercharge|ecosystem|journey|delight|robust|revolutionary|game[- ]changing|next[- ]gen|unleash|effortless|all[- ]in[- ]one)/i;
 const PLACEHOLDER = /placeholder|dummyimage|placehold\.co|lorem/i;
 const digits = (s: string) => s.replace(/\D/g, "");
 
@@ -256,6 +256,9 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
   });
 
   // Copy: no generic filler, and no section left with neither body nor items.
+  // The filler list is the Cudic brand-sheet banned-words list (2026-11-28):
+  // marketing fluff that survives a product swap is not copy yet. Kept in
+  // step with the same list in site-validate.ts and the generation prompt.
   const fillerHits = allText(plan).filter((t) => FILLER.test(t));
   const emptySections = all.filter((s) => s.type !== "cta" && !s.body && s.items.length === 0);
   const emptyTitles = all.filter((s) => !s.title);

@@ -125,4 +125,21 @@ describe("generation quality gate", () => {
     expect(score.checks.find((c) => c.id === "no-invented")!.detail).toContain("555-9999");
     expect(score.score).toBeLessThan(QUALITY_MINIMUM);
   });
+
+  it("northside: marketing-fluff copy fails copy-quality", () => {
+    const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
+    const plan = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "about"
+          ? { ...s, body: `${s.body} Our seamless, all-in-one solution will unlock your journey and delight you.` }
+          : s)),
+      })),
+    })!;
+    const score = scoreDraft(plan, brief.request);
+    expect(failedIds(score)).toContain("copy-quality");
+    expect(score.checks.find((c) => c.id === "copy-quality")!.detail).toContain("filler sentence");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
 });
