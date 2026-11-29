@@ -31,8 +31,26 @@ import {
 // src/lib/fx-kit-assets.server.ts bundle the kit text into the server
 // and call setFxKitAssets at startup; the fs reads stay as the fallback
 // for local dev and plain-node runs (backend tests).
-const __dirname = dirname(fileURLToPath(import.meta.url));
+// The directory of this module, for the fs fallback reads below.
+// import.meta.url is undefined when the module is inlined by some
+// bundlers (live 2026-11-29: the deploy route 500'd with
+// "fileURLToPath received undefined" because the Foundable/Nitro
+// bundle has no import.meta.url for this module — the import itself
+// threw before any handler code ran). A missing URL is not an error:
+// it means "no disk reads", and the ?raw injection supplies the kit.
+export function moduleDir(url) {
+  try {
+    return typeof url === "string" && url ? dirname(fileURLToPath(url)) : "";
+  } catch {
+    return "";
+  }
+}
+const __dirname = moduleDir(import.meta.url);
 function readAsset(rel) {
+  // No directory (bundled runtime without import.meta.url): the fs
+  // fallback has nowhere to read from — the ?raw injection in
+  // src/lib/fx-kit-assets.server.ts supplies the kit instead.
+  if (!__dirname) return "";
   try { return readFileSync(join(__dirname, rel), "utf8"); } catch { return ""; }
 }
 let FX_KIT_CSS = readAsset("fx-kit.css");

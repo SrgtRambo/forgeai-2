@@ -13,7 +13,7 @@ import { variants as menuVariants } from "../src/site/sections/menu.js";
 import { variants as pricingVariants } from "../src/site/sections/pricing.js";
 import { isValidSection, sectionVariants } from "../src/site/catalog.js";
 import { buildSpecFromAnalysis } from "../src/site/build-spec-from-analysis.js";
-import { buildSite, buildFxCss, buildFxJs, fxEnabled, setFxKitAssets } from "../src/site/build.js";
+import { buildSite, buildFxCss, buildFxJs, fxEnabled, moduleDir, setFxKitAssets } from "../src/site/build.js";
 
 const FIXTURE_DIR = path.join(process.cwd(), "test", "fixtures");
 
@@ -242,6 +242,17 @@ test("setFxKitAssets: injected kit text overrides the disk read, empty never ove
   assert.equal(buildFxJs({ design: { motion: "expressive" } }), "/* injected kit */");
   setFxKitAssets({ js: original });
   assert.equal(buildFxJs({ design: { motion: "expressive" } }), original);
+});
+
+test("moduleDir: a missing import.meta.url is an empty dir, never a throw (live deploy 500, 2026-11-29)", () => {
+  // The Foundable/Nitro bundle inlines this module without an
+  // import.meta.url, so the module must load with no directory at all
+  // instead of throwing inside fileURLToPath at import time.
+  assert.equal(moduleDir(undefined), "");
+  assert.equal(moduleDir(""), "");
+  assert.equal(moduleDir(null), "");
+  assert.equal(moduleDir(42), "");
+  assert.equal(moduleDir(import.meta.url), path.dirname(new URL(import.meta.url).pathname));
 });
 
 test("buildSite: Cudic springs and mono micro-labels in the built CSS", async () => {

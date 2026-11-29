@@ -36,6 +36,10 @@ export function setFxKitAssets(assets: {
   js?: string;
   vendor?: Record<string, string>;
 }): void;
+/** Directory of build.js for the fs fallback reads. A missing or
+ *  invalid URL (bundled runtimes without import.meta.url) returns ""
+ *  instead of throwing — the kit then comes only from setFxKitAssets. */
+export function moduleDir(url: unknown): string;
 export function dedupeIds(html: string): string;
 export function buildSite(
   spec: Record<string, unknown>,
