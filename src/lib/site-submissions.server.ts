@@ -35,6 +35,7 @@ export interface SubmissionTable {
   ): SubmissionQueryBuilder;
   insert(values: Record<string, unknown> | Record<string, unknown>[]): SubmissionQueryBuilder;
   update(values: Record<string, unknown>): SubmissionQueryBuilder;
+  upsert(values: Record<string, unknown> | Record<string, unknown>[], options?: { onConflict?: string }): SubmissionQueryBuilder;
 }
 
 export interface SubmissionsDb {

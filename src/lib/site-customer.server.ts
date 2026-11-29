@@ -12,8 +12,10 @@
 // it, and every protected route re-verifies it with auth.getUser.
 //
 // Payments: the owner connects their own Stripe test key in Studio; it
-// lives on forge_projects.stripe_secret_key, a service-role-only column
-// that NO API ever returns (the payments-key route answers only
+// lives in forge_site_payment_keys, a separate table with no grants to
+// anon/authenticated/public, read/written only through these server
+// routes (readStripeKey / writeStripeKey below) and never returned by
+// any API (the payments-key route answers only
 // { paymentsConfigured: boolean }). The key is used server-side only,
 // `new Stripe(key)` per request. No webhook verification in v1 —
 // session status is confirmed server-side by looking the session up
@@ -170,6 +172,49 @@ async function findProject(
   return data as Record<string, unknown>;
 }
 
+/**
+ * Read the owner's Stripe key for a project from forge_site_payment_keys.
+ * Tolerant, never throws: no row, a missing table, or any error all
+ * answer "" — the caller treats that as "payments not set up".
+ */
+export async function readStripeKey(db: SubmissionsDb, projectId: string): Promise<string> {
+  try {
+    const { data, error } = await db
+      .from("forge_site_payment_keys")
+      .select("stripe_secret_key")
+      .eq("project_id", projectId)
+      .maybeSingle();
+    if (error || !data) return "";
+    const key = (data as { stripe_secret_key?: unknown }).stripe_secret_key;
+    return typeof key === "string" ? key.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Save (or clear, with a null key) the owner's Stripe key for a project
+ * in forge_site_payment_keys. A null key upserts the null — the row is
+ * not deleted, so the project keeps a key row that simply holds no key.
+ * Returns { error } like the other db calls; the caller answers 503
+ * on error.
+ */
+export async function writeStripeKey(
+  db: SubmissionsDb,
+  projectId: string,
+  key: string | null,
+): Promise<{ error: { message: string } | null }> {
+  const { error } = await db
+    .from("forge_site_payment_keys")
+    .upsert(
+      { project_id: projectId, stripe_secret_key: key, updated_at: new Date().toISOString() },
+      { onConflict: "project_id" },
+    )
+    .select("project_id")
+    .single();
+  return { error };
+}
+
 /** POST /api/site/auth/signup { siteKey, email, password } */
 export function createSignupHandler(deps: CustomerHandlerDeps) {
   return async function handleSignup(request: Request): Promise<Response> {
@@ -309,12 +354,13 @@ export function createCheckoutHandler(deps: CustomerHandlerDeps) {
     if (!checked.ok) return json(400, { error: checked.error, field: checked.field });
     const value = checked.value;
 
-    // Unknown key → 404 with the generic body. The select names the
-    // stripe key column — server-side only; it is never put in a response.
+    // Unknown key → 404 with the generic body. The Stripe key lives in
+    // forge_site_payment_keys and is read separately, server-side only;
+    // it is never put in a response.
     const project = await findProject(
       deps.db,
       value.siteKey,
-      "id, plan, live_url, stripe_secret_key",
+      "id, plan, live_url",
     );
     if (!project) return json(404, genericFailure);
 
@@ -336,7 +382,7 @@ export function createCheckoutHandler(deps: CustomerHandlerDeps) {
       return json(400, { error: "That return page is not allowed for this site.", field: "cancelUrl" });
     }
 
-    const stripeKey = typeof project.stripe_secret_key === "string" ? project.stripe_secret_key.trim() : "";
+    const stripeKey = await readStripeKey(deps.db, value.siteKey);
     if (!stripeKey) {
       // Same wording as the Replit backend: honest, no fake checkout.
       return json(503, { error: "Payments are not set up yet." });
@@ -432,9 +478,9 @@ export function createCheckoutStatusHandler(deps: CustomerHandlerDeps) {
       currency: string;
       status: string;
     };
-    const project = await findProject(deps.db, orderRow.project_id, "id, stripe_secret_key");
+    const project = await findProject(deps.db, orderRow.project_id, "id");
     if (!project) return json(404, genericFailure);
-    const stripeKey = typeof project.stripe_secret_key === "string" ? project.stripe_secret_key.trim() : "";
+    const stripeKey = await readStripeKey(deps.db, orderRow.project_id);
     if (!stripeKey) {
       return json(503, { error: "Payments are not set up yet." });
     }
@@ -486,8 +532,9 @@ async function ownedProject(db: SubmissionsDb, projectId: string, userId: string
  * the Studio owner's Stripe test key, set and removed server-side.
  * GET answers only { paymentsConfigured: boolean }. POST accepts
  * { projectId, key } to set or { projectId, remove: true } / an empty
- * key to remove. The key itself is NEVER returned by any route — the
- * column is service-role-only, and every select on forge_projects
+ * key to remove. The key itself is NEVER returned by any route — it
+ * lives in forge_site_payment_keys, a separate table with no grants to
+ * anon/authenticated/public, and every select on forge_projects
  * elsewhere in the app names its columns explicitly without it.
  * Test keys only (sk_test_…): a live key is refused with 400 until a
  * deliberate live-key cutover is done.
@@ -517,8 +564,7 @@ export function createPaymentsKeyHandler(deps: CustomerHandlerDeps) {
       if (!(await ownedProject(deps.db, projectId, userId))) {
         return json(404, { error: "That project could not be found." });
       }
-      const project = await findProject(deps.db, projectId, "id, stripe_secret_key");
-      const key = project && typeof project.stripe_secret_key === "string" ? project.stripe_secret_key.trim() : "";
+      const key = await readStripeKey(deps.db, projectId);
       return json(200, { paymentsConfigured: key.length > 0 });
     }
 
@@ -548,12 +594,7 @@ export function createPaymentsKeyHandler(deps: CustomerHandlerDeps) {
       }
       next = key;
     }
-    const { error } = await deps.db
-      .from("forge_projects")
-      .update({ stripe_secret_key: next })
-      .eq("id", projectId)
-      .select("id")
-      .single();
+    const { error } = await writeStripeKey(deps.db, projectId, next);
     if (error) {
       return json(503, { error: "The Stripe key could not be saved right now. Try again shortly." });
     }

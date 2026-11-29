@@ -43,13 +43,17 @@ class FakeQuery implements SubmissionQueryBuilder {
   private filters: Array<{ col: string; op: "eq" | "gte"; value: unknown }> = [];
   private orderBy: { col: string; ascending: boolean } | null = null;
   private limitN: number | null = null;
+  private onConflict: string | null = null;
 
   constructor(
     private db: FakeDb,
     private table: string,
-    private kind: "select" | "insert" | "update",
+    private kind: "select" | "insert" | "update" | "upsert",
     private values: Row | Row[] | null = null,
-  ) {}
+    onConflict: string | null = null,
+  ) {
+    this.onConflict = onConflict;
+  }
 
   select(_columns?: string, _options?: { count?: string; head?: boolean }): SubmissionQueryBuilder {
     return this;
@@ -62,6 +66,12 @@ class FakeQuery implements SubmissionQueryBuilder {
   update(values: Row): SubmissionQueryBuilder {
     this.kind = "update";
     this.values = values;
+    return this;
+  }
+  upsert(values: Row | Row[], options?: { onConflict?: string }): SubmissionQueryBuilder {
+    this.kind = "upsert";
+    this.values = values;
+    this.onConflict = options?.onConflict ?? null;
     return this;
   }
   eq(column: string, value: unknown): SubmissionQueryBuilder {
@@ -84,6 +94,7 @@ class FakeQuery implements SubmissionQueryBuilder {
   private rows(): Row[] {
     if (this.table === "forge_projects") return this.db.projects;
     if (this.table === "forge_site_orders") return this.db.orders;
+    if (this.table === "forge_site_payment_keys") return this.db.paymentKeys;
     return this.db.submissions;
   }
   private filtered(): Row[] {
@@ -119,6 +130,22 @@ class FakeQuery implements SubmissionQueryBuilder {
       for (const r of matched) Object.assign(r, this.values);
       return { data: matched, error: null };
     }
+    if (this.kind === "upsert") {
+      const target = this.rows();
+      const out = (Array.isArray(this.values) ? this.values : [this.values as Row]).map((v) => {
+        const existing = this.onConflict
+          ? target.find((r) => r[this.onConflict as string] === v[this.onConflict as string])
+          : undefined;
+        if (existing) {
+          Object.assign(existing, v);
+          return existing;
+        }
+        const row: Row = { ...v, id: `${this.table}-row-${++this.db.seq}`, created_at: "2026-11-28T12:00:00.000Z" };
+        target.push(row);
+        return row;
+      });
+      return { data: out, error: null };
+    }
     return { data: this.filtered(), error: null };
   }
 
@@ -150,12 +177,16 @@ class FakeTable implements SubmissionTable {
   update(values: Row): SubmissionQueryBuilder {
     return new FakeQuery(this.db, this.table, "update", values);
   }
+  upsert(values: Row | Row[], options?: { onConflict?: string }): SubmissionQueryBuilder {
+    return new FakeQuery(this.db, this.table, "upsert", values, options?.onConflict ?? null);
+  }
 }
 
 class FakeDb implements SubmissionsDb {
   projects: Row[] = [];
   submissions: Row[] = [];
   orders: Row[] = [];
+  paymentKeys: Row[] = [];
   seq = 0;
   from(table: string): SubmissionTable {
     return new FakeTable(this, table);
@@ -273,7 +304,7 @@ const PLAN = {
 function seedProject(db: FakeDb, over: Partial<Row> = {}) {
   db.projects.push({
     id: PROJECT, user_id: OWNER, name: "Northside Bike Works",
-    plan: PLAN, live_url: SITE_URL, stripe_secret_key: null, ...over,
+    plan: PLAN, live_url: SITE_URL, ...over,
   });
 }
 
@@ -443,7 +474,7 @@ describe("signup handler", () => {
 
   it("answers the same 409 for an email that exists for another site — no leak of which site", async () => {
     const d = deps();
-    fakeDb(d).projects.push({ id: "proj-2", user_id: OWNER, name: "Other", plan: PLAN, live_url: null, stripe_secret_key: null });
+    fakeDb(d).projects.push({ id: "proj-2", user_id: OWNER, name: "Other", plan: PLAN, live_url: null });
     await signupCustomer(d);
     const handle = createSignupHandler(d);
     const first = await handle(postReq("http://x/api/site/auth/signup", { siteKey: "proj-2", email: "ana@example.com", password: "another-pass" }));
@@ -477,7 +508,7 @@ describe("login handler + verifier", () => {
 
   it("answers 401 for a wrong password and for a user from another site — same body", async () => {
     const d = deps();
-    fakeDb(d).projects.push({ id: "proj-2", user_id: OWNER, name: "Other", plan: PLAN, live_url: null, stripe_secret_key: null });
+    fakeDb(d).projects.push({ id: "proj-2", user_id: OWNER, name: "Other", plan: PLAN, live_url: null });
     await signupCustomer(d);
     const handle = createLoginHandler(d);
     const wrongPass = await handle(postReq("http://x/api/site/auth/login", { siteKey: PROJECT, email: "ana@example.com", password: "wrong-password" }));
@@ -541,7 +572,7 @@ describe("checkout handler", () => {
   it("creates a session with the owner's key, the right amount, and a guest order row — key never in the response", async () => {
     FakeStripe.keysUsed = [];
     const d = deps();
-    (fakeDb(d).projects[0] as Row).stripe_secret_key = TEST_KEY;
+    fakeDb(d).paymentKeys.push({ project_id: PROJECT, stripe_secret_key: TEST_KEY });
     const handle = createCheckoutHandler(d);
     const res = await handle(postReq("http://x/api/site/checkout", checkoutBody));
     expect(res.status).toBe(200);
@@ -557,9 +588,30 @@ describe("checkout handler", () => {
     });
   });
 
+  it("reads the key from forge_site_payment_keys — a key left on the project row is ignored", async () => {
+    FakeStripe.keysUsed = [];
+    const d = deps();
+    fakeDb(d).paymentKeys.push({ project_id: PROJECT, stripe_secret_key: TEST_KEY });
+    const handle = createCheckoutHandler(d);
+    const res = await handle(postReq("http://x/api/site/checkout", checkoutBody));
+    expect(res.status).toBe(200);
+    expect(FakeStripe.keysUsed).toEqual([TEST_KEY]);
+
+    // Legacy column only: the key sits on forge_projects and nothing is
+    // in forge_site_payment_keys, so checkout still answers 503.
+    const d2 = deps();
+    (fakeDb(d2).projects[0] as Row).stripe_secret_key = TEST_KEY;
+    const handle2 = createCheckoutHandler(d2);
+    const legacy = await handle2(postReq("http://x/api/site/checkout", checkoutBody));
+    expect(legacy.status).toBe(503);
+    expect((await legacy.json()).error).toBe("Payments are not set up yet.");
+    expect(fakeDb(d2).orders).toHaveLength(0);
+    expect(FakeStripe.keysUsed).toEqual([TEST_KEY]);
+  });
+
   it("attaches the signed-in customer's uid to the order", async () => {
     const d = deps();
-    (fakeDb(d).projects[0] as Row).stripe_secret_key = TEST_KEY;
+    fakeDb(d).paymentKeys.push({ project_id: PROJECT, stripe_secret_key: TEST_KEY });
     await signupCustomer(d);
     const token = await loginCustomer(d);
     const handle = createCheckoutHandler(d);
@@ -571,7 +623,7 @@ describe("checkout handler", () => {
 
   it("refuses an amount that does not match the site's pricing, and a recurring price", async () => {
     const d = deps();
-    (fakeDb(d).projects[0] as Row).stripe_secret_key = TEST_KEY;
+    fakeDb(d).paymentKeys.push({ project_id: PROJECT, stripe_secret_key: TEST_KEY });
     const handle = createCheckoutHandler(d);
     const wrongAmount = await handle(postReq("http://x/api/site/checkout", { ...checkoutBody, amountCents: 4901 }));
     expect(wrongAmount.status).toBe(400);
@@ -584,7 +636,7 @@ describe("checkout handler", () => {
 
   it("refuses a return URL on another origin when the site has a live URL, and 404s an unknown site", async () => {
     const d = deps();
-    (fakeDb(d).projects[0] as Row).stripe_secret_key = TEST_KEY;
+    fakeDb(d).paymentKeys.push({ project_id: PROJECT, stripe_secret_key: TEST_KEY });
     const handle = createCheckoutHandler(d);
     const evil = await handle(postReq("http://x/api/site/checkout", { ...checkoutBody, successUrl: "https://evil.example.com/x" }));
     expect(evil.status).toBe(400);
@@ -598,7 +650,7 @@ describe("checkout status handler", () => {
   it("returns paid/unpaid honestly from the owner's key, and records paid on the order", async () => {
     FakeStripe.sessions.clear();
     const d = deps();
-    (fakeDb(d).projects[0] as Row).stripe_secret_key = TEST_KEY;
+    fakeDb(d).paymentKeys.push({ project_id: PROJECT, stripe_secret_key: TEST_KEY });
     const created = await createCheckoutHandler(d)(postReq("http://x/api/site/checkout", checkoutBody));
     const { sessionId } = await created.json();
     const handle = createCheckoutStatusHandler(d);
@@ -641,10 +693,13 @@ describe("payments-key handler", () => {
       method: "GET",
       headers: { ...(token ? { authorization: `Bearer ${token}` } : {}) },
     });
+  /** The project's row in forge_site_payment_keys, if one was written. */
+  const keyRow = (d: CustomerHandlerDeps) =>
+    fakeDb(d).paymentKeys.find((r) => r.project_id === PROJECT) as Row | undefined;
 
   it("GET answers only { paymentsConfigured } — the key never appears", async () => {
     const d = deps();
-    (fakeDb(d).projects[0] as Row).stripe_secret_key = TEST_KEY;
+    fakeDb(d).paymentKeys.push({ project_id: PROJECT, stripe_secret_key: TEST_KEY });
     const handle = createPaymentsKeyHandler(d);
     const res = await handle(getKeyReq(PROJECT));
     expect(res.status).toBe(200);
@@ -660,16 +715,16 @@ describe("payments-key handler", () => {
     const set = await handle(keyReq("POST", { projectId: PROJECT, key: TEST_KEY }));
     expect(set.status).toBe(200);
     expect(await set.json()).toEqual({ paymentsConfigured: true });
-    expect((fakeDb(d).projects[0] as Row).stripe_secret_key).toBe(TEST_KEY);
+    expect(keyRow(d)?.stripe_secret_key).toBe(TEST_KEY);
 
     const live = await handle(keyReq("POST", { projectId: PROJECT, key: "sk_live_4eC39HqLyjWDarjtT1zdp7dc" }));
     expect(live.status).toBe(400);
-    expect((fakeDb(d).projects[0] as Row).stripe_secret_key).toBe(TEST_KEY);
+    expect(keyRow(d)?.stripe_secret_key).toBe(TEST_KEY);
 
     const removed = await handle(keyReq("POST", { projectId: PROJECT, remove: true }));
     expect(removed.status).toBe(200);
     expect(await removed.json()).toEqual({ paymentsConfigured: false });
-    expect((fakeDb(d).projects[0] as Row).stripe_secret_key).toBe(null);
+    expect(keyRow(d)?.stripe_secret_key).toBe(null);
   });
 
   it("non-owner gets 404 and no token gets 401", async () => {
@@ -681,6 +736,6 @@ describe("payments-key handler", () => {
     expect(anon.status).toBe(401);
     const setOther = await handle(keyReq("POST", { projectId: PROJECT, key: TEST_KEY }, "token-other"));
     expect(setOther.status).toBe(404);
-    expect((fakeDb(d).projects[0] as Row).stripe_secret_key).toBe(null);
+    expect(keyRow(d)).toBeUndefined();
   });
 });

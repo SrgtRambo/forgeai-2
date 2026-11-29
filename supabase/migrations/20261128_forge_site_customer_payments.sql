@@ -7,28 +7,38 @@
 --
 -- stripe_secret_key: the site owner's own Stripe secret key (test mode
 -- first — the server route refuses anything but sk_test_… until a
--- deliberate live-key cutover). Service-role-only: it is written and
--- read ONLY through the POST /api/site/payments-key and checkout server
--- routes (service role). No browser code ever selects it — every select
--- on forge_projects in the app names its columns explicitly without
--- this column — and no API ever returns it; the payments-key route
--- answers only { paymentsConfigured: boolean }. (RLS is table-level, so
--- the guarantee is enforced by those explicit column lists + the
--- server-only routes, not by a column-level policy; see the design doc
--- §2C.) Null means payments are not configured for the site.
--- NOTE: no CHECK constraint on this column — Foundable's migration
--- runner refuses CHECK constraints on existing tables (SQLSTATE 0A000);
--- the key format (sk_test_…) is validated by the payments-key route.
-alter table public.forge_projects
-  add column if not exists stripe_secret_key text;
--- The authenticated role inherits table-level privileges on
--- forge_projects, which would expose this secret column to browser
--- queries. Revoke it at column level; only service_role may touch it.
--- (Foundable's rehearsal checks this with has_column_privilege.)
-revoke select, insert, update on public.forge_projects (stripe_secret_key) from authenticated, anon, public;
-grant select, insert, update on public.forge_projects (stripe_secret_key) to service_role;
-comment on column public.forge_projects.stripe_secret_key is
-  'Owner Stripe secret key (test mode, sk_test_…) for this generated site. Service-role only: never select it from browser code and never return it from any API.';
+-- deliberate live-key cutover). It lives in its own locked table,
+-- forge_site_payment_keys (see below), NOT as a column on
+-- forge_projects — and it must never become one. WHY: a column on
+-- forge_projects can never be service-role-only. The authenticated
+-- role inherits table-level grants on forge_projects, and a
+-- column-level REVOKE cannot override a table-level grant (a
+-- table-level grant leaks to every new column added later, and
+-- Foundable's rehearsal proved the column REVOKE does not hold).
+-- So the secret lives in a separate table with RLS enabled and no
+-- grants at all to anon/authenticated/public — only service_role.
+-- It is written and read ONLY through the POST /api/site/payments-key
+-- and checkout server routes (service role). No browser code ever
+-- selects it — every select on forge_projects in the app names its
+-- columns explicitly — and no API ever returns it; the payments-key
+-- route answers only { paymentsConfigured: boolean }. Null (or no
+-- row) means payments are not configured for the site.
+-- NOTE: no CHECK constraint on stripe_secret_key — Foundable's
+-- migration runner refuses CHECK constraints on existing tables
+-- (SQLSTATE 0A000); the key format (sk_test_…) is validated by the
+-- payments-key route.
+create table if not exists public.forge_site_payment_keys (
+  project_id uuid primary key references public.forge_projects(id) on delete cascade,
+  stripe_secret_key text,
+  updated_at timestamptz not null default now()
+);
+alter table public.forge_site_payment_keys enable row level security;
+-- No anon/authenticated grants: reads and writes go through the server
+-- routes (service role), so the owner's key cannot be reached from
+-- the browser. (Foundable gives new tables no access until granted —
+-- error 42501 without this.)
+revoke all on public.forge_site_payment_keys from anon, authenticated, public;
+grant select, insert, update, delete on public.forge_site_payment_keys to service_role;
 
 -- Orders created by POST /api/site/checkout (one row per Stripe Checkout
 -- Session). customer_id is the site-customer auth uid, null for guest

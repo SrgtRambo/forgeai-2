@@ -9,6 +9,7 @@ import JSZip from "jszip";
 import { buildFxJs, buildSite, type BuildImage } from "../../backend/src/site/build.js";
 import { cleanPlan, type SitePlan } from "./site-plan";
 import { collectPlanImages, planToSpec } from "./plan-to-spec";
+import { readStripeKey } from "./site-customer.server";
 import type { SubmissionsDb } from "./site-submissions.server";
 
 export interface DownloadHandlerDeps {
@@ -23,9 +24,10 @@ export interface DownloadHandlerDeps {
    *  the built forms carry no challenge widget. */
   turnstileSiteKey?: string;
   /** Whether the owner connected a Stripe key for this project.
-   *  Defaults to false when the caller does not know (e.g. the column
-   *  does not exist yet) — the built site then shows the honest
-   *  "payments not set up yet" state instead of a checkout button. */
+   *  Defaults to false when the caller does not know (e.g. the key
+   *  lives in forge_site_payment_keys and no key is set yet) — the
+   *  built site then shows the honest "payments not set up yet" state
+   *  instead of a checkout button. */
   paymentsConfigured?: boolean;
 }
 
@@ -136,43 +138,30 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
     if (!projectId) return json(400, { error: "Add the project to download." });
 
     // Unknown project and not-the-owner answer identically: 404.
-    // The full select names stripe_secret_key (migration
-    // supabase/migrations/20261128_forge_site_customer_payments.sql);
-    // until it is applied the full select fails, so fall back to the
-    // columns that already exist and treat payments as not configured.
-    // The key itself is never returned — only whether one is set, so
-    // the built site knows to render real Checkout buttons or the
-    // honest "not set up yet" note.
+    // The project loads with base columns only; the Stripe key lives
+    // in forge_site_payment_keys, read separately via readStripeKey
+    // (tolerant: no row, missing table, or any error → payments are
+    // simply not configured, never an error). The key itself is never
+    // returned — only whether one is set, so the built site knows to
+    // render real Checkout buttons or the honest "not set up yet" note.
     type ProjectRow = {
       id: string;
       user_id: string;
       name: string;
       plan: unknown;
-      stripe_secret_key?: string | null;
     };
-    let row: ProjectRow | null = null;
-    const full = await deps.db
+    const loaded = await deps.db
       .from("forge_projects")
-      .select("id, user_id, name, plan, stripe_secret_key")
+      .select("id, user_id, name, plan")
       .eq("id", projectId)
       .maybeSingle();
-    if (!full.error && full.data) {
-      row = full.data as ProjectRow;
-    } else if (full.error) {
-      const base = await deps.db
-        .from("forge_projects")
-        .select("id, user_id, name, plan")
-        .eq("id", projectId)
-        .maybeSingle();
-      if (base.error) {
-        return json(503, { error: "The project could not be loaded right now. Try again shortly." });
-      }
-      row = (base.data as ProjectRow | null) ?? null;
+    if (loaded.error) {
+      return json(503, { error: "The project could not be loaded right now. Try again shortly." });
     }
+    const row = (loaded.data as ProjectRow | null) ?? null;
     if (!row) return json(404, { error: "That project could not be found." });
     if (row.user_id !== userId) return json(404, { error: "That project could not be found." });
-    const paymentsConfigured =
-      typeof row.stripe_secret_key === "string" && row.stripe_secret_key.trim().length > 0;
+    const paymentsConfigured = (await readStripeKey(deps.db, projectId)).length > 0;
 
     const plan = cleanPlan(row.plan);
     if (!plan) {

@@ -21,13 +21,17 @@ class FakeQuery implements SubmissionQueryBuilder {
   private orderBy: { col: string; ascending: boolean } | null = null;
   private limitN: number | null = null;
   private countExact = false;
+  private onConflict: string | null = null;
 
   constructor(
     private db: FakeDb,
     private table: string,
-    private kind: "select" | "insert" | "update",
+    private kind: "select" | "insert" | "update" | "upsert",
     private values: Row | Row[] | null = null,
-  ) {}
+    onConflict: string | null = null,
+  ) {
+    this.onConflict = onConflict;
+  }
 
   select(_columns?: string, options?: { count?: string; head?: boolean }): SubmissionQueryBuilder {
     if (options?.count === "exact" && options?.head) this.countExact = true;
@@ -41,6 +45,12 @@ class FakeQuery implements SubmissionQueryBuilder {
   update(values: Row): SubmissionQueryBuilder {
     this.kind = "update";
     this.values = values;
+    return this;
+  }
+  upsert(values: Row | Row[], options?: { onConflict?: string }): SubmissionQueryBuilder {
+    this.kind = "upsert";
+    this.values = values;
+    this.onConflict = options?.onConflict ?? null;
     return this;
   }
   eq(column: string, value: unknown): SubmissionQueryBuilder {
@@ -61,7 +71,9 @@ class FakeQuery implements SubmissionQueryBuilder {
   }
 
   private rows(): Row[] {
-    return this.table === "forge_projects" ? this.db.projects : this.db.submissions;
+    if (this.table === "forge_projects") return this.db.projects;
+    if (this.table === "forge_site_payment_keys") return this.db.paymentKeys;
+    return this.db.submissions;
   }
   private filtered(): Row[] {
     let out = this.rows().filter((r) =>
@@ -93,6 +105,22 @@ class FakeQuery implements SubmissionQueryBuilder {
       const matched = this.filtered();
       for (const r of matched) Object.assign(r, this.values);
       return { data: matched, error: null };
+    }
+    if (this.kind === "upsert") {
+      const target = this.rows();
+      const out = (Array.isArray(this.values) ? this.values : [this.values as Row]).map((v) => {
+        const existing = this.onConflict
+          ? target.find((r) => r[this.onConflict as string] === v[this.onConflict as string])
+          : undefined;
+        if (existing) {
+          Object.assign(existing, v);
+          return existing;
+        }
+        const row: Row = { ...v, id: `sub-${++this.db.seq}`, created_at: this.db.nextCreatedAt() };
+        target.push(row);
+        return row;
+      });
+      return { data: out, error: null };
     }
     const found = this.filtered();
     if (this.countExact) return { data: null, error: null, count: found.length };
@@ -128,11 +156,15 @@ class FakeTable implements SubmissionTable {
   update(values: Row): SubmissionQueryBuilder {
     return new FakeQuery(this.db, this.table, "update", values);
   }
+  upsert(values: Row | Row[], options?: { onConflict?: string }): SubmissionQueryBuilder {
+    return new FakeQuery(this.db, this.table, "upsert", values, options?.onConflict ?? null);
+  }
 }
 
 class FakeDb implements SubmissionsDb {
   projects: Row[] = [];
   submissions: Row[] = [];
+  paymentKeys: Row[] = [];
   seq = 0;
   from(table: string): SubmissionTable {
     return new FakeTable(this, table);

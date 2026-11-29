@@ -16,19 +16,33 @@ type Row = Record<string, unknown>;
 const FAKE_JPEG = new TextEncoder().encode("fake-jpeg-bytes");
 
 // Minimal fake Supabase client: only the chain the download handler
-// uses (from().select().eq().maybeSingle()).
+// uses (from().select().eq().maybeSingle()), plus upsert() on
+// forge_site_payment_keys for the Stripe-key helpers.
 class FakeQuery implements SubmissionQueryBuilder {
   private filters: Array<{ col: string; value: unknown }> = [];
+  private kind: "select" | "insert" | "update" | "upsert" = "select";
+  private values: Row | Row[] | null = null;
+  private onConflict: string | null = null;
 
   constructor(private rows: Row[]) {}
 
   select(): SubmissionQueryBuilder {
     return this;
   }
-  insert(): SubmissionQueryBuilder {
+  insert(values?: Row | Row[]): SubmissionQueryBuilder {
+    this.kind = "insert";
+    this.values = values ?? null;
     return this;
   }
-  update(): SubmissionQueryBuilder {
+  update(values?: Row): SubmissionQueryBuilder {
+    this.kind = "update";
+    this.values = values ?? null;
+    return this;
+  }
+  upsert(values: Row | Row[], options?: { onConflict?: string }): SubmissionQueryBuilder {
+    this.kind = "upsert";
+    this.values = values;
+    this.onConflict = options?.onConflict ?? null;
     return this;
   }
   eq(column: string, value: unknown): SubmissionQueryBuilder {
@@ -47,17 +61,38 @@ class FakeQuery implements SubmissionQueryBuilder {
   private filtered(): Row[] {
     return this.rows.filter((r) => this.filters.every((f) => r[f.col] === f.value));
   }
+  private exec(): DbResult {
+    if (this.kind === "upsert") {
+      const out = (Array.isArray(this.values) ? this.values : [this.values as Row]).map((v) => {
+        const existing = this.onConflict
+          ? this.rows.find((r) => r[this.onConflict as string] === v[this.onConflict as string])
+          : undefined;
+        if (existing) {
+          Object.assign(existing, v);
+          return existing;
+        }
+        const row: Row = { ...v, id: `row-${this.rows.length + 1}` };
+        this.rows.push(row);
+        return row;
+      });
+      return { data: out, error: null };
+    }
+    return { data: this.filtered(), error: null };
+  }
   async maybeSingle(): Promise<DbResult> {
-    return { data: this.filtered()[0] ?? null, error: null };
+    const r = this.exec();
+    return { data: (r.data as Row[] | null)?.[0] ?? null, error: null };
   }
   async single(): Promise<DbResult> {
-    return { data: this.filtered()[0] ?? null, error: null };
+    const r = this.exec();
+    return { data: (r.data as Row[] | null)?.[0] ?? null, error: null };
   }
   then<TResult1 = DbResult, TResult2 = never>(
     onfulfilled?: ((value: DbResult) => TResult1 | PromiseLike<TResult1>) | null,
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
   ): PromiseLike<TResult1 | TResult2> {
-    const data = this.filtered();
+    const r = this.exec();
+    const data = (r.data as Row[] | null) ?? [];
     return Promise.resolve({ data, error: null, count: data.length }).then(
       onfulfilled,
       onrejected,
@@ -66,14 +101,26 @@ class FakeQuery implements SubmissionQueryBuilder {
 }
 
 class FakeDb implements SubmissionsDb {
-  constructor(private projects: Row[]) {}
-  from(table: string): SubmissionTable {
-    if (table !== "forge_projects") throw new Error(`unexpected table ${table}`);
+  paymentKeys: Row[] = [];
+
+  constructor(private projects: Row[], paymentKeys: Row[] = []) {
+    this.paymentKeys = paymentKeys;
+  }
+
+  private tableFor(rows: Row[]): SubmissionTable {
     return {
-      select: () => new FakeQuery(this.projects),
-      insert: () => new FakeQuery(this.projects),
-      update: () => new FakeQuery(this.projects),
+      select: () => new FakeQuery(rows),
+      insert: (values: Row | Row[]) => new FakeQuery(rows).insert(values),
+      update: (values: Row) => new FakeQuery(rows).update(values),
+      upsert: (values: Row | Row[], options?: { onConflict?: string }) =>
+        new FakeQuery(rows).upsert(values, options),
     };
+  }
+
+  from(table: string): SubmissionTable {
+    if (table === "forge_site_payment_keys") return this.tableFor(this.paymentKeys);
+    if (table !== "forge_projects") throw new Error(`unexpected table ${table}`);
+    return this.tableFor(this.projects);
   }
 }
 
@@ -88,9 +135,9 @@ const projectRow = (overrides: Partial<Row> = {}): Row => ({
 const authenticate = async (token: string): Promise<string | null> =>
   token === "token-1" ? "user-1" : token === "token-2" ? "user-2" : null;
 
-const handlerWith = (projects: Row[], fetchPhoto?: (url: string) => Promise<Uint8Array | null>, extra: Record<string, unknown> = {}) =>
+const handlerWith = (projects: Row[], fetchPhoto?: (url: string) => Promise<Uint8Array | null>, extra: Record<string, unknown> = {}, paymentKeys: Row[] = []) =>
   createDownloadHandler({
-    db: new FakeDb(projects),
+    db: new FakeDb(projects, paymentKeys),
     authenticate,
     fetchPhoto: fetchPhoto ?? (async () => FAKE_JPEG),
     ...extra,
@@ -188,6 +235,29 @@ describe("GET /api/site/download", () => {
     expect(siteJson.images).toEqual([]);
     const index = await zip.file("index.html")!.async("string");
     expect(index).not.toContain("assets/images/");
+  });
+
+  it("builds the site with payments configured when the key lives in forge_site_payment_keys", async () => {
+    const res = await get(
+      handlerWith([projectRow()], undefined, {}, [
+        { project_id: "proj-1", stripe_secret_key: "sk_test_4eC39HqLyjWDarjtT1zdp7dc" },
+      ]),
+      "proj-1",
+      "token-1",
+    );
+    expect(res.status).toBe(200);
+    const zip = await JSZip.loadAsync(await res.arrayBuffer());
+    const index = await zip.file("index.html")!.async("string");
+    expect(index).toContain('"paymentsConfigured":true');
+    expect(index).not.toContain("sk_test_");
+  });
+
+  it("builds the site with payments not configured when the keys table is empty — the missing-table fallback", async () => {
+    const res = await get(handlerWith([projectRow()]), "proj-1", "token-1");
+    expect(res.status).toBe(200);
+    const zip = await JSZip.loadAsync(await res.arrayBuffer());
+    const index = await zip.file("index.html")!.async("string");
+    expect(index).toContain('"paymentsConfigured":false');
   });
 
   it("renders the Turnstile widget in the ZIP only when TURNSTILE_SITE_KEY is configured", async () => {

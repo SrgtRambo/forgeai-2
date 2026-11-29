@@ -21,6 +21,7 @@
 // reaches the browser, the repo, or an error message.
 import { cleanPlan } from "./site-plan";
 import { buildSiteFilesForPlan, defaultFetchPhoto } from "./site-download.server";
+import { readStripeKey } from "./site-customer.server";
 import type { SubmissionsDb } from "./site-submissions.server";
 
 export interface DeployHandlerDeps {
@@ -195,6 +196,9 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
     // migration supabase/migrations/20261128_forge_site_deploy.sql; until
     // it is applied the full select fails, so fall back to the columns
     // that already exist and treat the project as never deployed.
+    // The Stripe key lives in forge_site_payment_keys, read separately
+    // via readStripeKey (tolerant: no row, missing table, or any error
+    // → payments are simply not configured, never an error).
     type ProjectRow = {
       id: string;
       user_id: string;
@@ -203,12 +207,11 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
       stage: string;
       vercel_project_id?: string | null;
       live_url?: string | null;
-      stripe_secret_key?: string | null;
     };
     let row: ProjectRow | null = null;
     const full = await deps.db
       .from("forge_projects")
-      .select("id, user_id, name, plan, stage, vercel_project_id, live_url, stripe_secret_key")
+      .select("id, user_id, name, plan, stage, vercel_project_id, live_url")
       .eq("id", projectId)
       .maybeSingle();
     if (!full.error && full.data) {
@@ -239,12 +242,13 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
     const token = deps.vercelToken;
     if (!token) return json(503, { error: MISSING_TOKEN_MESSAGE });
 
+    const paymentsConfigured = (await readStripeKey(deps.db, projectId)).length > 0;
+
     let files: Record<string, string | Uint8Array | Buffer>;
     try {
       files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto, {
         turnstileSiteKey: deps.turnstileSiteKey,
-        paymentsConfigured:
-          typeof row.stripe_secret_key === "string" && row.stripe_secret_key.trim().length > 0,
+        paymentsConfigured,
       });
     } catch {
       return json(503, { error: "The site could not be built right now. Try again shortly." });

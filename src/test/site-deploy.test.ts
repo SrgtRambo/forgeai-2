@@ -39,6 +39,9 @@ class FakeQuery implements SubmissionQueryBuilder {
   private filters: Array<{ col: string; value: unknown }> = [];
   private columns = "";
   private pendingUpdate: Record<string, unknown> | null = null;
+  private kind: "select" | "insert" | "update" | "upsert" = "select";
+  private values: Record<string, unknown> | Record<string, unknown>[] | null = null;
+  private onConflict: string | null = null;
 
   constructor(
     private table: string,
@@ -49,11 +52,24 @@ class FakeQuery implements SubmissionQueryBuilder {
     if (typeof columns === "string") this.columns = columns;
     return this;
   }
-  insert(): SubmissionQueryBuilder {
+  insert(values?: Record<string, unknown> | Record<string, unknown>[]): SubmissionQueryBuilder {
+    this.kind = "insert";
+    this.values = values ?? null;
     return this;
   }
   update(values: Record<string, unknown>): SubmissionQueryBuilder {
+    this.kind = "update";
+    this.values = values;
     this.pendingUpdate = values;
+    return this;
+  }
+  upsert(
+    values: Record<string, unknown> | Record<string, unknown>[],
+    options?: { onConflict?: string },
+  ): SubmissionQueryBuilder {
+    this.kind = "upsert";
+    this.values = values;
+    this.onConflict = options?.onConflict ?? null;
     return this;
   }
   eq(column: string, value: unknown): SubmissionQueryBuilder {
@@ -74,7 +90,29 @@ class FakeQuery implements SubmissionQueryBuilder {
       this.filters.every((f) => r[f.col] === f.value),
     );
   }
+  /** Runs a pending upsert against the table's rows, if this query is one. */
+  private execUpsert(): DbResult | null {
+    if (this.kind !== "upsert") return null;
+    const target = this.db.rows(this.table);
+    const out = (Array.isArray(this.values) ? this.values : [this.values as Row]).map((v) => {
+      const existing = this.onConflict
+        ? target.find((r) => r[this.onConflict as string] === v[this.onConflict as string])
+        : undefined;
+      if (existing) {
+        Object.assign(existing, v);
+        return existing;
+      }
+      const row: Row = { ...v, id: `${this.table}-row-${target.length + 1}` };
+      target.push(row);
+      return row;
+    });
+    return { data: out, error: null };
+  }
   async maybeSingle(): Promise<DbResult> {
+    const upserted = this.execUpsert();
+    if (upserted) {
+      return { data: (upserted.data as Row[] | null)?.[0] ?? null, error: null };
+    }
     if (
       this.table === "forge_projects" &&
       this.db.options.missingDeployColumns &&
@@ -85,6 +123,11 @@ class FakeQuery implements SubmissionQueryBuilder {
     return { data: this.filtered()[0] ?? null, error: null };
   }
   async single(): Promise<DbResult> {
+    const upserted = this.execUpsert();
+    if (upserted) {
+      const first = (upserted.data as Row[] | null)?.[0] ?? null;
+      return first ? { data: first, error: null } : { data: null, error: { message: "No rows found" } };
+    }
     if (this.pendingUpdate) {
       if (this.db.options.updateFails || this.db.options.missingDeployColumns) {
         return { data: null, error: { message: 'column "live_url" does not exist' } };
@@ -104,7 +147,8 @@ class FakeQuery implements SubmissionQueryBuilder {
     onfulfilled?: ((value: DbResult) => TResult1 | PromiseLike<TResult1>) | null,
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
   ): PromiseLike<TResult1 | TResult2> {
-    const data = this.filtered();
+    const upserted = this.execUpsert();
+    const data = upserted ? ((upserted.data as Row[] | null) ?? []) : this.filtered();
     return Promise.resolve({ data, error: null, count: data.length }).then(
       onfulfilled,
       onrejected,
@@ -118,6 +162,7 @@ class FakeDb implements SubmissionsDb {
     values: Record<string, unknown>;
     filters: Array<{ col: string; value: unknown }>;
   }> = [];
+  paymentKeys: Row[] = [];
 
   constructor(
     private projects: Row[],
@@ -125,6 +170,7 @@ class FakeDb implements SubmissionsDb {
   ) {}
 
   rows(table: string): Row[] {
+    if (table === "forge_site_payment_keys") return this.paymentKeys;
     if (table !== "forge_projects") throw new Error(`unexpected table ${table}`);
     return this.projects;
   }
@@ -135,8 +181,13 @@ class FakeDb implements SubmissionsDb {
         const q = new FakeQuery(table, this);
         return q.select(columns);
       },
-      insert: () => new FakeQuery(table, this),
+      insert: (values: Record<string, unknown> | Record<string, unknown>[]) =>
+        new FakeQuery(table, this).insert(values),
       update: (values: Record<string, unknown>) => new FakeQuery(table, this).update(values),
+      upsert: (
+        values: Record<string, unknown> | Record<string, unknown>[],
+        options?: { onConflict?: string },
+      ) => new FakeQuery(table, this).upsert(values, options),
     };
   }
 }
@@ -408,6 +459,37 @@ describe("POST /api/site/deploy", () => {
     );
     expect((deploy?.body as { project: string }).project).toBe("prj_existing");
     expect(db.updates[0]!.values.vercel_project_id).toBe("prj_existing");
+  });
+
+  it("deploys the site with payments configured when the key lives in forge_site_payment_keys", async () => {
+    const { handler, vercel, db } = handlerWith({ projects: [projectRow()] });
+    db.paymentKeys.push({ project_id: "proj-1", stripe_secret_key: "sk_test_4eC39HqLyjWDarjtT1zdp7dc" });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(200);
+    const deploy = vercel.calls.find((c) =>
+      c.url.startsWith("https://api.vercel.com/v13/deployments?"),
+    );
+    const deployBody = deploy?.body as {
+      files: Array<{ file: string; data: string; encoding: string }>;
+    };
+    const byName = new Map(deployBody.files.map((f) => [f.file, f]));
+    const index = decodeFile(byName.get("index.html")!.data);
+    expect(index).toContain('"paymentsConfigured":true');
+    expect(index).not.toContain("sk_test_");
+  });
+
+  it("deploys with payments not configured when the keys table is empty — the missing-table fallback", async () => {
+    const { handler, vercel } = handlerWith({ projects: [projectRow()] });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(200);
+    const deploy = vercel.calls.find((c) =>
+      c.url.startsWith("https://api.vercel.com/v13/deployments?"),
+    );
+    const deployBody = deploy?.body as {
+      files: Array<{ file: string; data: string; encoding: string }>;
+    };
+    const byName = new Map(deployBody.files.map((f) => [f.file, f]));
+    expect(decodeFile(byName.get("index.html")!.data)).toContain('"paymentsConfigured":false');
   });
 
   it("bounds polling: a deployment that never becomes READY answers 502, it does not hang", async () => {
