@@ -11,7 +11,11 @@
 // the live failure is invisible from outside, so a failed generation
 // must name its cause (search status, 0 results, thumbnails failing
 // to load, budget exhausted) instead of the generic "no usable photo".
+// When every Openverse attempt for a slot fails, the finder falls back
+// to Wikimedia Commons (src/lib/commons.server.ts) — a different host
+// with its own quota — before giving up on the slot.
 import { ALLOWED_LICENSES, cleanImage, type PhotoImage } from "./site-images";
+import { searchCommons } from "./commons.server";
 
 export const OPENVERSE_URL = "https://api.openverse.org/v1/images/";
 export const MAX_LOOKUPS = 6;
@@ -42,7 +46,7 @@ export function toPhoto(r: Record<string, unknown>, alt: string): PhotoImage | n
   return img?.kind === "photo" ? img : null;
 }
 
-async function imageLoads(url: string, f: Fetch): Promise<boolean> {
+export async function imageLoads(url: string, f: Fetch): Promise<boolean> {
   try {
     // Openverse's thumbnail endpoint 403s requests with no User-Agent
     // (verified live 2026-11-29: a bare Range GET 403s, the same request
@@ -149,7 +153,7 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
           const wait = lastCall + MIN_GAP_MS - Date.now();
           if (wait > 0) await sleep(wait);
           lastCall = Date.now();
-          const params = new URLSearchParams({ q: attempt, license_type: "commercial,modification", category: "photograph", mature: "false", page_size: "10" });
+          const params = new URLSearchParams({ q: attempt, license_type: "commercial,modification", category: "photograph", mature: "false", page_size: "6" });
           const { res, status: searchStatus } = await searchWithRetry(`${OPENVERSE_URL}?${params}`, f);
           if (!res || !res.ok) {
             status = `${searchStatus} for '${attempt}'`;
@@ -181,6 +185,29 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
         // shorter prefix is a different pool, so try it.
         status = `all ${tried} candidate(s) failed to load for '${attempt}'`;
         continue;
+      }
+      // Openverse failed every prefix for this slot — usually a 429 on
+      // the shared egress. Fall back to Wikimedia Commons (a different
+      // host with its own quota) before giving up on the slot.
+      for (const attempt of [...new Set([q, words[0]!])].filter(Boolean)) {
+        let candidates: PhotoImage[];
+        try {
+          candidates = await searchCommons(attempt, f);
+        } catch (e) {
+          status = `${e instanceof Error ? e.message : "commons error"} for '${attempt}'`;
+          continue;
+        }
+        if (candidates.length === 0) {
+          status = `commons: 0 usable results for '${attempt}'`;
+          continue;
+        }
+        let found: PhotoImage | null = null;
+        for (const p of candidates) {
+          if (taken.has(p.url)) continue;
+          if (await imageLoads(p.thumbUrl, f)) { found = p; break; }
+        }
+        if (found) { taken.add(found.url); status = "ok (commons)"; return found; }
+        status = `commons: candidates failed to load for '${attempt}'`;
       }
       return null;
     },

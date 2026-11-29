@@ -492,7 +492,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
           // status, 0 results, thumbnails failing to load, budget) — the
           // live failure is invisible from outside, so the next failure
           // must name its cause instead of the generic "no usable photo".
-          if (photoIssue) return json(422, { error: photoIssue, diagnostics: `photo lookup: no usable licensed photo (openverse); ${finder ? finder.lastStatus() : "no finder"}; ${diagnostics.join("; ")}`.trim() });
+          if (photoIssue) return json(422, { error: photoIssue, diagnostics: `photo lookup: no usable licensed photo (openverse/commons); ${finder ? finder.lastStatus() : "no finder"}; ${diagnostics.join("; ")}`.trim() });
         }
         if (checked.issues.length) {
           logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: true, checkIssues: checked.issues, qualityScore: quality.score, outcome: "check_failed" });

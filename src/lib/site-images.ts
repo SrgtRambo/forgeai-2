@@ -1,9 +1,12 @@
 // Typed image, attribution and licence data for generated sites.
-// A model never writes any of this: photos come from Openverse on the server,
-// and a visual "art" fallback is a site-specific SVG, never a grey tile.
+// A model never writes any of this: photos come from Openverse on the
+// server, with Wikimedia Commons as the fallback when Openverse
+// rate-limits the server (its anonymous quota is shared by the whole
+// egress), and a visual "art" fallback is a site-specific SVG, never
+// a grey tile.
 export interface PhotoImage {
   kind: "photo";
-  source: "openverse";
+  source: "openverse" | "commons";
   url: string;
   thumbUrl: string;
   alt: string;
@@ -38,7 +41,7 @@ export function cleanImage(raw: unknown): PlanImage | null {
   const creator = text(o.creator, 120), license = text(o.license, 20).toLowerCase();
   if (!url || !thumbUrl || !sourceUrl || !creator || !license) return null;
   return {
-    kind: "photo", source: "openverse", url, thumbUrl, sourceUrl, creator, license,
+    kind: "photo", source: o.source === "commons" ? "commons" : "openverse", url, thumbUrl, sourceUrl, creator, license,
     alt: text(o.alt, 160), title: text(o.title, 160), creatorUrl: httpsUrl(o.creatorUrl),
     licenseVersion: text(o.licenseVersion, 10) || null, licenseUrl: httpsUrl(o.licenseUrl),
   };

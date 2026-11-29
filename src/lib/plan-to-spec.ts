@@ -198,7 +198,7 @@ function collectImages(plan: SitePlan): {
       alt: photo.alt || item?.title || section.title || plan.businessName,
       credit: {
         photographer: photo.creator,
-        provider: "openverse",
+        provider: photo.source === "commons" ? "Wikimedia Commons" : "openverse",
         sourceUrl: photo.sourceUrl,
         license: `${photo.license}${photo.licenseVersion ? ` ${photo.licenseVersion}` : ""}`,
       },

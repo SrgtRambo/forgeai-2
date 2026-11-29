@@ -136,10 +136,13 @@ describe("openverse", () => {
     resetOpenverseCache();
     const rateLimited = photoFinder((async (u: string) => {
       if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+      if (u.includes("commons.wikimedia.org")) return Response.json({ query: { pages: {} } });
       return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
     }) as unknown as typeof fetch);
     expect(await rateLimited.find("bicycle repair")).toBeNull();
-    expect(rateLimited.lastStatus()).toMatch(/lookups 1\/6; search 429/);
+    // Openverse 429s every prefix, then the Commons fallback finds
+    // nothing either — the status names the last failure, Commons.
+    expect(rateLimited.lastStatus()).toMatch(/lookups 1\/6; commons: 0 usable results/);
     resetOpenverseCache();
     const empty = photoFinder((async (u: string) => {
       if (u.includes("api.openverse.org")) return Response.json({ results: [] });
