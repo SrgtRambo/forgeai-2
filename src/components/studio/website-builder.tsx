@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, Check, CircleAlert, Laptop, Loader2, Monitor, Pencil, Smartphone, Tablet, Wand2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, ExternalLink, Laptop, Loader2, Monitor, Pencil, Smartphone, Tablet, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SitePreview } from "@/components/site-preview";
 import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
+import { savePreviewDraft } from "@/lib/preview-draft";
 import { backend } from "@/lib/backend";
 import { saveProject, updateProjectDraft } from "@/lib/api";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
@@ -251,6 +252,17 @@ export function WebsiteBuilder(props: {
     }
   }
 
+  // Open the current draft in its own tab: the draft is handed to the
+  // preview page through storage first, so unsaved drafts preview too.
+  // A blocked pop-up returns null from window.open — say so instead
+  // of silently doing nothing.
+  const openPreview = () => {
+    if (!plan) return;
+    savePreviewDraft(plan);
+    const win = window.open("/preview", "_blank", "noopener");
+    if (!win) toast.error("Pop-up blocked — allow pop-ups for this site, then try again.");
+  };
+
   async function save() {
     if (!plan) return;
     setSaving(true);
@@ -349,6 +361,7 @@ export function WebsiteBuilder(props: {
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => setStep(3)}><Pencil aria-hidden /> Edit requirements</Button>
             <Button variant="outline" onClick={() => void generate()} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
+            <Button variant="outline" onClick={openPreview}><ExternalLink aria-hidden /> Open preview</Button>
             <Button variant="forge" onClick={() => void save()} disabled={saving || (!!savedId && !dirty)}>{saving ? "Saving…" : savedId ? (dirty ? "Save changes" : "Saved") : "Save draft"}</Button>
           </div>
         </div>

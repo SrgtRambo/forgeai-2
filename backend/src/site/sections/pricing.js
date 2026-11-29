@@ -1,5 +1,9 @@
 // Pricing section.
 // Variants: three-tier, single-plan, compare.
+// A plan button only renders when its destination is real: the plan's
+// own link when it is one, else the page's primary-action target.
+
+import { isRealHref } from "../cta-targets.js";
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
@@ -11,6 +15,15 @@ function esc(s) {
 }
 function sectionId(content) {
   return `pricing-${esc((content.sectionId || "pricing").toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`;
+}
+
+// A plan button: the plan's own link when real, else the page's
+// primary-action target. No destination means no button — never "#".
+function planButton(ctx, plan) {
+  if (!plan.buttonLabel) return "";
+  const href = isRealHref(plan.buttonHref) ? plan.buttonHref : (ctx.navCta ? ctx.navCta.href : "");
+  if (!href) return "";
+  return `<a href="${esc(href)}" class="btn">${esc(plan.buttonLabel)}</a>`;
 }
 
 export const type = "pricing";
@@ -35,7 +48,7 @@ export const variants = {
                 <ul class="plan-features">
                   ${Array.isArray(plan.features) ? plan.features.map((f) => `<li>✓ ${esc(f)}</li>`).join("") : ""}
                 </ul>
-                ${plan.buttonLabel ? `<a href="${esc(plan.buttonHref || "#")}" class="btn">${esc(plan.buttonLabel)}</a>` : ""}
+                ${planButton(ctx, plan)}
               </div>
             `,
               )
@@ -76,7 +89,7 @@ export const variants = {
             <ul class="plan-features">
               ${Array.isArray(plan.features) ? plan.features.map((f) => `<li>✓ ${esc(f)}</li>`).join("") : ""}
             </ul>
-            ${plan.buttonLabel ? `<a href="${esc(plan.buttonHref || "#")}" class="btn">${esc(plan.buttonLabel)}</a>` : ""}
+            ${planButton(ctx, plan)}
           </div>
         </section>
       `;
@@ -121,7 +134,7 @@ export const variants = {
                 <ul class="plan-features">
                   ${Array.isArray(plan.features) ? plan.features.map((f) => `<li>✓ ${esc(f)}</li>`).join("") : ""}
                 </ul>
-                ${plan.buttonLabel ? `<a href="${esc(plan.buttonHref || "#contact")}" class="btn">${esc(plan.buttonLabel)}</a>` : ""}
+                ${planButton(ctx, plan)}
               </div>
             `,
               )

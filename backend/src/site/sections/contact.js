@@ -1,5 +1,9 @@
 // Contact section.
 // Variants: form-split (form left, details right), form-centered.
+// Submissions save to localStorage; the success message is honest
+// about that until a delivery endpoint exists (see cta-targets.js).
+
+import { resolveSuccessMessage } from "../cta-targets.js";
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
@@ -10,7 +14,7 @@ function esc(s) {
   );
 }
 function sectionId(content) {
-  return `contact-${esc((content.sectionId || "contact").toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`;
+  return esc((content.sectionId || "contact").toLowerCase().replace(/[^a-z0-9]+/g, "-"));
 }
 
 export const type = "contact";
@@ -31,14 +35,14 @@ export const variants = {
               <form id="${id}-form" novalidate>
                 ${renderFields(form.fields, id)}
                 <button type="submit" class="btn">${esc(form.submitLabel || "Send message")}</button>
-                <p id="${id}-message" class="form-message" role="status" aria-live="polite"></p>
+                <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
               </form>
             </div>
             <div class="contact-details">
               ${content.details ? `<div class="detail">${esc(content.details)}</div>` : ""}
             </div>
           </div>
-          <p id="${id}-success" class="success-message" hidden>${esc(form.successMessage || "Thanks! Your message has been sent.")}</p>
+          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "contact", !!ctx.formEndpoint))}</p>
         </section>
       `;
     },
@@ -74,10 +78,10 @@ export const variants = {
             <form id="${id}-form" novalidate>
               ${renderFields(form.fields, id)}
               <button type="submit" class="btn">${esc(form.submitLabel || "Send message")}</button>
-              <p id="${id}-message" class="form-message" role="status" aria-live="polite"></p>
+              <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
             </form>
           </div>
-          <p id="${id}-success" class="success-message" hidden>${esc(form.successMessage || "Thanks! Your message has been sent.")}</p>
+          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "contact", !!ctx.formEndpoint))}</p>
         </section>
       `;
     },

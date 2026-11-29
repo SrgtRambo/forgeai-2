@@ -44,6 +44,52 @@ function ArtTile({ motif, seed }: { motif: ArtImage["motif"]; seed: number }) {
 
 type C = (typeof ACCENT)[Accent];
 type L = (typeof LOOK)[SiteStyle];
+
+// Preview CTAs, resolved from the draft's primary action and the
+// sections that actually exist. A CTA only renders when its target
+// section is in the draft — a button that goes nowhere is worse than
+// no button. Labels come from the hero's own cta copy when the model
+// wrote one, else the action default.
+type PreviewCta = { label: string; targetType: string };
+const PREVIEW_CANDIDATES: Record<string, { types: string[]; label: string }[]> = {
+  // Studio drafts have no booking section (SECTION_TYPES in
+  // site-plan.ts) — the contact form is where bookings happen, so the
+  // book action targets it.
+  book: [
+    { types: ["contact"], label: "Book now" },
+    { types: ["services"], label: "See services" },
+  ],
+  contact: [
+    { types: ["contact"], label: "Get in touch" },
+    { types: ["services"], label: "See services" },
+  ],
+  view_work: [
+    { types: ["portfolio", "gallery"], label: "See our work" },
+    { types: ["contact"], label: "Get in touch" },
+  ],
+  visit: [
+    { types: ["hours"], label: "Visit us" },
+    { types: ["contact"], label: "Get in touch" },
+  ],
+  learn_more: [
+    { types: ["about", "services"], label: "Learn more" },
+    { types: ["contact"], label: "Get in touch" },
+  ],
+};
+function previewCtas(plan: SitePlan, heroCta: string | null): { primary: PreviewCta | null; secondary: PreviewCta | null } {
+  const has = (t: string) => plan.pages.some((p) => p.sections.some((s) => s.type === t));
+  const candidates = PREVIEW_CANDIDATES[plan.design.primaryAction] ?? PREVIEW_CANDIDATES.contact ?? [];
+  const resolved: PreviewCta[] = [];
+  for (const candidate of candidates) {
+    const targetType = candidate.types.find(has);
+    if (targetType && !resolved.some((r) => r.targetType === targetType)) {
+      resolved.push({ label: candidate.label, targetType });
+    }
+    if (resolved.length >= 2) break;
+  }
+  const primary = resolved[0] ? { ...resolved[0], label: heroCta || resolved[0].label } : null;
+  return { primary, secondary: resolved[1] ?? null };
+}
 const SITE_PALETTE = {
   light: { page: "#ffffff", alt: "#f8fafc", text: "#0f172a", muted: "#475569" },
   warm: { page: "#fffaf2", alt: "#f2e8da", text: "#342a20", muted: "#65584b" },
@@ -55,13 +101,30 @@ type SitePalette = (typeof SITE_PALETTE)[keyof typeof SITE_PALETTE];
 const siteHeadingFont = (design: SiteDesignPlan) =>
   design.typography === "serif" ? "var(--font-site-editorial)" : "var(--font-site-body)";
 
-function Hero({ s, c, l, name, design, composition }: {
+function Hero({ s, c, l, name, design, composition, ctas, onCta }: {
   s: PlanSection; c: C; l: L; name: string; design: SiteDesignPlan; composition: SiteComposition;
+  ctas: { primary: PreviewCta | null; secondary: PreviewCta | null }; onCta: (targetType: string) => void;
 }) {
   const dark = l.heroDark;
   const split = composition === "showcase" || design.layout === "split";
   const pad = design.spacing === "compact" ? "clamp(2rem, 6cqi, 3.5rem)" : "clamp(3.5rem, 9cqi, 6.5rem)";
   const headingFont = siteHeadingFont(design);
+  const ctaButtons = (wrapClass: string) => (
+    (ctas.primary || ctas.secondary) && (
+      <div className={`flex flex-wrap gap-3 ${wrapClass}`}>
+        {ctas.primary && (
+          <button type="button" onClick={() => onCta(ctas.primary!.targetType)}
+            style={{ background: dark ? "#fff" : c.bg, color: dark ? c.text : "#fff" }}
+            className={`px-6 py-3 text-sm font-semibold ${l.radius}`}>{ctas.primary.label}</button>
+        )}
+        {ctas.secondary && (
+          <button type="button" onClick={() => onCta(ctas.secondary!.targetType)}
+            style={{ borderColor: dark ? "#ffffff" : c.bg, color: dark ? "#fff" : c.text }}
+            className={`border-2 px-6 py-3 text-sm font-semibold ${l.radius}`}>{ctas.secondary.label}</button>
+        )}
+      </div>
+    )
+  );
   return (
     <section style={{ background: dark ? c.text : c.soft, color: dark ? "#fff" : c.text, paddingBlock: pad }} className="px-6 @3xl:px-12">
       <div className={`${split ? "grid gap-8 @2xl:grid-cols-[minmax(0,1.25fr)_minmax(14rem,0.75fr)] @2xl:items-end" : "max-w-4xl"} ${l.center && !split ? "mx-auto text-center" : ""}`}>
@@ -69,14 +132,12 @@ function Hero({ s, c, l, name, design, composition }: {
           <p className="text-xs font-semibold uppercase tracking-[0.2em] opacity-80">{name}</p>
           <h2 style={{ fontFamily: headingFont }} className={`mt-3 text-[clamp(2.25rem,8cqi,5.5rem)] leading-[1.04] ${l.heading}`}>{s.title}</h2>
           {!split && s.body && <p className="mt-5 max-w-[62ch] text-base leading-relaxed opacity-90 @3xl:text-lg">{s.body}</p>}
-          {!split && s.cta && (
-            <span style={{ background: dark ? "#fff" : c.bg, color: dark ? c.text : "#fff" }} className={`mt-7 inline-block px-6 py-3 text-sm font-semibold ${l.radius}`}>{s.cta}</span>
-          )}
+          {!split && ctaButtons("mt-7")}
         </div>
-        {split && (s.body || s.cta) && (
+        {split && (s.body || ctas.primary || ctas.secondary) && (
           <div className="border-l-2 pl-5 @2xl:pl-7" style={{ borderColor: dark ? "#ffffff80" : c.bg }}>
             {s.body && <p className="max-w-[48ch] text-base leading-relaxed opacity-90 @3xl:text-lg">{s.body}</p>}
-            {s.cta && <span style={{ background: dark ? "#fff" : c.bg, color: dark ? c.text : "#fff" }} className={`mt-6 inline-block px-6 py-3 text-sm font-semibold ${l.radius}`}>{s.cta}</span>}
+            {ctaButtons("mt-6")}
           </div>
         )}
       </div>
@@ -179,18 +240,27 @@ function ContactForm({ c, l }: { c: C; l: L }) {
   );
 }
 
-function Section({ s, c, l, alt, form, design, composition, palette }: {
+function Section({ s, c, l, alt, form, design, composition, palette, ctas, onCta }: {
   s: PlanSection; c: C; l: L; alt: boolean; form: boolean; design: SiteDesignPlan; composition: SiteComposition;
-  palette: SitePalette;
+  palette: SitePalette; ctas: { primary: PreviewCta | null; secondary: PreviewCta | null }; onCta: (targetType: string) => void;
 }) {
   const pad = design.spacing === "compact" ? "clamp(2rem, 5cqi, 3.5rem)" : "clamp(3rem, 7cqi, 5.5rem)";
   const headingFont = siteHeadingFont(design);
+  // A section CTA is a real button to the draft's primary-action
+  // target — never an inert label. No target, no button.
+  const ctaButton = (label: string, primary: boolean) => (
+    ctas.primary && (
+      <button type="button" onClick={() => onCta(ctas.primary!.targetType)}
+        style={primary ? { background: c.bg } : { background: "#fff", color: c.bg }}
+        className={`mt-5 inline-block px-5 py-2.5 text-sm font-semibold text-white ${l.radius}`}>{label}</button>
+    )
+  );
   if (s.type === "cta") {
     return (
       <section style={{ background: c.bg, paddingBlock: pad }} className="px-6 text-white @3xl:px-12">
         <h3 style={{ fontFamily: headingFont }} className={`text-[clamp(1.75rem,4cqi,3rem)] ${l.heading}`}>{s.title}</h3>
         {s.body && <p className="mt-2 max-w-xl opacity-90">{s.body}</p>}
-        {s.cta && <span className={`mt-5 inline-block bg-white px-5 py-2.5 text-sm font-semibold ${l.radius}`} style={{ color: c.bg }}>{s.cta}</span>}
+        {s.cta && ctaButton(s.cta, false)}
       </section>
     );
   }
@@ -200,7 +270,7 @@ function Section({ s, c, l, alt, form, design, composition, palette }: {
       {s.body && <p style={{ color: palette.muted }} className="mt-3 max-w-[65ch] leading-relaxed">{s.body}</p>}
       <Items s={s} c={c} l={l} composition={composition} design={design} palette={palette} />
       {s.type === "contact" && form && <ContactForm c={c} l={l} />}
-      {s.cta && <span style={{ background: c.bg }} className={`mt-6 inline-block px-5 py-2.5 text-sm font-semibold text-white ${l.radius}`}>{s.cta}</span>}
+      {s.cta && ctaButton(s.cta, true)}
     </section>
   );
 }
@@ -220,9 +290,14 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
   const motionDuration = plan.design.motion === "expressive" ? 0.28 : 0.16;
   const [pageKey, setPageKey] = useState(plan.pages[0]?.key ?? "home");
   const [menuOpen, setMenuOpen] = useState(false);
+  // A CTA that points at a section on another page switches the page,
+  // then scrolls to that section once it has rendered.
+  const [pendingScroll, setPendingScroll] = useState<string | null>(null);
   const page = plan.pages.find((p) => p.key === pageKey) ?? plan.pages[0]!;
   const single = plan.pages.length === 1;
   const sections = composeSections(page.sections, plan.composition, plan.design.primaryAction);
+  const heroSection = sections[0]?.type === "hero" ? sections[0] : undefined;
+  const ctas = previewCtas(plan, heroSection?.cta ?? null);
   const navItems = single
     ? page.sections.filter((s) => s.type !== "hero" && s.type !== "cta").map((s) => ({ key: s.type, label: s.title.split(" ").slice(0, 2).join(" ") }))
     : plan.pages.map((p) => ({ key: p.key, label: p.label }));
@@ -235,6 +310,25 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
       if (nativeTransitions && typeof doc.startViewTransition === "function") {
         try { doc.startViewTransition(update); } catch { update(); }
       } else update();
+    }
+  };
+
+  // CTA navigation: scroll to the target section on this page, or
+  // switch to the page that has it and scroll once it renders.
+  useEffect(() => {
+    if (!pendingScroll) return;
+    document.getElementById(`sec-${pendingScroll}`)?.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "start" });
+    setPendingScroll(null);
+  }, [pageKey, pendingScroll, prefersReducedMotion]);
+  const goToSection = (type: string) => {
+    setMenuOpen(false);
+    const targetPage = plan.pages.find((p) => p.sections.some((s) => s.type === type));
+    if (!targetPage) return;
+    if (targetPage.key === page.key) {
+      document.getElementById(`sec-${type}`)?.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "start" });
+    } else {
+      setPendingScroll(type);
+      setPageKey(targetPage.key);
     }
   };
 
@@ -285,8 +379,8 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
           transition={{ duration: motionDuration }} onAnimationComplete={() => { hasRendered.current = true; }}>
           {sections.map((s, i) =>
             i === 0 && (s.type === "hero" || page.key === plan.pages[0]?.key)
-              ? <Hero key={`${page.key}-${i}`} s={s} c={c} l={l} name={plan.businessName} design={plan.design} composition={plan.composition} />
-              : <Section key={`${page.key}-${i}`} s={s} c={c} l={l} alt={i % 2 === 0} form={plan.contactForm} design={plan.design} composition={plan.composition} palette={palette} />,
+              ? <Hero key={`${page.key}-${i}`} s={s} c={c} l={l} name={plan.businessName} design={plan.design} composition={plan.composition} ctas={ctas} onCta={goToSection} />
+              : <Section key={`${page.key}-${i}`} s={s} c={c} l={l} alt={i % 2 === 0} form={plan.contactForm} design={plan.design} composition={plan.composition} palette={palette} ctas={ctas} onCta={goToSection} />,
           )}
         </motion.div>
       </AnimatePresence>

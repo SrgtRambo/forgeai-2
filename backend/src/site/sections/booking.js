@@ -1,6 +1,9 @@
 // Booking section.
 // Variant: inline-form (date, time, party or service, name, contact).
-// Submissions save to localStorage and show successMessage.
+// Submissions save to localStorage; the success message is honest
+// about that until a delivery endpoint exists (see cta-targets.js).
+
+import { resolveSuccessMessage } from "../cta-targets.js";
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
@@ -11,7 +14,7 @@ function esc(s) {
   );
 }
 function sectionId(content) {
-  return `booking-${esc((content.sectionId || "booking").toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`;
+  return esc((content.sectionId || "booking").toLowerCase().replace(/[^a-z0-9]+/g, "-"));
 }
 
 export const type = "booking";
@@ -58,9 +61,9 @@ export const variants = {
               })
               .join("")}
             <button type="submit" class="btn">${esc(form.submitLabel || "Request booking")}</button>
-            <p id="${id}-message" class="form-message" role="status" aria-live="polite"></p>
+            <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
           </form>
-          <p id="${id}-success" class="success-message" hidden>${esc(form.successMessage || "Thanks! Your booking request has been received.")}</p>
+          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "booking", !!ctx.formEndpoint))}</p>
         </section>
       `;
     },

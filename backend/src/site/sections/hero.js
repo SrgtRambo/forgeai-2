@@ -18,6 +18,17 @@ function imageCredit(ctx, id) {
   return `<p class="image-credit">Photo by ${esc(c.photographer)} on ${c.provider === "unsplash" ? "Unsplash" : c.provider || "Stock"}</p>`;
 }
 
+// Hero CTAs, resolved in buildPage from the primary action and the
+// sections that actually exist. Renders nothing when no destination
+// resolves — a hero with a dead button is worse than one without.
+function ctaRow(ctx, center = false) {
+  const ctas = ctx.ctas;
+  if (!ctas || (!ctas.primary && !ctas.secondary)) return "";
+  const link = (cta, cls) =>
+    `<a href="${esc(cta.href)}" class="btn ${cls}"${cta.focusForm ? ` data-focus-form` : ""}>${esc(cta.label)}</a>`;
+  return `<div class="hero-ctas${center ? " hero-ctas-center" : ""}">${ctas.primary ? link(ctas.primary, "hero-cta-primary") : ""}${ctas.secondary ? link(ctas.secondary, "btn-secondary hero-cta-secondary") : ""}</div>`;
+}
+
 export const type = "hero";
 export const variants = {
   centered: {
@@ -33,6 +44,7 @@ export const variants = {
         <section class="hero centered" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="hero-heading">
           <h1 id="hero-heading">${heading}</h1>
           ${body ? `<p class="hero-body">${body}</p>` : ""}
+          ${ctaRow(ctx, true)}
           ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
         </section>
       `;
@@ -59,6 +71,7 @@ export const variants = {
         <section class="hero split-image" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="hero-heading">
           <h1 id="hero-heading">${heading}</h1>
           ${body ? `<p class="hero-body">${body}</p>` : ""}
+          ${ctaRow(ctx)}
           ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
         </section>
       `;
@@ -93,6 +106,7 @@ export const variants = {
             ${imageCredit(ctx, imageId)}
             <h1 id="hero-heading">${heading}</h1>
             ${body ? `<p class="hero-body">${body}</p>` : ""}
+            ${ctaRow(ctx, true)}
           </div>
         </section>
       `;
@@ -128,6 +142,7 @@ export const variants = {
             ${imageCredit(ctx, imageId)}
             <h1 id="hero-heading">${heading}</h1>
             ${body ? `<p class="hero-body">${body}</p>` : ""}
+            ${ctaRow(ctx, true)}
           </div>
         </section>
       `;
@@ -159,6 +174,7 @@ export const variants = {
           <h1 id="hero-heading">${heading}</h1>
           ${body ? `<p class="hero-body">${body}</p>` : ""}
           ${stat ? `<div class="hero-stat"><strong>${stat}</strong><span>${statLabel}</span></div>` : ""}
+          ${ctaRow(ctx)}
           ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
         </section>
       `;
@@ -212,6 +228,7 @@ export const variants = {
               <div class="scene-content">
                 ${i === 0 ? `<h1 id="hero-heading">${s.heading}</h1>` : `<p class="scene-heading">${s.heading}</p>`}
                 ${s.body ? `<p class="scene-body">${s.body}</p>` : ""}
+                ${i === 0 ? ctaRow(ctx, true) : ""}
               </div>
             </div>`,
               )
@@ -260,6 +277,7 @@ export const variants = {
           <div class="display-inner">
             <h1 id="hero-heading">${heading}</h1>
             ${body ? `<p class="display-body">${body}</p>` : ""}
+            ${ctaRow(ctx)}
             ${hasImage ? `<div class="display-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
           </div>
         </section>
@@ -300,6 +318,7 @@ export const variants = {
           <div class="shader-content">
             <h1 id="hero-heading">${heading}</h1>
             ${body ? `<p class="shader-body">${body}</p>` : ""}
+            ${ctaRow(ctx, true)}
             ${hasImage ? `<div class="shader-image"><img src="${esc(url)}" alt="${alt}"${motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
           </div>
         </section>
@@ -341,6 +360,7 @@ export const variants = {
           <div class="depth-text">
             <h1 id="hero-heading">${heading}</h1>
             ${body ? `<p class="depth-body">${body}</p>` : ""}
+            ${ctaRow(ctx)}
           </div>
           <div class="depth-stage" aria-hidden="true">
             <div class="depth-scene">

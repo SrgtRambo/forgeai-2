@@ -10,6 +10,12 @@ import { rootVariables } from "./design/tokens.js";
 import { contrastRatio } from "./design/palette.js";
 import { SECTION_MODULES } from "./sections/index.js";
 import { isValidFontPairing } from "./design/fonts.js";
+import {
+  auditBuiltFiles,
+  collectContact,
+  findSectionTarget,
+  resolveHeroCtas,
+} from "./cta-targets.js";
 
 // Effects kit (fx-kit.css / fx-kit.js, trimmed from the kit in
 // ~/workspace/forge-ai-effects-kit) plus the vendored motion libs. Read
@@ -67,14 +73,43 @@ function resolveImageUrl(imageId, images) {
   return `assets/images/${imageId}.jpg`;
 }
 
+/**
+ * Give a rendered section a stable anchor id from its type (first
+ * occurrence keeps the bare type, later ones get -2, -3, ...) so hero
+ * and nav CTAs can link to it. Sections that already set an id on
+ * their root element keep it.
+ */
+function ensureSectionId(html, type, counts) {
+  const n = (counts.get(type) || 0) + 1;
+  counts.set(type, n);
+  const id = n === 1 ? type : `${type}-${n}`;
+  return html.replace(/<(section|footer|nav)(\s[^>]*)?>/, (m, tag, attrs = "") => {
+    if (/\bid\s*=/.test(attrs)) return m;
+    return `<${tag} id="${id}"${attrs}>`;
+  });
+}
+
 /** Build a single HTML page from a page spec. */
-function buildPage(page, spec, images, baseUrl) {
+function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
   const { sections, slug, title, description } = page;
   const heroImageId = sections.find((s) => s && s.type === "hero")?.content?.imageId;
   const heroSectionIds = sections.filter(s => s && s.type === "hero").map(s => "hero-" + s.slug + "-" + (s.variant || "").replace(/[^a-z0-9]+/g, "-")).join(" ");
   const heroImageUrl = heroImageId ? resolveImageUrl(heroImageId, images) : "";
   const fontPairing = spec.design.fonts;
   const palette = spec.design.palette;
+  // Hero + nav CTAs, resolved once per page from the primary action and
+  // the sections that actually exist: a button is only rendered when
+  // its destination is real (a booking/contact section on this or
+  // another page, or a phone/email the business supplied). Hrefs are
+  // resolved here, never taken from model-written content.
+  const heroContent = sections.find((s) => s && s.type === "hero")?.content || {};
+  const findTarget = (type) => findSectionTarget(spec, type, slug);
+  const ctas = resolveHeroCtas({
+    primaryAction: spec.brief?.primaryAction || "contact",
+    contact: siteCtx.contact || { phone: null, email: null, telHref: null },
+    findTarget,
+    labels: { primary: heroContent.primaryCtaLabel, secondary: heroContent.secondaryCtaLabel },
+  });
 
   const head = [
     `<!doctype html>`,
@@ -106,6 +141,7 @@ function buildPage(page, spec, images, baseUrl) {
     .filter(Boolean)
     .join("\n");
 
+  const sectionIdCounts = new Map();
   const bodySections = sections
     .map((section, i) => {
       if (!section || !section.type) return "";
@@ -129,6 +165,12 @@ function buildPage(page, spec, images, baseUrl) {
         radius: spec.design.radius,
         motion: section.motion || spec.design.motion,
         imageStyle: spec.design.imageStyle,
+        // Resolved CTAs (hero + nav fall back to the primary action) and
+        // the delivery endpoint, if the site owner configured one.
+        ctas,
+        navCta: ctas.primary,
+        contact: siteCtx.contact || { phone: null, email: null, telHref: null },
+        formEndpoint: siteCtx.formEndpoint || "",
       };
       const rendered = variant.render(ctx);
       if (!rendered) return "";
@@ -149,7 +191,10 @@ function buildPage(page, spec, images, baseUrl) {
       if (section.motion === "none") {
         out = out.replace(/<(section|footer|nav) /, `<$1 data-motion="none" `);
       }
-      return out;
+      // Last: a stable anchor id for the section, so CTAs can link to
+      // it. Applied after the class/data-motion rewrites above, which
+      // match on the tag name followed by a space or class=".
+      return ensureSectionId(out, section.type, sectionIdCounts);
     })
     .filter(Boolean)
     .join("\n");
@@ -267,6 +312,13 @@ function buildCss(spec, usedSections) {
   lines.push("@media (max-width: 768px) { .container { padding: 0 1rem; } }");
   lines.push(".form-message { min-height: 1.2em; }");
   lines.push(".success-message { font-weight: 600; color: var(--brand); }");
+  // Hero CTAs (resolved in buildPage; shared by every hero variant).
+  // Primary is the brand button; secondary is an outline that reads on
+  // light and dark heroes alike.
+  lines.push(".hero-ctas { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: calc(var(--space-unit) * 1.5); }");
+  lines.push(".hero-ctas-center { justify-content: center; }");
+  lines.push(".hero-ctas .btn-secondary { background: transparent; border: 1px solid currentColor; color: inherit; }");
+  lines.push(".hero-ctas .btn-secondary:hover { filter: none; background: color-mix(in srgb, currentColor 10%, transparent); }");
   lines.push(
     `.btn { display: inline-block; background: var(--brand); color: ${btnText}; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; transition: filter 0.15s ease, transform 0.15s ease-out; }`,
   );
@@ -575,6 +627,23 @@ function buildJs(spec) {
       const item = button.closest('.faq-item');
       button.setAttribute('aria-expanded', String(!expanded));
       if (item) item.classList.toggle('open', !expanded);
+    });
+  });
+
+  // Hero CTA links that target a form section focus the form's first
+  // field after the jump, so "Book now" lands the visitor in the form
+  // instead of just above it. Cross-page links navigate away first,
+  // so the handler no-ops there — the anchor scroll still applies.
+  document.querySelectorAll('a[data-focus-form]').forEach((link) => {
+    link.addEventListener('click', () => {
+      const hash = link.getAttribute('href') || '';
+      const id = hash.split('#')[1];
+      if (!id || hash.indexOf('.html') >= 0) return;
+      window.setTimeout(() => {
+        const section = document.getElementById(id);
+        const field = section && section.querySelector('input, select, textarea');
+        if (field) field.focus({ preventScroll: true });
+      }, 450);
     });
   });
 
@@ -983,6 +1052,13 @@ export async function buildSite(spec, images = [], options = {}) {
   const { baseUrl = "" } = options;
   const files = {};
   const usedSections = [];
+  // Resolved once for the whole site: contact details the business
+  // actually supplied (for tel:/mailto: CTAs) and the form delivery
+  // endpoint, if the owner configured one.
+  const siteCtx = {
+    contact: collectContact(spec),
+    formEndpoint: spec.meta?.formEndpoint || "",
+  };
 
   // Collect used section type/variant pairs for CSS deduplication.
   for (const page of spec.pages) {
@@ -995,7 +1071,7 @@ export async function buildSite(spec, images = [], options = {}) {
 
   // HTML pages.
   for (const page of spec.pages) {
-    const html = buildPage(page, spec, images, baseUrl);
+    const html = buildPage(page, spec, images, baseUrl, siteCtx);
     files[`${page.slug}.html`] = html;
   }
 
@@ -1062,6 +1138,15 @@ export async function buildSite(spec, images = [], options = {}) {
   const forbidden = checkForbiddenOutput(files);
   if (forbidden.length) {
     throw new Error(`Build failed: unresolved placeholders found: ${forbidden.join("; ")}`);
+  }
+
+  // Dead-link audit: no href="#", no unresolvable anchor, no button
+  // without a handler, no form without an honest success message. A
+  // build that fails here ships nothing — the generation is retried
+  // instead of publishing a site with dead controls.
+  const deadLinks = auditBuiltFiles(files);
+  if (deadLinks.length) {
+    throw new Error(`Build failed: dead links or controls found: ${deadLinks.join("; ")}`);
   }
 
   return { files, usedSections, imageCredits: images || [] };

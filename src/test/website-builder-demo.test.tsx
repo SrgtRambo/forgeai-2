@@ -125,6 +125,26 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
     expect(saveProject).not.toHaveBeenCalled();
   });
 
+  it("opens the current draft in a new tab from the preview step", () => {
+    const request = { ...emptyRequest(), name: "Northside Bike Works", description: "Bicycle repair for local commuters." };
+    const plan = cleanPlan({
+      businessName: request.name,
+      request,
+      pages: [{
+        key: "home",
+        label: "Home",
+        sections: [{ type: "hero", title: "Sample repairs", body: "Illustrative demo copy.", items: [], cta: null }],
+      }],
+    });
+    const open = vi.spyOn(window, "open").mockReturnValue({} as Window);
+    renderBuilder({ request, plan, initialStep: 4 });
+
+    fireEvent.click(screen.getByRole("button", { name: "Open preview" }));
+
+    expect(open).toHaveBeenCalledWith("/preview", "_blank", "noopener");
+    expect(sessionStorage.getItem("forgeai-preview-draft")).toContain("Northside Bike Works");
+  });
+
   it("shows and persists the demo label with a saved draft", async () => {
     const request: WebsiteRequest = {
       ...emptyRequest(),

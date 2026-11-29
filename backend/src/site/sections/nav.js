@@ -1,20 +1,32 @@
 // Navigation section.
 // Variants: split (logo left, links + CTA right), centered (logo above links), minimal (logo + one CTA).
+// A link or CTA only renders when its destination is real: links
+// without a destination are dropped, and the CTA falls back to the
+// page's primary-action target (resolved in buildPage) instead of "#".
+
+import { isRealHref } from "../cta-targets.js";
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
 
+/** The nav CTA: the content's own link when real, else the resolved primary-action target. */
+function navCta(ctx) {
+  const { content } = ctx;
+  const href = isRealHref(content.ctaHref) ? content.ctaHref : (ctx.navCta ? ctx.navCta.href : "");
+  const label = content.ctaLabel || (ctx.navCta ? ctx.navCta.label : "");
+  if (!label || !href) return "";
+  return `<a href="${esc(href)}" class="nav-cta">${esc(label)}</a>`;
+}
+
 function navLinks(ctx) {
   const { content, palette } = ctx;
-  const links = Array.isArray(content.links) ? content.links : [];
-  const cta = content.ctaLabel
-    ? `<a href="${content.ctaHref || "#"}" class="nav-cta">${esc(content.ctaLabel)}</a>`
-    : "";
+  const links = (Array.isArray(content.links) ? content.links : [])
+    .filter((l) => l && l.label && isRealHref(l.href));
   return `
     <nav class="nav-links" aria-label="Primary navigation">
-      ${links.map((l) => `<a href="${esc(l.href || "#")}">${esc(l.label)}</a>`).join("")}
+      ${links.map((l) => `<a href="${esc(l.href)}">${esc(l.label)}</a>`).join("")}
     </nav>
-    ${cta}
+    ${navCta(ctx)}
   `;
 }
 
@@ -79,14 +91,12 @@ export const variants = {
     render(ctx) {
       const { content, density, radius: rad } = ctx;
       const brand = esc(content.brand || ctx.content.businessName || "Forge AI");
-      const ctaLabel = esc(content.ctaLabel || "Contact");
-      const ctaHref = esc(content.ctaHref || "#");
       return `
         <section class="nav-section minimal fx-header" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="nav-heading">
           <h2 id="nav-heading" class="sr-only">Primary navigation</h2>
           <div class="nav-inner minimal-inner">
             <div class="nav-brand">${brand}</div>
-            <a href="${ctaHref}" class="nav-cta">${ctaLabel}</a>
+            ${navCta(ctx)}
           </div>
         </section>
       `;

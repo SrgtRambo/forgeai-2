@@ -1,6 +1,8 @@
 // CTA section.
 // Variants: band, card, split-image.
 
+import { isRealHref } from "../cta-targets.js";
+
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
 function esc(s) {
@@ -11,6 +13,17 @@ function esc(s) {
 }
 function sectionId(content) {
   return `cta-${esc((content.sectionId || "cta").toLowerCase().replace(/[^a-z0-9]+/g, "-"))}`;
+}
+
+// The section button: the content's own link when real, else the
+// page's primary-action target. No label or no destination means no
+// button — never a link to "#".
+function ctaButton(ctx) {
+  const { content } = ctx;
+  if (!content.buttonLabel) return "";
+  const href = isRealHref(content.buttonHref) ? content.buttonHref : (ctx.navCta ? ctx.navCta.href : "");
+  if (!href) return "";
+  return `<a href="${esc(href)}" class="btn">${esc(content.buttonLabel)}</a>`;
 }
 
 function imgUrl(ctx, id) {
@@ -37,7 +50,7 @@ export const variants = {
               <h2 id="${id}-heading">${heading}</h2>
               ${body ? `<p>${body}</p>` : ""}
             </div>
-            ${content.buttonLabel ? `<a href="${esc(content.buttonHref || "#")}" class="btn">${esc(content.buttonLabel)}</a>` : ""}
+            ${ctaButton(ctx)}
           </div>
         </section>
       `;
@@ -63,7 +76,7 @@ export const variants = {
           <div class="cta-card">
             <h2 id="${id}-heading">${heading}</h2>
             ${body ? `<p>${body}</p>` : ""}
-            ${content.buttonLabel ? `<a href="${esc(content.buttonHref || "#")}" class="btn">${esc(content.buttonLabel)}</a>` : ""}
+            ${ctaButton(ctx)}
           </div>
         </section>
       `;
@@ -93,7 +106,7 @@ export const variants = {
             <div class="cta-text">
               <h2 id="${id}-heading">${heading}</h2>
               ${body ? `<p>${body}</p>` : ""}
-              ${content.buttonLabel ? `<a href="${esc(content.buttonHref || "#")}" class="btn">${esc(content.buttonLabel)}</a>` : ""}
+              ${ctaButton(ctx)}
             </div>
             ${url ? `<div class="cta-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
           </div>
@@ -130,7 +143,7 @@ export const variants = {
           <div class="cta-glass-card">
             <h2 id="${id}-heading">${heading}</h2>
             ${body ? `<p>${body}</p>` : ""}
-            ${content.buttonLabel ? `<a href="${esc(content.buttonHref || "#")}" class="btn">${esc(content.buttonLabel)}</a>` : ""}
+            ${ctaButton(ctx)}
             ${imageCredit(ctx, imageId)}
           </div>
         </section>
@@ -165,7 +178,7 @@ export const variants = {
           <div class="cta-inner backdrop-inner">
             <h2 id="${id}-heading">${heading}</h2>
             ${body ? `<p>${body}</p>` : ""}
-            ${content.buttonLabel ? `<a href="${esc(content.buttonHref || "#")}" class="btn">${esc(content.buttonLabel)}</a>` : ""}
+            ${ctaButton(ctx)}
           </div>
         </section>
       `;
