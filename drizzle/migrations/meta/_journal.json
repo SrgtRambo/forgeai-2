@@ -43,6 +43,13 @@
       "when": 1795919125821,
       "tag": "0005_apply_migration_2_deploy_columns",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795919540028,
+      "tag": "0006_add_notify_email_to_forge_projects",
+      "breakpoints": true
     }
   ]
 }
