@@ -50,6 +50,13 @@
       "when": 1795919540028,
       "tag": "0006_add_notify_email_to_forge_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795920655028,
+      "tag": "0007_apply_payments_new_table_migration",
+      "breakpoints": true
     }
   ]
 }
