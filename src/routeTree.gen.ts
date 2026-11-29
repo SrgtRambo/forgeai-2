@@ -28,6 +28,7 @@ import { Route as ShareTokenRouteImport } from './routes/share.$token'
 import { Route as AuthenticatedInboxProjectIdRouteImport } from './routes/_authenticated/inbox.$projectId'
 import { Route as ApiAiForgeSiteEditRouteImport } from './routes/api/ai/forge-site-edit'
 import { Route as ApiAiForgeSitePlanRouteImport } from './routes/api/ai/forge-site-plan'
+import { Route as ApiSiteAnalyticsRouteImport } from './routes/api/site/analytics'
 import { Route as ApiSiteCheckoutRouteImport } from './routes/api/site/checkout'
 import { Route as ApiSiteDeployRouteImport } from './routes/api/site/deploy'
 import { Route as ApiSiteDownloadRouteImport } from './routes/api/site/download'
@@ -134,6 +135,11 @@ const ApiAiForgeSitePlanRoute = ApiAiForgeSitePlanRouteImport.update({
   path: '/api/ai/forge-site-plan',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSiteAnalyticsRoute = ApiSiteAnalyticsRouteImport.update({
+  id: '/api/site/analytics',
+  path: '/api/site/analytics',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSiteCheckoutRoute = ApiSiteCheckoutRouteImport.update({
   id: '/api/site/checkout',
   path: '/api/site/checkout',
@@ -206,6 +212,7 @@ export interface FileRoutesByFullPath {
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/site/analytics': typeof ApiSiteAnalyticsRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
   '/api/site/deploy': typeof ApiSiteDeployRoute
   '/api/site/download': typeof ApiSiteDownloadRoute
@@ -236,6 +243,7 @@ export interface FileRoutesByTo {
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/site/analytics': typeof ApiSiteAnalyticsRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
   '/api/site/deploy': typeof ApiSiteDeployRoute
   '/api/site/download': typeof ApiSiteDownloadRoute
@@ -268,6 +276,7 @@ export interface FileRoutesById {
   '/_authenticated/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/site/analytics': typeof ApiSiteAnalyticsRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
   '/api/site/deploy': typeof ApiSiteDeployRoute
   '/api/site/download': typeof ApiSiteDownloadRoute
@@ -300,6 +309,7 @@ export interface FileRouteTypes {
     | '/inbox/$projectId'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
+    | '/api/site/analytics'
     | '/api/site/checkout'
     | '/api/site/deploy'
     | '/api/site/download'
@@ -330,6 +340,7 @@ export interface FileRouteTypes {
     | '/inbox/$projectId'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
+    | '/api/site/analytics'
     | '/api/site/checkout'
     | '/api/site/deploy'
     | '/api/site/download'
@@ -361,6 +372,7 @@ export interface FileRouteTypes {
     | '/_authenticated/inbox/$projectId'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
+    | '/api/site/analytics'
     | '/api/site/checkout'
     | '/api/site/deploy'
     | '/api/site/download'
@@ -383,6 +395,7 @@ export interface RootRouteChildren {
   ShareTokenRoute: typeof ShareTokenRoute
   ApiAiForgeSiteEditRoute: typeof ApiAiForgeSiteEditRoute
   ApiAiForgeSitePlanRoute: typeof ApiAiForgeSitePlanRoute
+  ApiSiteAnalyticsRoute: typeof ApiSiteAnalyticsRoute
   ApiSiteCheckoutRoute: typeof ApiSiteCheckoutRouteWithChildren
   ApiSiteDeployRoute: typeof ApiSiteDeployRoute
   ApiSiteDownloadRoute: typeof ApiSiteDownloadRoute
@@ -529,6 +542,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAiForgeSitePlanRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/site/analytics': {
+      id: '/api/site/analytics'
+      path: '/api/site/analytics'
+      fullPath: '/api/site/analytics'
+      preLoaderRoute: typeof ApiSiteAnalyticsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/site/checkout': {
       id: '/api/site/checkout'
       path: '/api/site/checkout'
@@ -653,6 +673,7 @@ const rootRouteChildren: RootRouteChildren = {
   ShareTokenRoute: ShareTokenRoute,
   ApiAiForgeSiteEditRoute: ApiAiForgeSiteEditRoute,
   ApiAiForgeSitePlanRoute: ApiAiForgeSitePlanRoute,
+  ApiSiteAnalyticsRoute: ApiSiteAnalyticsRoute,
   ApiSiteCheckoutRoute: ApiSiteCheckoutRouteWithChildren,
   ApiSiteDeployRoute: ApiSiteDeployRoute,
   ApiSiteDownloadRoute: ApiSiteDownloadRoute,

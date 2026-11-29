@@ -12,6 +12,8 @@ import { buildFxJs, buildSite, type BuildImage } from "../../backend/src/site/bu
 import "./fx-kit-assets.server";
 import { cleanPlan, type SitePlan } from "./site-plan";
 import { collectPlanImages, planToSpec } from "./plan-to-spec";
+import { readProjectAnalytics } from "./site-analytics.server";
+import type { ProjectAnalyticsState } from "./site-analytics";
 import { readStripeKey } from "./site-customer.server";
 import type { SubmissionsDb } from "./site-submissions.server";
 
@@ -72,7 +74,11 @@ export async function buildSiteFilesForPlan(
   plan: SitePlan,
   projectId: string,
   fetchPhoto: (url: string) => Promise<Uint8Array | null>,
-  options: { turnstileSiteKey?: string; paymentsConfigured?: boolean } = {},
+  options: {
+    turnstileSiteKey?: string;
+    paymentsConfigured?: boolean;
+    analytics?: ProjectAnalyticsState;
+  } = {},
 ): Promise<Record<string, string | Uint8Array | Buffer>> {
   const wanted = collectPlanImages(plan);
   const buffers = new Map<string, Uint8Array>();
@@ -85,6 +91,7 @@ export async function buildSiteFilesForPlan(
   const { spec: convertedSpec, images } = planToSpec(plan, projectId, {
     availableImageIds: new Set(buffers.keys()),
     ...(options.paymentsConfigured ? { paymentsConfigured: true } : {}),
+    ...(options.analytics ? { analytics: options.analytics } : {}),
   });
   const spec = specForAvailableKit(convertedSpec, buildFxJs(convertedSpec));
   const buildImages: BuildImage[] = images.map((img) => ({
@@ -98,6 +105,7 @@ export async function buildSiteFilesForPlan(
     siteKey: projectId,
     ...(options.paymentsConfigured ? { paymentsConfigured: true } : {}),
     ...(options.turnstileSiteKey ? { turnstileSiteKey: options.turnstileSiteKey } : {}),
+    ...(options.analytics ? { analytics: options.analytics } : {}),
   });
   return files;
 }
@@ -165,6 +173,9 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
     if (!row) return json(404, { error: "That project could not be found." });
     if (row.user_id !== userId) return json(404, { error: "That project could not be found." });
     const paymentsConfigured = (await readStripeKey(deps.db, projectId)).length > 0;
+    // Analytics settings for this project (tolerant: no row, missing
+    // columns, or any error → no tracking, never an error).
+    const analytics = await readProjectAnalytics(deps.db, projectId);
 
     const plan = cleanPlan(row.plan);
     if (!plan) {
@@ -179,6 +190,7 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
       files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto, {
         turnstileSiteKey: deps.turnstileSiteKey,
         paymentsConfigured,
+        analytics,
       });
     } catch {
       return json(503, { error: "The download could not be built right now. Try again shortly." });

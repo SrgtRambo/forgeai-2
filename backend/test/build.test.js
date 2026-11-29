@@ -108,6 +108,59 @@ test("build: every site ships the overflow guard and a working mobile nav toggle
   assert.ok(appJs.includes(".nav-menu a"), "app.js closes the menu when a menu link is tapped");
 });
 
+test("build: analytics emits the gtag snippet + verification meta when set", async () => {
+  const raw = fs.readFileSync(path.join(FIXTURE_DIR, "plumber.json"), "utf8");
+  const spec = buildSpecFromAnalysis(JSON.parse(raw));
+  const { files } = await buildSite(spec, spec.images, {
+    analytics: { ga4MeasurementId: "G-ABCDEF1234", googleSiteVerification: "ver-token-123" },
+  });
+  const html = files["index.html"];
+  assert.ok(
+    html.includes("https://www.googletagmanager.com/gtag/js?id=G-ABCDEF1234"),
+    "gtag.js script tag present",
+  );
+  assert.ok(html.includes("gtag('config', 'G-ABCDEF1234')"), "gtag config present");
+  assert.ok(
+    html.includes('<meta name="google-site-verification" content="ver-token-123">'),
+    "verification meta present",
+  );
+});
+
+test("build: analytics from spec.meta.analytics is honoured when no option is passed", async () => {
+  const raw = fs.readFileSync(path.join(FIXTURE_DIR, "plumber.json"), "utf8");
+  const spec = buildSpecFromAnalysis(JSON.parse(raw));
+  spec.meta.analytics = { ga4MeasurementId: "G-ABCDEF1234" };
+  const { files } = await buildSite(spec, spec.images, {});
+  assert.ok(files["index.html"].includes("gtag('config', 'G-ABCDEF1234')"), "gtag from spec.meta");
+  assert.ok(!files["index.html"].includes("google-site-verification"), "no verification meta when unset");
+});
+
+test("build: no analytics means no GA code at all", async () => {
+  const raw = fs.readFileSync(path.join(FIXTURE_DIR, "plumber.json"), "utf8");
+  const spec = buildSpecFromAnalysis(JSON.parse(raw));
+  const { files } = await buildSite(spec, spec.images, { baseUrl: "https://example.com" });
+  for (const [path, content] of Object.entries(files)) {
+    if (typeof content !== "string") continue;
+    assert.ok(!content.includes("gtag"), `${path} has no gtag code`);
+    assert.ok(!content.includes("google-site-verification"), `${path} has no verification meta`);
+    assert.ok(!content.includes("googletagmanager"), `${path} has no tag manager reference`);
+  }
+});
+
+test("build: a malformed GA4 id ships no tag (fail-closed)", async () => {
+  const raw = fs.readFileSync(path.join(FIXTURE_DIR, "plumber.json"), "utf8");
+  const spec = buildSpecFromAnalysis(JSON.parse(raw));
+  const { files } = await buildSite(spec, spec.images, {
+    analytics: { ga4MeasurementId: "UA-12345678-1", googleSiteVerification: "ver-token-123" },
+  });
+  const html = files["index.html"];
+  assert.ok(!html.includes("gtag"), "no gtag code for a malformed id");
+  assert.ok(
+    html.includes('<meta name="google-site-verification" content="ver-token-123">'),
+    "the valid verification meta still ships",
+  );
+});
+
 test("build-spec: a business with no design input gets its type preset design", () => {
   const spec = buildSpecFromAnalysis({ businessType: "restaurant", businessName: "Testaurant", businessSummary: "Food." });
   const preset = DESIGN_PRESETS["warm-local"];

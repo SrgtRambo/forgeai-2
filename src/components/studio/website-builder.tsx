@@ -16,8 +16,9 @@ import { EditChat } from "@/components/studio/edit-chat";
 import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
 import { savePreviewDraft } from "@/lib/preview-draft";
 import { backend } from "@/lib/backend";
-import { approveProject, deployProject, downloadProjectZip, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, saveProject, updateProjectDraft, updateProjectNotifyEmail, updateProjectStripeKey } from "@/lib/api";
+import { approveProject, deployProject, downloadProjectZip, getProjectAnalyticsState, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, saveProject, updateProjectAnalytics, updateProjectDraft, updateProjectNotifyEmail, updateProjectStripeKey } from "@/lib/api";
 import { isValidEmailAddress } from "@/lib/site-submissions";
+import { validateGa4MeasurementId, validateGoogleSiteVerification } from "@/lib/site-analytics";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import {
   COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, findClarifications, requestToMessage, sampleWebsiteRequest, type Clarification, type WebsiteRequest,
@@ -91,6 +92,15 @@ export function WebsiteBuilder(props: {
   const [notifyEmailError, setNotifyEmailError] = useState<string | null>(null);
   const [savingNotifyEmail, setSavingNotifyEmail] = useState(false);
 
+  // Analytics & search (connectors plan §4.1): the owner's GA4
+  // measurement id + Google site verification string, baked into the
+  // built site. Blank means no tracking.
+  const [ga4MeasurementId, setGa4MeasurementId] = useState("");
+  const [googleSiteVerification, setGoogleSiteVerification] = useState("");
+  const [analyticsSaved, setAnalyticsSaved] = useState<{ ga4MeasurementId: string | null; googleSiteVerification: string | null } | null>(null);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const [savingAnalytics, setSavingAnalytics] = useState(false);
+
   // Per-site Stripe payments (design doc §2C): the owner's own test key,
   // stored server-side and never shown again. Blank means payments off.
   const [stripeKey, setStripeKey] = useState("");
@@ -105,6 +115,9 @@ export function WebsiteBuilder(props: {
       setDeployStateLoaded(true);
       setNotifyEmail("");
       setNotifyEmailSaved(null);
+      setGa4MeasurementId("");
+      setGoogleSiteVerification("");
+      setAnalyticsSaved(null);
       setStripeKey("");
       setPaymentsConfigured(false);
       return;
@@ -127,6 +140,16 @@ export function WebsiteBuilder(props: {
         if (cancelled) return;
         setNotifyEmail(s.notifyEmail ?? "");
         setNotifyEmailSaved(s.notifyEmail ?? null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+      });
+    getProjectAnalyticsState(savedId)
+      .then((s) => {
+        if (cancelled) return;
+        setGa4MeasurementId(s.ga4MeasurementId ?? "");
+        setGoogleSiteVerification(s.googleSiteVerification ?? "");
+        setAnalyticsSaved(s);
       })
       .catch(() => {
         if (cancelled) return;
@@ -411,6 +434,37 @@ export function WebsiteBuilder(props: {
     }
   };
 
+  // Analytics & search (connectors plan §4.1): save the GA4
+  // measurement id + Google site verification string. Blank clears
+  // them (no tracking). Download or deploy again after saving so the
+  // built site carries the tag.
+  const saveAnalytics = async () => {
+    if (!savedId) return;
+    const ga4 = validateGa4MeasurementId(ga4MeasurementId);
+    if (!ga4.ok) {
+      setAnalyticsError(ga4.error);
+      return;
+    }
+    const ver = validateGoogleSiteVerification(googleSiteVerification);
+    if (!ver.ok) {
+      setAnalyticsError(ver.error);
+      return;
+    }
+    setAnalyticsError(null);
+    setSavingAnalytics(true);
+    try {
+      const s = await updateProjectAnalytics(savedId, { ga4MeasurementId: ga4.value, googleSiteVerification: ver.value });
+      setGa4MeasurementId(s.ga4MeasurementId ?? "");
+      setGoogleSiteVerification(s.googleSiteVerification ?? "");
+      setAnalyticsSaved(s);
+      toast.success(s.ga4MeasurementId ? "Analytics saved — download or deploy again so the site carries the GA4 tag." : "Analytics turned off.");
+    } catch (e) {
+      setAnalyticsError("Could not save analytics: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setSavingAnalytics(false);
+    }
+  };
+
   // Per-site Stripe payments (design doc §2C): save the owner's own
   // TEST secret key (sk_test_…). The key is stored server-side and
   // never shown again — the field is cleared on save, and removing the
@@ -600,6 +654,55 @@ export function WebsiteBuilder(props: {
               <Button variant="outline" size="sm" onClick={() => void saveNotifyEmail()} disabled={savingNotifyEmail || notifyEmail.trim() === (notifyEmailSaved ?? "")}>
                 {savingNotifyEmail ? "Saving…" : "Save email"}
               </Button>
+            </div>
+          </div>
+        )}
+
+        {savedId && (
+          <div className="mt-6 rounded-xl border border-border bg-card/60 p-4">
+            <h3 className="text-sm font-semibold">Analytics &amp; search</h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Track visits with your own Google Analytics 4 property — find the id in GA4 → Admin →
+              Data Streams. The site verification string is from Google Search Console. Leave both
+              blank for no tracking.
+            </p>
+            <div className="mt-3 flex flex-col gap-2">
+              <div>
+                <Label htmlFor="ga4-id" className="sr-only">GA4 measurement id</Label>
+                <Input
+                  id="ga4-id"
+                  placeholder="G-XXXXXXXXXX"
+                  value={ga4MeasurementId}
+                  onChange={(e) => { setGa4MeasurementId(e.target.value); setAnalyticsError(null); }}
+                  aria-label="GA4 measurement id"
+                />
+              </div>
+              <div>
+                <Label htmlFor="google-site-verification" className="sr-only">Google site verification</Label>
+                <Input
+                  id="google-site-verification"
+                  placeholder="Google site verification string"
+                  value={googleSiteVerification}
+                  onChange={(e) => { setGoogleSiteVerification(e.target.value); setAnalyticsError(null); }}
+                  aria-label="Google site verification"
+                />
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+                <div className="flex-1">
+                  {analyticsError && (
+                    <p className="mt-1 text-xs text-destructive" role="alert">{analyticsError}</p>
+                  )}
+                  {!analyticsError && analyticsSaved?.ga4MeasurementId && (
+                    <p className="mt-1 text-xs text-muted-foreground" role="status">Analytics on — visits are tracked in GA4 ({analyticsSaved.ga4MeasurementId}).</p>
+                  )}
+                  {!analyticsError && !analyticsSaved?.ga4MeasurementId && (
+                    <p className="mt-1 text-xs text-muted-foreground">No tracking — the built site carries no analytics code.</p>
+                  )}
+                </div>
+                <Button variant="outline" size="sm" onClick={() => void saveAnalytics()} disabled={savingAnalytics || (ga4MeasurementId.trim() === (analyticsSaved?.ga4MeasurementId ?? "") && googleSiteVerification.trim() === (analyticsSaved?.googleSiteVerification ?? ""))}>
+                  {savingAnalytics ? "Saving…" : "Save analytics"}
+                </Button>
+              </div>
             </div>
           </div>
         )}

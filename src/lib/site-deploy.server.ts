@@ -21,6 +21,7 @@
 // reaches the browser, the repo, or an error message.
 import { cleanPlan } from "./site-plan";
 import { buildSiteFilesForPlan, defaultFetchPhoto } from "./site-download.server";
+import { readProjectAnalytics } from "./site-analytics.server";
 import { readStripeKey } from "./site-customer.server";
 import type { SubmissionsDb } from "./site-submissions.server";
 
@@ -243,12 +244,14 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
     if (!token) return json(503, { error: MISSING_TOKEN_MESSAGE });
 
     const paymentsConfigured = (await readStripeKey(deps.db, projectId)).length > 0;
+    const analytics = await readProjectAnalytics(deps.db, projectId);
 
     let files: Record<string, string | Uint8Array | Buffer>;
     try {
       files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto, {
         turnstileSiteKey: deps.turnstileSiteKey,
         paymentsConfigured,
+        analytics,
       });
     } catch {
       return json(503, { error: "The site could not be built right now. Try again shortly." });

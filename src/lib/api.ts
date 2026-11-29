@@ -234,6 +234,54 @@ export async function updateProjectNotifyEmail(projectId: string, email: string 
   if (error) throw new Error(error.message);
 }
 
+// ── Per-site analytics + search (connectors plan §4.1) ──
+// The owner's GA4 measurement id + Google site verification string,
+// set in Studio and baked into the built site by the download/deploy
+// routes. Both are public ids, never secrets. The columns arrive with
+// migration supabase/migrations/20261128_forge_site_analytics.sql;
+// until it is applied the read falls back to "no tracking" (same
+// pattern as getProjectNotifyState) and a save throws the honest
+// database error instead of pretending it saved.
+export interface ProjectAnalyticsState {
+  ga4MeasurementId: string | null;
+  googleSiteVerification: string | null;
+}
+
+function analyticsState(body: unknown): ProjectAnalyticsState {
+  const out = body as { ga4MeasurementId?: unknown; googleSiteVerification?: unknown };
+  const ga4 = typeof out.ga4MeasurementId === "string" && out.ga4MeasurementId.trim() ? out.ga4MeasurementId.trim() : null;
+  const ver = typeof out.googleSiteVerification === "string" && out.googleSiteVerification.trim() ? out.googleSiteVerification.trim() : null;
+  return { ga4MeasurementId: ga4, googleSiteVerification: ver };
+}
+
+export async function getProjectAnalyticsState(projectId: string): Promise<ProjectAnalyticsState> {
+  const blank: ProjectAnalyticsState = { ga4MeasurementId: null, googleSiteVerification: null };
+  try {
+    const res = await fetch(`/api/site/analytics?projectId=${encodeURIComponent(projectId)}`, {
+      headers: { authorization: `Bearer ${await inboxToken()}` },
+    });
+    const body: unknown = await res.json().catch(() => ({}));
+    if (!res.ok) return blank;
+    return analyticsState(body);
+  } catch {
+    return blank;
+  }
+}
+
+export async function updateProjectAnalytics(
+  projectId: string,
+  input: { ga4MeasurementId: string | null; googleSiteVerification: string | null },
+): Promise<ProjectAnalyticsState> {
+  const res = await fetch("/api/site/analytics", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
+    body: JSON.stringify({ projectId, ...input }),
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not save the analytics settings."));
+  return analyticsState(body);
+}
+
 // ── Per-site Stripe payments (design doc §2C) ──
 // The owner's Stripe test key is set and removed through the server
 // route (service role); the browser never sees the key — the route

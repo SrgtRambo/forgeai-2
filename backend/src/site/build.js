@@ -186,6 +186,15 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
     siteCtx.turnstileSiteKey && siteCtx.siteKey
       ? `<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`
       : "",
+    // Analytics (connectors plan §4.1): the standard gtag.js snippet
+    // + the Search Console verification meta — only when the owner
+    // set them in Studio. Blank means no tracking code at all.
+    siteCtx.analytics?.ga4MeasurementId
+      ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${esc(siteCtx.analytics.ga4MeasurementId)}"></script>\n<script>window.dataLayer = window.dataLayer || [];function gtag(){dataLayer.push(arguments);}gtag('js', new Date());gtag('config', '${esc(siteCtx.analytics.ga4MeasurementId)}');</script>`
+      : "",
+    siteCtx.analytics?.googleSiteVerification
+      ? `<meta name="google-site-verification" content="${esc(siteCtx.analytics.googleSiteVerification)}">`
+      : "",
     spec.meta.businessName && baseUrl
       ? `<link rel="canonical" href="${esc(baseUrl)}/${slug}.html">`
       : "",
@@ -1505,14 +1514,31 @@ function checkForbiddenOutput(files) {
   return issues;
 }
 
+/** Analytics settings for a build (connectors plan §4.1): normalise
+ *  the options/meta shape to { ga4MeasurementId, googleSiteVerification }
+ *  with empty strings for anything unset. The GA4 id is only kept when
+ *  it matches G- + 10 letters/digits — anything else ships no tag. */
+function resolveAnalytics(raw) {
+  const ga4 = typeof raw?.ga4MeasurementId === "string" ? raw.ga4MeasurementId.trim() : "";
+  const ver =
+    typeof raw?.googleSiteVerification === "string" ? raw.googleSiteVerification.trim() : "";
+  return {
+    ga4MeasurementId: /^G-[A-Za-z0-9]{10}$/.test(ga4) ? ga4 : "",
+    googleSiteVerification: ver,
+  };
+}
+
 /** Build all site files from a spec.
- * options: { baseUrl, qaStatus, imageContents, siteKey, submitUrl, turnstileSiteKey }.
+ * options: { baseUrl, qaStatus, imageContents, siteKey, submitUrl, turnstileSiteKey, analytics }.
  * siteKey (options, else spec.meta.siteKey) wires the forms to the
  * Forge AI submissions API: the build emits window.FORGE_SITE and the
  * forms POST to submitUrl (default DEFAULT_SUBMIT_URL). With no key
  * the forms keep their honest local-only behaviour. turnstileSiteKey
  * (the public Cloudflare Turnstile site key) renders the challenge
- * widget in the forms; without it the forms work exactly as before. */
+ * widget in the forms; without it the forms work exactly as before.
+ * analytics { ga4MeasurementId, googleSiteVerification } (options,
+ * else spec.meta.analytics) bakes the gtag.js snippet + the Search
+ * Console verification meta into <head>; unset means no GA code. */
 export async function buildSite(spec, images = [], options = {}) {
   const { baseUrl = "" } = options;
   const files = {};
@@ -1532,6 +1558,13 @@ export async function buildSite(spec, images = [], options = {}) {
   const paymentsConfigured =
     options.paymentsConfigured === true || spec.meta?.paymentsConfigured === true;
   const checkoutUrl = options.checkoutUrl || DEFAULT_CHECKOUT_URL;
+  // Analytics (connectors plan §4.1): options win, then the converted
+  // spec's meta. The GA4 id must match the G-XXXXXXXXXX shape to be
+  // emitted at all (fail-closed: a bad id ships no tag, even though
+  // the Studio card and the server route already validate it); the
+  // verification string is emitted only when non-blank. Both values
+  // are escaped where they land in the HTML (see buildPage).
+  const analytics = resolveAnalytics(options.analytics ?? spec.meta?.analytics);
   const siteCtx = {
     contact: collectContact(spec),
     formEndpoint: spec.meta?.formEndpoint || "",
@@ -1540,6 +1573,7 @@ export async function buildSite(spec, images = [], options = {}) {
     turnstileSiteKey,
     paymentsConfigured,
     checkoutUrl,
+    analytics,
   };
 
   // Collect used section type/variant pairs for CSS deduplication.

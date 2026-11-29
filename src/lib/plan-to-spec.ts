@@ -49,6 +49,10 @@ export interface PlanToSpecOptions {
    *  §2C). Carried on spec.meta so buildSite can render real Checkout
    *  buttons; only ever a boolean, never the key. */
   paymentsConfigured?: boolean;
+  /** The owner's analytics settings (connectors plan §4.1). Carried on
+   *  spec.meta so buildSite can bake the GA tag + verification meta
+   *  into the built HTML; blank values are dropped, never emitted. */
+  analytics?: { ga4MeasurementId?: string | null; googleSiteVerification?: string | null };
 }
 
 type Section = Record<string, unknown>;
@@ -709,6 +713,22 @@ export function planToSpec(
     demoMode: plan.demoMode,
   };
   if (options.paymentsConfigured) meta.paymentsConfigured = true;
+  if (options.analytics) {
+    const ga4 =
+      typeof options.analytics.ga4MeasurementId === "string"
+        ? options.analytics.ga4MeasurementId.trim()
+        : "";
+    const ver =
+      typeof options.analytics.googleSiteVerification === "string"
+        ? options.analytics.googleSiteVerification.trim()
+        : "";
+    if (ga4 || ver) {
+      meta.analytics = {
+        ...(ga4 ? { ga4MeasurementId: ga4 } : {}),
+        ...(ver ? { googleSiteVerification: ver } : {}),
+      };
+    }
+  }
   if (contact.email || contact.phone) {
     meta.contact = {
       ...(contact.email ? { email: contact.email } : {}),

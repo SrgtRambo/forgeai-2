@@ -493,6 +493,40 @@ describe("POST /api/site/deploy", () => {
     expect(decodeFile(byName.get("index.html")!.data)).toContain('"paymentsConfigured":false');
   });
 
+  it("deploys the site with the GA tag + verification meta when analytics are set on the project", async () => {
+    const { handler, vercel } = handlerWith({
+      projects: [projectRow({ ga4_measurement_id: "G-ABCDEF1234", google_site_verification: "ver-token-123" })],
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(200);
+    const deploy = vercel.calls.find((c) =>
+      c.url.startsWith("https://api.vercel.com/v13/deployments?"),
+    );
+    const deployBody = deploy?.body as {
+      files: Array<{ file: string; data: string; encoding: string }>;
+    };
+    const byName = new Map(deployBody.files.map((f) => [f.file, f]));
+    const index = decodeFile(byName.get("index.html")!.data);
+    expect(index).toContain("gtag('config', 'G-ABCDEF1234')");
+    expect(index).toContain('<meta name="google-site-verification" content="ver-token-123">');
+  });
+
+  it("deploys with no GA code when analytics are unset", async () => {
+    const { handler, vercel } = handlerWith({ projects: [projectRow()] });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(200);
+    const deploy = vercel.calls.find((c) =>
+      c.url.startsWith("https://api.vercel.com/v13/deployments?"),
+    );
+    const deployBody = deploy?.body as {
+      files: Array<{ file: string; data: string; encoding: string }>;
+    };
+    const byName = new Map(deployBody.files.map((f) => [f.file, f]));
+    const index = decodeFile(byName.get("index.html")!.data);
+    expect(index).not.toContain("gtag");
+    expect(index).not.toContain("google-site-verification");
+  });
+
   it("bounds polling: a deployment that never becomes READY answers 502, it does not hang", async () => {
     const { handler, vercel } = handlerWith({
       projects: [projectRow()],

@@ -40,9 +40,11 @@ vi.mock("@/lib/api", () => ({
   editDraft: vi.fn(),
   getProjectDeployState: vi.fn().mockResolvedValue({ approved: false, liveUrl: null, vercelProjectId: null }),
   getProjectNotifyState: vi.fn().mockResolvedValue({ notifyEmail: null }),
+  getProjectAnalyticsState: vi.fn().mockResolvedValue({ ga4MeasurementId: null, googleSiteVerification: null }),
   getProjectPaymentsState: vi.fn().mockResolvedValue({ paymentsConfigured: false }),
   updateProjectStripeKey: vi.fn(),
   updateProjectNotifyEmail: vi.fn(),
+  updateProjectAnalytics: vi.fn(),
   approveProject: vi.fn(),
   deployProject: vi.fn(),
 }));
