@@ -1,6 +1,6 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, Check, CircleAlert, Download, ExternalLink, Inbox, Laptop, Loader2, Monitor, Pencil, Smartphone, Tablet, Wand2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Download, ExternalLink, Inbox, Laptop, Loader2, Monitor, Pencil, Rocket, Smartphone, Tablet, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { SitePreview } from "@/components/site-preview";
 import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
 import { savePreviewDraft } from "@/lib/preview-draft";
 import { backend } from "@/lib/backend";
-import { downloadProjectZip, saveProject, updateProjectDraft } from "@/lib/api";
+import { approveProject, deployProject, downloadProjectZip, getProjectDeployState, saveProject, updateProjectDraft } from "@/lib/api";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import {
   COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, findClarifications, requestToMessage, sampleWebsiteRequest, type Clarification, type WebsiteRequest,
@@ -73,6 +73,39 @@ export function WebsiteBuilder(props: {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  // Approve & deploy: approval is the project's stage ("approved"); the
+  // live URL is recorded on the project by the deploy route. Both load
+  // with the saved project, so a fresh visit shows the real state.
+  const [approved, setApproved] = useState(false);
+  const [liveUrl, setLiveUrl] = useState<string | null>(null);
+  const [deployStateLoaded, setDeployStateLoaded] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [deploying, setDeploying] = useState(false);
+
+  useEffect(() => {
+    if (!savedId) {
+      setApproved(false);
+      setLiveUrl(null);
+      setDeployStateLoaded(true);
+      return;
+    }
+    let cancelled = false;
+    setDeployStateLoaded(false);
+    getProjectDeployState(savedId)
+      .then((s) => {
+        if (cancelled) return;
+        setApproved(s.approved);
+        setLiveUrl(s.liveUrl);
+        setDeployStateLoaded(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setDeployStateLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [savedId]);
   const [reconcileNote, setReconcileNote] = useState<string | null>(null);
   const [sampleNotice, setSampleNotice] = useState<string | null>(null);
   const [dismissedQuestions, setDismissedQuestions] = useState<string[]>([]);
@@ -283,6 +316,41 @@ export function WebsiteBuilder(props: {
     }
   };
 
+  // Approve this saved draft for deploy, then deploy it to Vercel.
+  // Approval covers the saved draft only: both actions refuse while
+  // there are unsaved changes, and saving a changed draft clears the
+  // approval (see save() below and updateProjectDraft in api.ts).
+  const approve = async () => {
+    if (!savedId || dirty) {
+      toast.error("Save your changes first — approval covers the saved draft.");
+      return;
+    }
+    setApproving(true);
+    try {
+      await approveProject(savedId);
+      setApproved(true);
+      toast.success("Draft approved — you can deploy it now.");
+    } catch (e) {
+      toast.error("Could not approve: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  const deploy = async () => {
+    if (!savedId || !approved || dirty) return;
+    setDeploying(true);
+    try {
+      const out = await deployProject(savedId);
+      setLiveUrl(out.url);
+      toast.success("Your site is live.");
+    } catch (e) {
+      toast.error("Could not deploy: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setDeploying(false);
+    }
+  };
+
   async function save() {
     if (!plan) return;
     setSaving(true);
@@ -290,6 +358,9 @@ export function WebsiteBuilder(props: {
       const input = { name: r.name.trim() || plan.businessName, brief: r.description.trim(), plan: { ...plan, request: r } };
       const saved = savedId ? await updateProjectDraft(savedId, input) : await saveProject(input);
       setDirty(false);
+      // A saved change is a new draft: the old approval does not carry
+      // over (updateProjectDraft reset the stage to "draft").
+      if (savedId) setApproved(false);
       props.onSaved(saved.id);
       toast.success(savedId ? "Draft updated" : "Draft saved to your projects");
     } catch (e) {
@@ -372,7 +443,10 @@ export function WebsiteBuilder(props: {
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-semibold">{plan.businessName}</h2>
-              <Badge variant="outline">Preview · not published</Badge>
+              {liveUrl
+                ? <Badge className="bg-success/15 text-success hover:bg-success/15">Live</Badge>
+                : <Badge variant="outline">Preview · not published</Badge>}
+              {approved && <Badge className="bg-success/15 text-success hover:bg-success/15">Approved</Badge>}
               {plan.demoMode && <Badge className="border-amber-400/50 bg-amber-400/15 text-amber-900 hover:bg-amber-400/15">Demo mode · fictional content</Badge>}
               {savedId && !dirty ? <Badge className="bg-success/15 text-success hover:bg-success/15">Saved</Badge> : <Badge variant="outline" className="border-amber-400/50 text-amber-300">Unsaved</Badge>}
             </div>
@@ -388,9 +462,27 @@ export function WebsiteBuilder(props: {
                 <Link to="/inbox/$projectId" params={{ projectId: savedId }}><Inbox aria-hidden /> Inbox</Link>
               </Button>
             )}
+            <Button variant="outline" onClick={() => void approve()} disabled={!savedId || dirty || approved || approving || !deployStateLoaded}
+              title={!savedId ? "Save the draft first — approval covers a saved draft" : dirty ? "Save your changes first — approval covers the saved draft" : approved ? "This draft is approved and can be deployed" : "Approve this draft so it can be deployed to Vercel"}>
+              <Check aria-hidden /> {approved ? "Approved" : approving ? "Approving…" : "Approve"}
+            </Button>
+            <Button variant="forge" onClick={() => void deploy()} disabled={!savedId || !approved || dirty || deploying || !deployStateLoaded}
+              title={!savedId ? "Save the draft first — only a saved draft can be deployed" : dirty ? "Save your changes first — the deploy uses the saved draft" : !approved ? "Approve the draft first — only approved drafts can go live" : "Deploy this approved draft to Vercel"}>
+              <Rocket aria-hidden /> {deploying ? "Deploying…" : liveUrl ? "Deploy again" : "Deploy"}
+            </Button>
             <Button variant="forge" onClick={() => void save()} disabled={saving || (!!savedId && !dirty)}>{saving ? "Saving…" : savedId ? (dirty ? "Save changes" : "Saved") : "Save draft"}</Button>
           </div>
         </div>
+
+        {liveUrl && (
+          <div className="mt-4 rounded-xl border border-success/40 bg-success/10 p-4" role="status">
+            <p className="text-sm font-semibold">Live on Vercel</p>
+            <p className="mt-1 text-sm">
+              <a href={liveUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-4">{liveUrl}</a>
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">Forms on the live site send to your Forge AI inbox. Approve a new draft and deploy again to update it.</p>
+          </div>
+        )}
 
         <div className="mt-6 rounded-xl border border-border bg-card/60 p-4 sm:flex sm:items-center sm:justify-between sm:gap-4">
           <div>

@@ -1,0 +1,478 @@
+// Tests for POST /api/site/deploy (Approve & deploy to Vercel): the
+// handler with an injected fake Supabase client and a stubbed Vercel API
+// (fetch injection). No live database, no network to api.vercel.com — the
+// stub throws on any URL outside https://api.vercel.com/.
+import { describe, expect, it } from "vitest";
+import {
+  APPROVED_STAGE,
+  createDeployHandler,
+  MISSING_TOKEN_MESSAGE,
+  NOT_APPROVED_MESSAGE,
+  vercelProjectName,
+  vercelProjectUrl,
+} from "../lib/site-deploy.server";
+import type {
+  DbResult,
+  SubmissionQueryBuilder,
+  SubmissionsDb,
+  SubmissionTable,
+} from "../lib/site-submissions.server";
+import { northsidePlan } from "./northside-plan-fixture";
+
+type Row = Record<string, unknown>;
+const FAKE_JPEG = new TextEncoder().encode("fake-jpeg-bytes");
+
+// ── Fake Supabase client ──────────────────────────────────────────────
+// Only the chains the deploy handler uses: from().select().eq().maybeSingle()
+// for the load, and from().update().eq().select().single() for recording
+// the live URL. It records every update so tests can verify what was
+// written back to forge_projects.
+interface FakeDbOptions {
+  /** The deploy columns do not exist yet (migration not applied): the full
+   *  select and the record update both fail, as PostgREST would report. */
+  missingDeployColumns?: boolean;
+  /** The record update fails for another reason. */
+  updateFails?: boolean;
+}
+
+class FakeQuery implements SubmissionQueryBuilder {
+  private filters: Array<{ col: string; value: unknown }> = [];
+  private columns = "";
+  private pendingUpdate: Record<string, unknown> | null = null;
+
+  constructor(
+    private table: string,
+    private db: FakeDb,
+  ) {}
+
+  select(columns?: string): SubmissionQueryBuilder {
+    if (typeof columns === "string") this.columns = columns;
+    return this;
+  }
+  insert(): SubmissionQueryBuilder {
+    return this;
+  }
+  update(values: Record<string, unknown>): SubmissionQueryBuilder {
+    this.pendingUpdate = values;
+    return this;
+  }
+  eq(column: string, value: unknown): SubmissionQueryBuilder {
+    this.filters.push({ col: column, value });
+    return this;
+  }
+  gte(): SubmissionQueryBuilder {
+    return this;
+  }
+  order(): SubmissionQueryBuilder {
+    return this;
+  }
+  limit(): SubmissionQueryBuilder {
+    return this;
+  }
+  private filtered(): Row[] {
+    return this.db.rows(this.table).filter((r) =>
+      this.filters.every((f) => r[f.col] === f.value),
+    );
+  }
+  async maybeSingle(): Promise<DbResult> {
+    if (
+      this.table === "forge_projects" &&
+      this.db.options.missingDeployColumns &&
+      this.columns.includes("vercel_project_id")
+    ) {
+      return { data: null, error: { message: 'column "vercel_project_id" does not exist' } };
+    }
+    return { data: this.filtered()[0] ?? null, error: null };
+  }
+  async single(): Promise<DbResult> {
+    if (this.pendingUpdate) {
+      if (this.db.options.updateFails || this.db.options.missingDeployColumns) {
+        return { data: null, error: { message: 'column "live_url" does not exist' } };
+      }
+      const targets = this.filtered();
+      for (const row of targets) Object.assign(row, this.pendingUpdate);
+      this.db.updates.push({
+        table: this.table,
+        values: this.pendingUpdate,
+        filters: [...this.filters],
+      });
+      return { data: targets[0] ?? null, error: null };
+    }
+    return { data: this.filtered()[0] ?? null, error: null };
+  }
+  then<TResult1 = DbResult, TResult2 = never>(
+    onfulfilled?: ((value: DbResult) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): PromiseLike<TResult1 | TResult2> {
+    const data = this.filtered();
+    return Promise.resolve({ data, error: null, count: data.length }).then(
+      onfulfilled,
+      onrejected,
+    );
+  }
+}
+
+class FakeDb implements SubmissionsDb {
+  updates: Array<{
+    table: string;
+    values: Record<string, unknown>;
+    filters: Array<{ col: string; value: unknown }>;
+  }> = [];
+
+  constructor(
+    private projects: Row[],
+    public options: FakeDbOptions = {},
+  ) {}
+
+  rows(table: string): Row[] {
+    if (table !== "forge_projects") throw new Error(`unexpected table ${table}`);
+    return this.projects;
+  }
+
+  from(table: string): SubmissionTable {
+    return {
+      select: (columns?: string) => {
+        const q = new FakeQuery(table, this);
+        return q.select(columns);
+      },
+      insert: () => new FakeQuery(table, this),
+      update: (values: Record<string, unknown>) => new FakeQuery(table, this).update(values),
+    };
+  }
+}
+
+// ── Stubbed Vercel API ────────────────────────────────────────────────
+// Records every call; answers project create + deployment create + polls
+// from canned data. Throws on any non-Vercel URL, so a test that let the
+// handler reach the real API would fail loudly instead of deploying.
+interface VercelCall {
+  url: string;
+  method: string;
+  body: unknown;
+}
+
+interface StubVercelOptions {
+  pollStates?: string[];
+  failProjectCreate?: boolean;
+}
+
+function createStubVercel(options: StubVercelOptions = {}) {
+  const calls: VercelCall[] = [];
+  const pollStates = options.pollStates ?? ["BUILDING", "READY"];
+  let polls = 0;
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    if (!url.startsWith("https://api.vercel.com/")) {
+      throw new Error(`unexpected URL (not api.vercel.com): ${url}`);
+    }
+    const method = init?.method ?? "GET";
+    let body: unknown;
+    try {
+      body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    } catch {
+      body = undefined;
+    }
+    calls.push({ url, method, body });
+    if (method === "POST" && url === "https://api.vercel.com/v10/projects") {
+      if (options.failProjectCreate) {
+        return Response.json(
+          { error: { code: "invalid_project_name", message: "Project name already taken" } },
+          { status: 400 },
+        );
+      }
+      const b = body as { name: string };
+      return Response.json({ id: "prj_123", name: b.name }, { status: 200 });
+    }
+    if (method === "POST" && url.startsWith("https://api.vercel.com/v13/deployments?")) {
+      return Response.json(
+        {
+          id: "dpl_1",
+          url: "forge-northside-bike-works-proj-1-abc123.vercel.app",
+          name: "forge-northside-bike-works-proj-1",
+          readyState: "QUEUED",
+        },
+        { status: 200 },
+      );
+    }
+    if (method === "GET" && url.startsWith("https://api.vercel.com/v13/deployments/")) {
+      const state = pollStates[Math.min(polls, pollStates.length - 1)];
+      polls++;
+      return Response.json(
+        {
+          id: "dpl_1",
+          url: "forge-northside-bike-works-proj-1-abc123.vercel.app",
+          readyState: state,
+        },
+        { status: 200 },
+      );
+    }
+    throw new Error(`unexpected Vercel call ${method} ${url}`);
+  };
+  return { fetchFn: fetchFn as typeof fetch, calls, get polls() { return polls; } };
+}
+
+const projectRow = (overrides: Partial<Row> = {}): Row => ({
+  id: "proj-1",
+  user_id: "user-1",
+  name: "Northside Bike Works",
+  plan: northsidePlan(),
+  stage: APPROVED_STAGE,
+  vercel_project_id: null,
+  live_url: null,
+  ...overrides,
+});
+
+const authenticate = async (token: string): Promise<string | null> =>
+  token === "token-1" ? "user-1" : token === "token-2" ? "user-2" : null;
+
+interface HandlerSetup {
+  projects: Row[];
+  token?: string | null;
+  vercel?: StubVercelOptions;
+  dbOptions?: FakeDbOptions;
+  maxPolls?: number;
+}
+
+function handlerWith(setup: HandlerSetup) {
+  const vercel = createStubVercel(setup.vercel);
+  const db = new FakeDb(setup.projects, setup.dbOptions);
+  const handler = createDeployHandler({
+    db,
+    authenticate,
+    fetchPhoto: async () => FAKE_JPEG,
+    vercelToken: setup.token === undefined ? "vercel-token" : setup.token ?? undefined,
+    vercelFetch: vercel.fetchFn,
+    maxPolls: setup.maxPolls ?? 5,
+    pollDelayMs: 0,
+  });
+  return { handler, vercel, db };
+}
+
+const post = (
+  handler: (r: Request) => Promise<Response>,
+  body: unknown,
+  token?: string,
+) =>
+  handler(
+    new Request("http://localhost/api/site/deploy", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+    }),
+  );
+
+const decodeFile = (data: string) =>
+  new TextDecoder().decode(
+    Uint8Array.from(Buffer.from(data, "base64")),
+  );
+
+describe("vercelProjectName / vercelProjectUrl", () => {
+  it("derives a stable, URL-safe project name from the project", () => {
+    expect(vercelProjectName("Northside Bike Works", "proj-1")).toBe(
+      "forge-northside-bike-works-proj-1",
+    );
+    expect(vercelProjectName("Northside Bike Works", "proj-1")).toBe(
+      vercelProjectName("Northside Bike Works", "proj-1"),
+    );
+    expect(vercelProjectName("Café & Bakery!", "abcdef12-3456")).toBe(
+      "forge-caf-bakery-abcdef12",
+    );
+  });
+
+  it("builds the stable production URL from the project name", () => {
+    expect(vercelProjectUrl("forge-northside-bike-works-proj-1")).toBe(
+      "https://forge-northside-bike-works-proj-1.vercel.app",
+    );
+  });
+});
+
+describe("POST /api/site/deploy", () => {
+  it("returns 401 without a bearer token", async () => {
+    const { handler } = handlerWith({ projects: [projectRow()] });
+    const res = await post(handler, { projectId: "proj-1" });
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 404 for an unknown project id", async () => {
+    const { handler } = handlerWith({ projects: [projectRow()] });
+    const res = await post(handler, { projectId: "missing" }, "token-1");
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 404 when the caller does not own the project", async () => {
+    const { handler } = handlerWith({ projects: [projectRow()] });
+    const res = await post(handler, { projectId: "proj-1" }, "token-2");
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 405 for a non-POST method", async () => {
+    const { handler } = handlerWith({ projects: [projectRow()] });
+    const res = await handler(new Request("http://localhost/api/site/deploy"));
+    expect(res.status).toBe(405);
+  });
+
+  it("refuses an unapproved draft with 403 and never calls Vercel", async () => {
+    const { handler, vercel } = handlerWith({
+      projects: [projectRow({ stage: "draft" })],
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe(NOT_APPROVED_MESSAGE);
+    expect(vercel.calls).toEqual([]);
+  });
+
+  it("returns 400 when the approved project has no website draft", async () => {
+    const { handler } = handlerWith({
+      projects: [projectRow({ plan: { businessName: "No pages here" } })],
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(400);
+  });
+
+  it("returns an honest 503 when no Vercel token is configured", async () => {
+    const { handler, vercel } = handlerWith({ projects: [projectRow()], token: null });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe(MISSING_TOKEN_MESSAGE);
+    expect(body.error).toContain("VERCEL_TOKEN");
+    expect(body.error).toContain("Account Settings");
+    expect(vercel.calls).toEqual([]);
+  });
+
+  it("creates the project, deploys, polls to READY and records the live URL", async () => {
+    const { handler, vercel, db } = handlerWith({ projects: [projectRow()] });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { url: string; projectName: string };
+    expect(body.url).toBe("https://forge-northside-bike-works-proj-1.vercel.app");
+    expect(body.projectName).toBe("forge-northside-bike-works-proj-1");
+
+    // Project create: static, no framework.
+    const create = vercel.calls.find((c) => c.url === "https://api.vercel.com/v10/projects");
+    expect(create?.method).toBe("POST");
+    expect(create?.body).toEqual({ name: "forge-northside-bike-works-proj-1", framework: null });
+
+    // Deployment create: into the new project, production, static.
+    const deploy = vercel.calls.find((c) =>
+      c.url.startsWith("https://api.vercel.com/v13/deployments?"),
+    );
+    expect(deploy?.method).toBe("POST");
+    const deployBody = deploy?.body as {
+      name: string;
+      project: string;
+      files: Array<{ file: string; data: string; encoding: string }>;
+      target: string;
+      projectSettings: { framework: string | null };
+    };
+    expect(deployBody.project).toBe("prj_123");
+    expect(deployBody.target).toBe("production");
+    expect(deployBody.projectSettings).toEqual({ framework: null });
+    const byName = new Map(deployBody.files.map((f) => [f.file, f]));
+    expect([...byName.keys()]).toContain("index.html");
+    expect([...byName.keys()]).toContain("contact.html");
+    expect(byName.get("index.html")?.encoding).toBe("base64");
+    expect(decodeFile(byName.get("index.html")!.data)).toContain('"siteKey":"proj-1"');
+    // vercel.json with cleanUrls in the deployed file set.
+    expect(decodeFile(byName.get("vercel.json")!.data)).toBe(
+      JSON.stringify({ cleanUrls: true }),
+    );
+
+    // Polled BUILDING once, then READY.
+    expect(vercel.polls).toBe(2);
+
+    // The live URL + Vercel project id were recorded on the project.
+    expect(db.updates).toHaveLength(1);
+    const recorded = db.updates[0]!;
+    expect(recorded.table).toBe("forge_projects");
+    expect(recorded.values.live_url).toBe(
+      "https://forge-northside-bike-works-proj-1.vercel.app",
+    );
+    expect(recorded.values.vercel_project_id).toBe("prj_123");
+    expect(recorded.filters).toContainEqual({ col: "id", value: "proj-1" });
+  });
+
+  it("redeploys into the recorded Vercel project without creating another", async () => {
+    const { handler, vercel, db } = handlerWith({
+      projects: [projectRow({ vercel_project_id: "prj_existing", live_url: "https://forge-northside-bike-works-proj-1.vercel.app" })],
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(200);
+    expect(vercel.calls.some((c) => c.url === "https://api.vercel.com/v10/projects")).toBe(false);
+    const deploy = vercel.calls.find((c) =>
+      c.url.startsWith("https://api.vercel.com/v13/deployments?"),
+    );
+    expect((deploy?.body as { project: string }).project).toBe("prj_existing");
+    expect(db.updates[0]!.values.vercel_project_id).toBe("prj_existing");
+  });
+
+  it("bounds polling: a deployment that never becomes READY answers 502, it does not hang", async () => {
+    const { handler, vercel } = handlerWith({
+      projects: [projectRow()],
+      vercel: { pollStates: ["BUILDING"] },
+      maxPolls: 3,
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string; deploymentId: string; url: string };
+    expect(body.error).toContain("still building");
+    expect(body.deploymentId).toBe("dpl_1");
+    expect(body.url).toContain("vercel.app");
+    expect(vercel.polls).toBe(3);
+  });
+
+  it("answers 502 with the deployment id when Vercel reports the deployment failed", async () => {
+    const { handler } = handlerWith({
+      projects: [projectRow()],
+      vercel: { pollStates: ["ERROR"] },
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string; deploymentId: string };
+    expect(body.error).toContain("deployment failed");
+    expect(body.deploymentId).toBe("dpl_1");
+  });
+
+  it("answers 502 with the live URL when recording it on the project fails", async () => {
+    const { handler } = handlerWith({
+      projects: [projectRow()],
+      dbOptions: { updateFails: true },
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string; url: string; projectName: string };
+    expect(body.url).toBe("https://forge-northside-bike-works-proj-1.vercel.app");
+    expect(body.error).toContain(body.url);
+    expect(body.error).toContain("20261128_forge_site_deploy.sql");
+  });
+
+  it("still deploys when the deploy columns do not exist yet, and says the URL could not be recorded", async () => {
+    const { handler, vercel } = handlerWith({
+      projects: [projectRow()],
+      dbOptions: { missingDeployColumns: true },
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string; url: string };
+    expect(body.url).toBe("https://forge-northside-bike-works-proj-1.vercel.app");
+    expect(body.error).toContain("could not record");
+    // The deploy itself happened (project created, deployment created).
+    expect(vercel.calls.some((c) => c.url === "https://api.vercel.com/v10/projects")).toBe(true);
+  });
+
+  it("answers 502 when Vercel cannot create the project", async () => {
+    const { handler } = handlerWith({
+      projects: [projectRow()],
+      vercel: { failProjectCreate: true },
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(502);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toContain("could not create the project");
+    expect(body.error).toContain("already taken");
+  });
+});

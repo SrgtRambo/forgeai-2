@@ -22,6 +22,10 @@ vi.mock("@/lib/api", () => ({
   saveBusinessProfile: vi.fn(),
   saveProject: vi.fn(),
   updateProjectDraft: vi.fn(),
+  downloadProjectZip: vi.fn(),
+  getProjectDeployState: vi.fn().mockResolvedValue({ approved: false, liveUrl: null, vercelProjectId: null }),
+  approveProject: vi.fn(),
+  deployProject: vi.fn(),
 }));
 
 function renderBuilder(options: {

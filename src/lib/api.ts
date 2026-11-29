@@ -125,7 +125,10 @@ export async function deleteProject(id: string): Promise<void> {
 }
 
 export async function updateProjectDraft(id: string, input: { name: string; brief: string; plan: SitePlan }): Promise<ApiProject> {
-  const { data, error } = await backend.from("forge_projects").update({ ...input, updated_at: new Date().toISOString() }).eq("id", id).select(COLS).single();
+  // Saving a changed draft resets approval: stage "approved" covers the
+  // draft as it was when the owner approved it, never a newer edit. The
+  // owner approves the new draft again before it can deploy.
+  const { data, error } = await backend.from("forge_projects").update({ ...input, stage: "draft", updated_at: new Date().toISOString() }).eq("id", id).select(COLS).single();
   if (error) throw new Error(error.message);
   return data as ApiProject;
 }
@@ -175,6 +178,49 @@ export async function markSubmissionRead(id: string, status: "read" | "archived"
     const body: unknown = await res.json().catch(() => ({}));
     throw new Error(inboxError(body, "Could not update that submission."));
   }
+}
+
+// ── Approve & deploy to Vercel ──
+// Approval is forge_projects.stage = "approved" (see
+// src/lib/site-deploy.server.ts). The deploy route re-checks it
+// server-side; these browser-client helpers only ever touch the
+// signed-in owner's own rows (RLS), same as saving a draft.
+export interface ProjectDeployState {
+  approved: boolean; liveUrl: string | null; vercelProjectId: string | null;
+}
+
+export async function getProjectDeployState(projectId: string): Promise<ProjectDeployState> {
+  const { data, error } = await backend.from("forge_projects").select("stage, live_url, vercel_project_id").eq("id", projectId).maybeSingle();
+  if (error) {
+    // The deploy columns arrive with the migration; until it is applied,
+    // fall back to the stage alone so approval still reads correctly.
+    const { data: base, error: baseError } = await backend.from("forge_projects").select("stage").eq("id", projectId).maybeSingle();
+    if (baseError || !base) return { approved: false, liveUrl: null, vercelProjectId: null };
+    return { approved: (base as { stage: string }).stage === "approved", liveUrl: null, vercelProjectId: null };
+  }
+  if (!data) return { approved: false, liveUrl: null, vercelProjectId: null };
+  const row = data as { stage: string; live_url: string | null; vercel_project_id: string | null };
+  return { approved: row.stage === "approved", liveUrl: row.live_url ?? null, vercelProjectId: row.vercel_project_id ?? null };
+}
+
+export async function approveProject(projectId: string): Promise<void> {
+  const { error } = await backend.from("forge_projects").update({ stage: "approved", updated_at: new Date().toISOString() }).eq("id", projectId);
+  if (error) throw new Error(error.message);
+}
+
+export async function deployProject(projectId: string): Promise<{ url: string; projectName: string }> {
+  const res = await fetch("/api/site/deploy", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
+    body: JSON.stringify({ projectId }),
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not deploy the site."));
+  const out = body as { url?: unknown; projectName?: unknown };
+  if (typeof out.url !== "string" || typeof out.projectName !== "string") {
+    throw new Error("Could not deploy the site.");
+  }
+  return { url: out.url, projectName: out.projectName };
 }
 
 // ── The site ZIP: the saved draft as a downloadable static site ──

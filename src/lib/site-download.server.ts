@@ -7,7 +7,7 @@
 // Follows the same shape as src/lib/site-submissions.server.ts.
 import JSZip from "jszip";
 import { buildFxJs, buildSite, type BuildImage } from "../../backend/src/site/build.js";
-import { cleanPlan } from "./site-plan";
+import { cleanPlan, type SitePlan } from "./site-plan";
 import { collectPlanImages, planToSpec } from "./plan-to-spec";
 import type { SubmissionsDb } from "./site-submissions.server";
 
@@ -43,6 +43,44 @@ async function defaultFetchPhoto(url: string): Promise<Uint8Array | null> {
   } catch {
     return null;
   }
+}
+
+/** The download route's photo fetcher, shared with the deploy route. */
+export { defaultFetchPhoto };
+
+/**
+ * The saved-plan → static-files pipeline both the ZIP download and the
+ * Vercel deploy share: real photo bytes for every photo the plan
+ * references (a photo that will not download is dropped from the spec,
+ * not faked), `planToSpec` conversion, then `buildSite`. Throws when the
+ * site cannot be built; the caller turns that into its own error.
+ */
+export async function buildSiteFilesForPlan(
+  plan: SitePlan,
+  projectId: string,
+  fetchPhoto: (url: string) => Promise<Uint8Array | null>,
+): Promise<Record<string, string | Uint8Array | Buffer>> {
+  const wanted = collectPlanImages(plan);
+  const buffers = new Map<string, Uint8Array>();
+  await Promise.all(
+    wanted.map(async (img) => {
+      const bytes = await fetchPhoto(img.url);
+      if (bytes) buffers.set(img.id, bytes);
+    }),
+  );
+  const { spec: convertedSpec, images } = planToSpec(plan, projectId, {
+    availableImageIds: new Set(buffers.keys()),
+  });
+  const spec = specForAvailableKit(convertedSpec, buildFxJs(convertedSpec));
+  const buildImages: BuildImage[] = images.map((img) => ({
+    id: img.id,
+    source: "url",
+    slot: img.slot,
+    credit: img.credit,
+    _buffer: buffers.get(img.id),
+  }));
+  const { files } = await buildSite(spec, buildImages, { siteKey: projectId });
+  return files;
 }
 
 /**
@@ -100,29 +138,10 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
 
     // Real photo bytes for every photo the plan references; a photo
     // that will not download is dropped from the spec, not faked.
-    const wanted = collectPlanImages(plan);
-    const buffers = new Map<string, Uint8Array>();
-    await Promise.all(
-      wanted.map(async (img) => {
-        const bytes = await fetchPhoto(img.url);
-        if (bytes) buffers.set(img.id, bytes);
-      }),
-    );
-    const { spec: convertedSpec, images } = planToSpec(plan, projectId, {
-      availableImageIds: new Set(buffers.keys()),
-    });
-    const spec = specForAvailableKit(convertedSpec, buildFxJs(convertedSpec));
-    const buildImages: BuildImage[] = images.map((img) => ({
-      id: img.id,
-      source: "url",
-      slot: img.slot,
-      credit: img.credit,
-      _buffer: buffers.get(img.id),
-    }));
-
+    // Same build pipeline as the Vercel deploy (buildSiteFilesForPlan).
     let files: Record<string, string | Uint8Array | Buffer>;
     try {
-      ({ files } = await buildSite(spec, buildImages, { siteKey: projectId }));
+      files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto);
     } catch {
       return json(503, { error: "The download could not be built right now. Try again shortly." });
     }

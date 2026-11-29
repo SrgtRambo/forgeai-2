@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { InboxList } from "@/components/studio/inbox";
-import { getProject, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
+import { getProject, getProjectDeployState, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
 
 export const Route = createFileRoute("/_authenticated/inbox/$projectId")({
   head: () => ({
@@ -24,6 +24,7 @@ function InboxRoute() {
 // plain projectId, without a router.
 export function InboxPage({ projectId }: { projectId: string }) {
   const [projectName, setProjectName] = useState<string | null>(null);
+  const [liveUrl, setLiveUrl] = useState<string | null>(null);
   const [submissions, setSubmissions] = useState<InboxSubmission[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [markError, setMarkError] = useState<string | null>(null);
@@ -35,13 +36,14 @@ export function InboxPage({ projectId }: { projectId: string }) {
         // getProject goes through the browser client (RLS): a project that
         // is not yours comes back null, which is the friendly not-owner
         // error below — never a crash, and never another owner's name.
-        const [project, inbox] = await Promise.all([getProject(projectId), listInbox(projectId)]);
+        const [project, inbox, deployState] = await Promise.all([getProject(projectId), listInbox(projectId), getProjectDeployState(projectId)]);
         if (cancelled) return;
         if (!project) {
           setError("This project could not be found, or it belongs to someone else.");
           return;
         }
         setProjectName(project.name);
+        setLiveUrl(deployState.liveUrl);
         setSubmissions(inbox);
       } catch (e) {
         if (cancelled) return;
@@ -69,6 +71,12 @@ export function InboxPage({ projectId }: { projectId: string }) {
       <p className="mt-1 text-sm text-muted-foreground">
         Messages and booking requests visitors left on this site.
       </p>
+      {liveUrl && (
+        <p className="mt-2 text-sm">
+          Live site:{" "}
+          <a href={liveUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-4">{liveUrl}</a>
+        </p>
+      )}
 
       {!submissions && !error && (
         <p className="mt-8 text-sm text-muted-foreground" role="status">Loading inbox…</p>

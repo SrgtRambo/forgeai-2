@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxList } from "@/components/studio/inbox";
 import { WebsiteBuilder } from "@/components/studio/website-builder";
 import { InboxPage } from "@/routes/_authenticated/inbox.$projectId";
-import { getProject, listInbox, markSubmissionRead } from "@/lib/api";
+import { getProject, getProjectDeployState, listInbox, markSubmissionRead } from "@/lib/api";
 import type { InboxSubmission } from "@/lib/api";
 import { cleanPlan } from "@/lib/site-plan";
 import { emptyRequest, type WebsiteRequest } from "@/lib/website-request";
@@ -43,6 +43,10 @@ vi.mock("@/lib/api", () => ({
   saveBusinessProfile: vi.fn(),
   saveProject: vi.fn(),
   updateProjectDraft: vi.fn(),
+  downloadProjectZip: vi.fn(),
+  getProjectDeployState: vi.fn().mockResolvedValue({ approved: false, liveUrl: null, vercelProjectId: null }),
+  approveProject: vi.fn(),
+  deployProject: vi.fn(),
 }));
 
 const submissions: InboxSubmission[] = [
@@ -145,6 +149,24 @@ describe("InboxPage", () => {
 
     await waitFor(() => expect(screen.getByText("No submissions yet")).toBeInTheDocument());
     expect(screen.getByText(/downloaded or deployed with its key attached/)).toBeInTheDocument();
+  });
+
+  it("shows the live site link in the header when the project is deployed", async () => {
+    mockLoaded({ id: "project-1", name: "Northside Bike Works" }, submissions);
+    vi.mocked(getProjectDeployState).mockResolvedValue({
+      approved: true,
+      liveUrl: "https://forge-northside-bike-works-proj-1.vercel.app",
+      vercelProjectId: "prj_123",
+    });
+    render(<InboxPage projectId="project-1" />);
+
+    const link = await screen.findByRole("link", {
+      name: "https://forge-northside-bike-works-proj-1.vercel.app",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      "https://forge-northside-bike-works-proj-1.vercel.app",
+    );
   });
 
   it("shows a friendly error when the inbox cannot load", async () => {
