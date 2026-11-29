@@ -25,7 +25,10 @@ import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedProjectsRouteImport } from './routes/_authenticated/projects'
 import { Route as AuthenticatedStudioRouteImport } from './routes/_authenticated/studio'
 import { Route as ShareTokenRouteImport } from './routes/share.$token'
+import { Route as AuthenticatedInboxProjectIdRouteImport } from './routes/_authenticated/inbox.$projectId'
 import { Route as ApiAiForgeSitePlanRouteImport } from './routes/api/ai/forge-site-plan'
+import { Route as ApiSiteInboxRouteImport } from './routes/api/site/inbox'
+import { Route as ApiSiteSubmitRouteImport } from './routes/api/site/submit'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -106,9 +109,25 @@ const ShareTokenRoute = ShareTokenRouteImport.update({
   path: '/share/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedInboxProjectIdRoute =
+  AuthenticatedInboxProjectIdRouteImport.update({
+    id: '/inbox/$projectId',
+    path: '/inbox/$projectId',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const ApiAiForgeSitePlanRoute = ApiAiForgeSitePlanRouteImport.update({
   id: '/api/ai/forge-site-plan',
   path: '/api/ai/forge-site-plan',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSiteInboxRoute = ApiSiteInboxRouteImport.update({
+  id: '/api/site/inbox',
+  path: '/api/site/inbox',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSiteSubmitRoute = ApiSiteSubmitRouteImport.update({
+  id: '/api/site/submit',
+  path: '/api/site/submit',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -128,7 +147,10 @@ export interface FileRoutesByFullPath {
   '/projects': typeof AuthenticatedProjectsRoute
   '/studio': typeof AuthenticatedStudioRoute
   '/share/$token': typeof ShareTokenRoute
+  '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/site/inbox': typeof ApiSiteInboxRoute
+  '/api/site/submit': typeof ApiSiteSubmitRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -146,7 +168,10 @@ export interface FileRoutesByTo {
   '/projects': typeof AuthenticatedProjectsRoute
   '/studio': typeof AuthenticatedStudioRoute
   '/share/$token': typeof ShareTokenRoute
+  '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/site/inbox': typeof ApiSiteInboxRoute
+  '/api/site/submit': typeof ApiSiteSubmitRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -166,7 +191,10 @@ export interface FileRoutesById {
   '/_authenticated/projects': typeof AuthenticatedProjectsRoute
   '/_authenticated/studio': typeof AuthenticatedStudioRoute
   '/share/$token': typeof ShareTokenRoute
+  '/_authenticated/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/site/inbox': typeof ApiSiteInboxRoute
+  '/api/site/submit': typeof ApiSiteSubmitRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -186,7 +214,10 @@ export interface FileRouteTypes {
     | '/projects'
     | '/studio'
     | '/share/$token'
+    | '/inbox/$projectId'
     | '/api/ai/forge-site-plan'
+    | '/api/site/inbox'
+    | '/api/site/submit'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -204,7 +235,10 @@ export interface FileRouteTypes {
     | '/projects'
     | '/studio'
     | '/share/$token'
+    | '/inbox/$projectId'
     | '/api/ai/forge-site-plan'
+    | '/api/site/inbox'
+    | '/api/site/submit'
   id:
     | '__root__'
     | '/'
@@ -223,7 +257,10 @@ export interface FileRouteTypes {
     | '/_authenticated/projects'
     | '/_authenticated/studio'
     | '/share/$token'
+    | '/_authenticated/inbox/$projectId'
     | '/api/ai/forge-site-plan'
+    | '/api/site/inbox'
+    | '/api/site/submit'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -235,6 +272,8 @@ export interface RootRouteChildren {
   TermsRoute: typeof TermsRoute
   ShareTokenRoute: typeof ShareTokenRoute
   ApiAiForgeSitePlanRoute: typeof ApiAiForgeSitePlanRoute
+  ApiSiteInboxRoute: typeof ApiSiteInboxRoute
+  ApiSiteSubmitRoute: typeof ApiSiteSubmitRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -351,11 +390,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShareTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated/inbox/$projectId': {
+      id: '/_authenticated/inbox/$projectId'
+      path: '/inbox/$projectId'
+      fullPath: '/inbox/$projectId'
+      preLoaderRoute: typeof AuthenticatedInboxProjectIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/api/ai/forge-site-plan': {
       id: '/api/ai/forge-site-plan'
       path: '/api/ai/forge-site-plan'
       fullPath: '/api/ai/forge-site-plan'
       preLoaderRoute: typeof ApiAiForgeSitePlanRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/site/inbox': {
+      id: '/api/site/inbox'
+      path: '/api/site/inbox'
+      fullPath: '/api/site/inbox'
+      preLoaderRoute: typeof ApiSiteInboxRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/site/submit': {
+      id: '/api/site/submit'
+      path: '/api/site/submit'
+      fullPath: '/api/site/submit'
+      preLoaderRoute: typeof ApiSiteSubmitRouteImport
       parentRoute: typeof rootRouteImport
     }
   }
@@ -371,6 +431,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedProfileRoute: typeof AuthenticatedProfileRoute
   AuthenticatedProjectsRoute: typeof AuthenticatedProjectsRoute
   AuthenticatedStudioRoute: typeof AuthenticatedStudioRoute
+  AuthenticatedInboxProjectIdRoute: typeof AuthenticatedInboxProjectIdRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -383,6 +444,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedProfileRoute: AuthenticatedProfileRoute,
   AuthenticatedProjectsRoute: AuthenticatedProjectsRoute,
   AuthenticatedStudioRoute: AuthenticatedStudioRoute,
+  AuthenticatedInboxProjectIdRoute: AuthenticatedInboxProjectIdRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
@@ -397,6 +459,8 @@ const rootRouteChildren: RootRouteChildren = {
   TermsRoute: TermsRoute,
   ShareTokenRoute: ShareTokenRoute,
   ApiAiForgeSitePlanRoute: ApiAiForgeSitePlanRoute,
+  ApiSiteInboxRoute: ApiSiteInboxRoute,
+  ApiSiteSubmitRoute: ApiSiteSubmitRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

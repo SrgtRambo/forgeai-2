@@ -1,9 +1,11 @@
 // Contact section.
 // Variants: form-split (form left, details right), form-centered.
-// Submissions save to localStorage; the success message is honest
-// about that until a delivery endpoint exists (see cta-targets.js).
+// With a site key the form POSTs to the Forge AI submissions API
+// (window.FORGE_SITE, see build.js); without one submissions save to
+// localStorage and the success message is honest about that
+// (see cta-targets.js).
 
-import { resolveSuccessMessage } from "../cta-targets.js";
+import { honeypotFieldHtml, resolveSuccessMessage } from "../cta-targets.js";
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
@@ -32,8 +34,9 @@ export const variants = {
           ${body ? `<p class="contact-body">${body}</p>` : ""}
           <div class="contact-inner">
             <div class="contact-form">
-              <form id="${id}-form" novalidate>
+              <form id="${id}-form" data-form-type="contact"${ctx.siteKey ? ` data-site-key="${esc(ctx.siteKey)}"` : ""} novalidate>
                 ${renderFields(form.fields, id)}
+                ${honeypotFieldHtml(id)}
                 <button type="submit" class="btn">${esc(form.submitLabel || "Send message")}</button>
                 <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
               </form>
@@ -42,7 +45,7 @@ export const variants = {
               ${content.details ? `<div class="detail">${esc(content.details)}</div>` : ""}
             </div>
           </div>
-          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "contact", !!ctx.formEndpoint))}</p>
+          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "contact", !!ctx.formEndpoint || !!ctx.siteKey))}</p>
         </section>
       `;
     },
@@ -75,13 +78,14 @@ export const variants = {
           <h2 id="${id}-heading">${heading}</h2>
           ${body ? `<p class="contact-body">${body}</p>` : ""}
           <div class="contact-form">
-            <form id="${id}-form" novalidate>
+            <form id="${id}-form" data-form-type="contact"${ctx.siteKey ? ` data-site-key="${esc(ctx.siteKey)}"` : ""} novalidate>
               ${renderFields(form.fields, id)}
+              ${honeypotFieldHtml(id)}
               <button type="submit" class="btn">${esc(form.submitLabel || "Send message")}</button>
               <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
             </form>
           </div>
-          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "contact", !!ctx.formEndpoint))}</p>
+          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "contact", !!ctx.formEndpoint || !!ctx.siteKey))}</p>
         </section>
       `;
     },

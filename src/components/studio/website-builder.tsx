@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, Check, CircleAlert, ExternalLink, Laptop, Loader2, Monitor, Pencil, Smartphone, Tablet, Wand2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, ExternalLink, Inbox, Laptop, Loader2, Monitor, Pencil, Smartphone, Tablet, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -362,6 +362,11 @@ export function WebsiteBuilder(props: {
             <Button variant="outline" onClick={() => setStep(3)}><Pencil aria-hidden /> Edit requirements</Button>
             <Button variant="outline" onClick={() => void generate()} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
             <Button variant="outline" onClick={openPreview}><ExternalLink aria-hidden /> Open preview</Button>
+            {savedId && (
+              <Button variant="outline" asChild>
+                <Link to="/inbox/$projectId" params={{ projectId: savedId }}><Inbox aria-hidden /> Inbox</Link>
+              </Button>
+            )}
             <Button variant="forge" onClick={() => void save()} disabled={saving || (!!savedId && !dirty)}>{saving ? "Saving…" : savedId ? (dirty ? "Save changes" : "Saved") : "Save draft"}</Button>
           </div>
         </div>

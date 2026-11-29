@@ -190,6 +190,28 @@ export function resolveSuccessMessage(form, kind, hasEndpoint) {
   return HONEST_SUCCESS[kind];
 }
 
+// Honeypot field for forms: hidden from sighted users (off-screen via
+// .hp-field, out of the tab order) but labelled, so it is never a trap
+// for a real visitor who encounters it. Bots fill it; the submissions
+// API rejects any submission where it is non-empty.
+export function honeypotFieldHtml(id) {
+  return `<div class="hp-field" aria-hidden="true"><label for="${id}-website">Leave this field blank</label><input type="text" id="${id}-website" name="website" tabindex="-1" autocomplete="off"></div>`;
+}
+
+// Values a form's data-form-type may carry — the submissions API only
+// accepts these two.
+export const FORM_TYPES = ["contact", "booking"];
+
+/** Extract the window.FORGE_SITE config ({ siteKey, submitUrl }) from built HTML, if any. */
+export function extractForgeSite(html) {
+  const match = /window\.FORGE_SITE\s*=\s*\{([^}]*)\}/.exec(String(html));
+  if (!match) return null;
+  const body = match[1];
+  const siteKey = /"siteKey"\s*:\s*"([^"]*)"/.exec(body)?.[1] || "";
+  const submitUrl = /"submitUrl"\s*:\s*"([^"]*)"/.exec(body)?.[1] || "";
+  return { siteKey, submitUrl };
+}
+
 // Phrases that claim a submission reached the business. Used by the
 // build audit: with no delivery endpoint, none of these may appear in a
 // rendered form success message.
@@ -204,8 +226,12 @@ const WIRED_BUTTON_CLASSES = ["faq-question", "showcase-tab", "fx-carousel-btn"]
  * every in-page and cross-page anchor must resolve, every button must
  * be a form submit or a class the site JS wires, and every form must
  * have a success element whose copy does not claim a delivery that
- * never happened. Returns a list of issues (empty = clean). Callers
- * fail the build on any issue.
+ * never happened. Form wiring: a form with a siteKey must have a
+ * submit URL to send to, and a page with a submit URL must have every
+ * form typed (data-form-type) so the submission has a type. Key-less
+ * (local-only) builds carry no submit URL, so those rules stay silent
+ * for them. Returns a list of issues (empty = clean). Callers fail
+ * the build on any issue.
  */
 export function auditBuiltFiles(files) {
   const issues = [];
@@ -219,6 +245,9 @@ export function auditBuiltFiles(files) {
   for (const [path, content] of htmlFiles) {
     const html = String(content);
     const ids = idsByFile.get(path);
+    // Submissions wiring for this page, if the build emitted it.
+    const forgeSite = extractForgeSite(html);
+    const hasSubmitUrl = !!(forgeSite && forgeSite.submitUrl);
     for (const m of html.matchAll(/<a\b[^>]*href="([^"]*)"[^>]*>/gi)) {
       const href = m[1];
       if (!isRealHref(href)) {
@@ -253,12 +282,25 @@ export function auditBuiltFiles(files) {
     }
     for (const m of html.matchAll(/<form\b[^>]*id="([^"]+)"[^>]*>/gi)) {
       const formId = m[1];
+      const tag = m[0];
+      const formType = /data-form-type="([^"]*)"/i.exec(tag)?.[1] || "";
+      const formSiteKey = /data-site-key="([^"]*)"/i.exec(tag)?.[1] || "";
+      if (formSiteKey && !hasSubmitUrl) {
+        issues.push(`${path}: form #${formId} has a siteKey but no submit URL`);
+      }
+      if (hasSubmitUrl && !formType) {
+        issues.push(`${path}: form #${formId} has a submit URL but no data-form-type`);
+      } else if (formType && !FORM_TYPES.includes(formType)) {
+        issues.push(`${path}: form #${formId} has unknown data-form-type "${formType}"`);
+      }
       if (!ids.has(`${formId}-success`)) {
         issues.push(`${path}: form #${formId} has no success message element`);
         continue;
       }
       const success = new RegExp(`<[^>]*id="${formId}-success"[^>]*>([\\s\\S]*?)<\\/p>`, "i").exec(html);
-      if (success && DELIVERY_CLAIMS.test(success[1])) {
+      // Delivery claims are only a lie when nothing delivers: a page
+      // with a submit URL really does send the submission.
+      if (success && !hasSubmitUrl && DELIVERY_CLAIMS.test(success[1])) {
         issues.push(`${path}: form #${formId} success copy claims a delivery that never happens`);
       }
     }

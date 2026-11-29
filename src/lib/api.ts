@@ -129,3 +129,50 @@ export async function updateProjectDraft(id: string, input: { name: string; brie
   if (error) throw new Error(error.message);
   return data as ApiProject;
 }
+
+// ── The site inbox: submissions visitors left on a generated site ──
+// These go through the Foundable server routes (service role + ownership
+// check), not the browser client: the submissions table has no direct
+// grants. The session token follows the same pattern as generate()
+// (backend.auth.getSession() → Bearer token).
+export interface InboxSubmission {
+  id: string; type: "contact" | "booking"; name: string; email: string | null; phone: string | null;
+  message: string; bookingDate: string | null; bookingTime: string | null;
+  status: "new" | "read" | "archived"; createdAt: string;
+}
+
+async function inboxToken(): Promise<string> {
+  const { data } = await backend.auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new Error("Please sign in again.");
+  return token;
+}
+
+function inboxError(body: unknown, fallback: string): string {
+  const message = (body as { error?: unknown } | null)?.error;
+  return typeof message === "string" && message ? message : fallback;
+}
+
+export async function listInbox(projectId: string): Promise<InboxSubmission[]> {
+  const res = await fetch(`/api/site/inbox?projectId=${encodeURIComponent(projectId)}`, {
+    headers: { authorization: `Bearer ${await inboxToken()}` },
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not load the inbox."));
+  // The route returns { submissions: [...] }; accept a bare array too.
+  const rows = Array.isArray(body) ? body : (body as { submissions?: unknown }).submissions;
+  if (!Array.isArray(rows)) throw new Error("Could not load the inbox.");
+  return rows as InboxSubmission[];
+}
+
+export async function markSubmissionRead(id: string, status: "read" | "archived" = "read"): Promise<void> {
+  const res = await fetch("/api/site/inbox", {
+    method: "PATCH",
+    headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
+    body: JSON.stringify({ id, status }),
+  });
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => ({}));
+    throw new Error(inboxError(body, "Could not update that submission."));
+  }
+}

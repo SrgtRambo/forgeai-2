@@ -1,0 +1,111 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+
+import { Button } from "@/components/ui/button";
+import { InboxList } from "@/components/studio/inbox";
+import { getProject, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
+
+export const Route = createFileRoute("/_authenticated/inbox/$projectId")({
+  head: () => ({
+    meta: [
+      { title: "Inbox — Forge AI" },
+      { name: "description", content: "Messages and booking requests visitors left on your generated site." },
+    ],
+  }),
+  component: InboxRoute,
+});
+
+function InboxRoute() {
+  const { projectId } = Route.useParams();
+  return <InboxPage projectId={projectId} />;
+}
+
+// Kept separate from the route wrapper so tests can render the page with a
+// plain projectId, without a router.
+export function InboxPage({ projectId }: { projectId: string }) {
+  const [projectName, setProjectName] = useState<string | null>(null);
+  const [submissions, setSubmissions] = useState<InboxSubmission[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [markError, setMarkError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        // getProject goes through the browser client (RLS): a project that
+        // is not yours comes back null, which is the friendly not-owner
+        // error below — never a crash, and never another owner's name.
+        const [project, inbox] = await Promise.all([getProject(projectId), listInbox(projectId)]);
+        if (cancelled) return;
+        if (!project) {
+          setError("This project could not be found, or it belongs to someone else.");
+          return;
+        }
+        setProjectName(project.name);
+        setSubmissions(inbox);
+      } catch (e) {
+        if (cancelled) return;
+        setError(e instanceof Error ? e.message : "Could not load the inbox.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  async function handleMarkRead(id: string) {
+    setMarkError(null);
+    try {
+      await markSubmissionRead(id, "read");
+      setSubmissions((list) => list?.map((s) => (s.id === id ? { ...s, status: "read" } : s)) ?? null);
+    } catch {
+      setMarkError("Could not mark that message as read. Try again.");
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-3xl p-6 text-foreground">
+      <h1 className="text-2xl font-bold">{projectName ? `${projectName} inbox` : "Inbox"}</h1>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Messages and booking requests visitors left on this site.
+      </p>
+
+      {!submissions && !error && (
+        <p className="mt-8 text-sm text-muted-foreground" role="status">Loading inbox…</p>
+      )}
+
+      {error && (
+        <div className="mt-8 rounded-xl border border-destructive/40 bg-destructive/10 p-4" role="alert">
+          <p className="text-sm">{error}</p>
+          <Button variant="outline" size="sm" className="mt-3" asChild>
+            <Link to="/projects">Back to projects</Link>
+          </Button>
+        </div>
+      )}
+
+      {submissions && submissions.length === 0 && (
+        <div className="mt-8 rounded-xl border border-border bg-card/70 p-6">
+          <p className="font-medium">No submissions yet</p>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            Submissions appear here once this site is downloaded or deployed with its key attached.
+            Forms on an unsaved draft — or on a site exported before its key was attached — only
+            save on the visitor&apos;s own device, so nothing reaches this inbox.
+          </p>
+          <Button variant="outline" size="sm" className="mt-4" asChild>
+            <Link to="/projects">Back to projects</Link>
+          </Button>
+        </div>
+      )}
+
+      {markError && (
+        <p className="mt-4 text-sm text-destructive" role="alert">{markError}</p>
+      )}
+
+      {submissions && submissions.length > 0 && (
+        <div className="mt-6">
+          <InboxList submissions={submissions} onMarkRead={(id) => void handleMarkRead(id)} />
+        </div>
+      )}
+    </div>
+  );
+}

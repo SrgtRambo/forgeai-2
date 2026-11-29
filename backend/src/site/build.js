@@ -46,6 +46,11 @@ export function buildFxJs(spec) { return fxEnabled(spec) ? FX_KIT_JS : ""; }
 
 const ASSET_IMAGE_DIR = "assets/images";
 
+// Default submissions endpoint for generated sites with a site key.
+// A key is the saved forge_projects.id; the endpoint is Forge AI's own
+// API, so a generated site needs no per-site backend of its own.
+export const DEFAULT_SUBMIT_URL = "https://forgeai.foundable.app/api/site/submit";
+
 function esc(s) {
   return String(s ?? "").replace(
     /[&<>"']/g,
@@ -171,6 +176,9 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
         navCta: ctas.primary,
         contact: siteCtx.contact || { phone: null, email: null, telHref: null },
         formEndpoint: siteCtx.formEndpoint || "",
+        // Submissions wiring: the forms read this for data-site-key and
+        // for choosing the delivered (vs honest local-only) success copy.
+        siteKey: siteCtx.siteKey || "",
       };
       const rendered = variant.render(ctx);
       if (!rendered) return "";
@@ -204,9 +212,14 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
   // Effects kit: vendored motion libs + kit script before app.js, plus the
   // config the kit reads (skew only for expressive motion). All deferred;
   // if a lib is missing the kit degrades cleanly and the page stays readable.
-  const scripts = fxEnabled(spec)
+  // Submissions config: only when the site has a key — the inline script
+  // runs before the deferred app.js, so the handler can read it.
+  const forgeSiteScript = siteCtx.siteKey
+    ? `<script>window.FORGE_SITE = ${JSON.stringify({ siteKey: siteCtx.siteKey, submitUrl: siteCtx.submitUrl }).replace(/</g, "\\u003c")};</script>`
+    : "";
+  const scripts = (forgeSiteScript ? forgeSiteScript + "\n" : "") + (fxEnabled(spec)
     ? `<script>window.FORGE_EFFECTS = ${JSON.stringify({ smooth: true, skew: spec.design.motion === "expressive" })};</script>\n<script defer src="js/vendor/gsap.min.js"></script>\n<script defer src="js/vendor/ScrollTrigger.min.js"></script>\n<script defer src="js/vendor/lenis.min.js"></script>\n<script defer src="js/fx.js"></script>\n<script defer src="js/app.js"></script>`
-    : `<script defer src="js/app.js"></script>`;
+    : `<script defer src="js/app.js"></script>`);
 
   return [head, dedupedBody, scripts, `</main>`, `</body>`, `</html>`].join("\n");
 }
@@ -311,6 +324,9 @@ function buildCss(spec, usedSections) {
   lines.push(".container { max-width: 1200px; margin: 0 auto; padding: 0 1.5rem; }");
   lines.push("@media (max-width: 768px) { .container { padding: 0 1rem; } }");
   lines.push(".form-message { min-height: 1.2em; }");
+  // Honeypot field (see cta-targets.js): off-screen and out of the tab
+  // order, never display:none so it stays a real field for bots.
+  lines.push(".hp-field { position: absolute; left: -9999px; top: auto; width: 1px; height: 1px; overflow: hidden; }");
   lines.push(".success-message { font-weight: 600; color: var(--brand); }");
   // Hero CTAs (resolved in buildPage; shared by every hero variant).
   // Primary is the brand button; secondary is an outline that reads on
@@ -647,7 +663,61 @@ function buildJs(spec) {
     });
   });
 
-  // Form validation and localStorage save
+  // Form validation and submission. With a site key (window.FORGE_SITE,
+  // set by the inline config script, or the form's data-site-key) the
+  // form POSTs JSON to the Forge AI submissions API: the success
+  // message shows only on HTTP 201, a failure shows the error, keeps
+  // the data, and saves an offline backup to localStorage. Without a
+  // key the submission is saved on the visitor's own device only and
+  // the copy says exactly that (see cta-targets.js) — localStorage is
+  // never the delivery mechanism when a key exists.
+  var forgeSite = window.FORGE_SITE || null;
+  function forgeFieldValue(fields, names) {
+    for (var i = 0; i < names.length; i++) {
+      var v = fields[names[i]];
+      if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+    }
+    return '';
+  }
+  // Map the form's own field names onto the payload the submissions
+  // API accepts: { siteKey, type, name, email, phone?, message,
+  // bookingDate?, bookingTime?, website? }. Contact forms carry
+  // name/email/phone/message directly; booking forms carry one
+  // "phone or email" contact field and a service/party size, which
+  // become email-or-phone and the message.
+  function forgeBuildPayload(fields, formType, siteKey) {
+    var contact = forgeFieldValue(fields, ['customerContact', 'contact']);
+    var email = forgeFieldValue(fields, ['email', 'emailAddress']);
+    if (!email && contact.indexOf('@') >= 0) email = contact;
+    var phone = forgeFieldValue(fields, ['phone', 'phoneNumber', 'tel']);
+    if (!phone && contact && contact.indexOf('@') < 0) phone = contact;
+    var message = forgeFieldValue(fields, ['message', 'notes', 'comment', 'comments', 'details']);
+    if (!message && formType === 'booking') {
+      var parts = [];
+      var service = forgeFieldValue(fields, ['service']);
+      var party = forgeFieldValue(fields, ['partySize']);
+      if (service) parts.push('Service: ' + service);
+      if (party) parts.push('Party size: ' + party);
+      message = parts.length ? parts.join('; ') : 'Booking request';
+    }
+    var payload = {
+      siteKey: siteKey,
+      type: formType,
+      name: forgeFieldValue(fields, ['name', 'customerName', 'fullName', 'yourName']),
+      email: email,
+      message: message,
+      website: fields.website !== undefined && fields.website !== null ? String(fields.website) : ''
+    };
+    if (phone) payload.phone = phone;
+    if (formType === 'booking') {
+      var bookingDate = forgeFieldValue(fields, ['bookingDate', 'date']);
+      var bookingTime = forgeFieldValue(fields, ['bookingTime', 'time']);
+      if (bookingDate) payload.bookingDate = bookingDate;
+      if (bookingTime) payload.bookingTime = bookingTime;
+    }
+    return payload;
+  }
+
   document.querySelectorAll('form').forEach((form) => {
     const messageEl = document.getElementById(form.id + '-message');
     const successEl = document.getElementById(form.id + '-success');
@@ -674,13 +744,62 @@ function buildJs(spec) {
         if (messageEl) { messageEl.textContent = 'Please fill in the required fields.'; messageEl.style.color = 'var(--brand)'; }
         return;
       }
-      const data = Object.fromEntries(new FormData(form));
-      try {
-        localStorage.setItem(form.id, JSON.stringify(data));
-      } catch {}
+      const data = {};
+      form.querySelectorAll('input, select, textarea').forEach((field) => {
+        if (field.name) data[field.name] = field.value;
+      });
+      const siteKey = (forgeSite && forgeSite.siteKey) || form.getAttribute('data-site-key') || '';
+      const submitUrl = forgeSite && forgeSite.submitUrl;
+      // No site key: honest local-only save (the f6a7130 behaviour).
+      if (!siteKey || !submitUrl) {
+        try {
+          localStorage.setItem(form.id, JSON.stringify(data));
+        } catch {}
+        if (messageEl) { messageEl.textContent = ''; }
+        if (successEl) { successEl.hidden = false; successEl.textContent = successMessage; }
+        form.reset();
+        return;
+      }
+      const formType = form.getAttribute('data-form-type') || 'contact';
+      // The rendered success element carries the spec's copy, which for
+      // local-only builds is the honest "saved on this device" text. A
+      // real 201 means the submission WAS delivered, so the confirmation
+      // must say so — never show the local-only copy after a real send.
+      const deliveredMessage = formType === 'booking'
+        ? 'Thanks! Your booking request has been received.'
+        : 'Thanks! Your message has been sent.';
+      const payload = forgeBuildPayload(data, formType, siteKey);
       if (messageEl) { messageEl.textContent = ''; }
-      if (successEl) { successEl.hidden = false; successEl.textContent = successMessage; }
-      form.reset();
+      const sendFailed = () => {
+        // Offline backup only: the data was not delivered, so the copy
+        // says so and the form keeps its values for another try.
+        try {
+          localStorage.setItem(form.id, JSON.stringify(data));
+        } catch {}
+        if (messageEl) {
+          messageEl.textContent = 'Sorry — we could not send that. Your details are saved on this device so nothing is lost; please try again.';
+          messageEl.style.color = 'var(--brand)';
+        }
+        if (successEl) { successEl.hidden = true; }
+      };
+      if (typeof fetch !== 'function') {
+        sendFailed();
+        return;
+      }
+      fetch(submitUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then((response) => {
+        // The success confirmation shows only on HTTP 201 — never on
+        // a validation failure or any other status.
+        if (response.status === 201) {
+          if (successEl) { successEl.hidden = false; successEl.textContent = deliveredMessage; }
+          form.reset();
+        } else {
+          sendFailed();
+        }
+      }).catch(sendFailed);
     });
   });
 
@@ -1047,7 +1166,12 @@ function checkForbiddenOutput(files) {
   return issues;
 }
 
-/** Build all site files from a spec. */
+/** Build all site files from a spec.
+ * options: { baseUrl, qaStatus, imageContents, siteKey, submitUrl }.
+ * siteKey (options, else spec.meta.siteKey) wires the forms to the
+ * Forge AI submissions API: the build emits window.FORGE_SITE and the
+ * forms POST to submitUrl (default DEFAULT_SUBMIT_URL). With no key
+ * the forms keep their honest local-only behaviour. */
 export async function buildSite(spec, images = [], options = {}) {
   const { baseUrl = "" } = options;
   const files = {};
@@ -1055,9 +1179,16 @@ export async function buildSite(spec, images = [], options = {}) {
   // Resolved once for the whole site: contact details the business
   // actually supplied (for tel:/mailto: CTAs) and the form delivery
   // endpoint, if the owner configured one.
+  // Submissions wiring: options.siteKey wins, then spec.meta.siteKey
+  // (set from the saved project at export time). No key means the
+  // forms stay local-only. The submit URL defaults to Forge AI's API.
+  const siteKey = String(options.siteKey || spec.meta?.siteKey || "").trim();
+  const submitUrl = options.submitUrl || DEFAULT_SUBMIT_URL;
   const siteCtx = {
     contact: collectContact(spec),
     formEndpoint: spec.meta?.formEndpoint || "",
+    siteKey,
+    submitUrl,
   };
 
   // Collect used section type/variant pairs for CSS deduplication.

@@ -68,6 +68,9 @@ function ProjectsPage() {
             <p className="mb-3 text-xs text-muted-foreground">Updated {new Date(p.updated_at).toLocaleDateString()}</p>
             <div className="flex gap-2">
               <Button asChild size="sm" variant="outline"><Link to="/studio" search={{ project: p.id }}>Open</Link></Button>
+              {p.category === "website" && (
+                <Button asChild size="sm" variant="outline"><Link to="/inbox/$projectId" params={{ projectId: p.id }}>Inbox</Link></Button>
+              )}
               <Button size="sm" variant="outline" onClick={() => void handleDelete(p.id)}>Delete</Button>
             </div>
           </div>

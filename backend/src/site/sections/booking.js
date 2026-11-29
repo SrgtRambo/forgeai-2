@@ -1,9 +1,11 @@
 // Booking section.
 // Variant: inline-form (date, time, party or service, name, contact).
-// Submissions save to localStorage; the success message is honest
-// about that until a delivery endpoint exists (see cta-targets.js).
+// With a site key the form POSTs to the Forge AI submissions API
+// (window.FORGE_SITE, see build.js); without one submissions save to
+// localStorage and the success message is honest about that
+// (see cta-targets.js).
 
-import { resolveSuccessMessage } from "../cta-targets.js";
+import { honeypotFieldHtml, resolveSuccessMessage } from "../cta-targets.js";
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
@@ -50,7 +52,7 @@ export const variants = {
         <section class="booking inline-form" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
           <h2 id="${id}-heading">${heading}</h2>
           ${body ? `<p class="booking-body">${body}</p>` : ""}
-          <form id="${id}-form" novalidate>
+          <form id="${id}-form" data-form-type="booking"${ctx.siteKey ? ` data-site-key="${esc(ctx.siteKey)}"` : ""} novalidate>
             ${fields
               .map((f) => {
                 const options =
@@ -60,10 +62,11 @@ export const variants = {
                 return `<div class="form-field"><label for="${id}-${f.name}">${esc(f.label)}</label>${f.type === "select" ? `<select id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>${options}</select>` : `<input type="${f.type}" id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>`}</div>`;
               })
               .join("")}
+            ${honeypotFieldHtml(id)}
             <button type="submit" class="btn">${esc(form.submitLabel || "Request booking")}</button>
             <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
           </form>
-          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "booking", !!ctx.formEndpoint))}</p>
+          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "booking", !!ctx.formEndpoint || !!ctx.siteKey))}</p>
         </section>
       `;
     },
