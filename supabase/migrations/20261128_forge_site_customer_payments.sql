@@ -21,6 +21,12 @@
 -- the key format (sk_test_…) is validated by the payments-key route.
 alter table public.forge_projects
   add column if not exists stripe_secret_key text;
+-- The authenticated role inherits table-level privileges on
+-- forge_projects, which would expose this secret column to browser
+-- queries. Revoke it at column level; only service_role may touch it.
+-- (Foundable's rehearsal checks this with has_column_privilege.)
+revoke select, insert, update on public.forge_projects (stripe_secret_key) from authenticated, anon, public;
+grant select, insert, update on public.forge_projects (stripe_secret_key) to service_role;
 comment on column public.forge_projects.stripe_secret_key is
   'Owner Stripe secret key (test mode, sk_test_…) for this generated site. Service-role only: never select it from browser code and never return it from any API.';
 
