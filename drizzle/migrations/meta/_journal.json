@@ -36,6 +36,13 @@
       "when": 1795918954904,
       "tag": "0004_apply_migration_1_revoke_service_role_grant",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795919125821,
+      "tag": "0005_apply_migration_2_deploy_columns",
+      "breakpoints": true
     }
   ]
 }
