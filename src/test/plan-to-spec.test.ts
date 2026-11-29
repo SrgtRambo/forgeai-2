@@ -141,3 +141,65 @@ describe("planToSpec — Northside Bike Works plan", () => {
     expect((off.meta as Record<string, unknown>).paymentsConfigured).toBeUndefined();
   });
 });
+
+describe("planToSpec — style to preset mapping", () => {
+  const withStyleAndIndustry = (style: string, industry: string) => {
+    const base = northsidePlan();
+    return cleanPlan({
+      ...base,
+      style,
+      request: { ...base.request, industry },
+    })!;
+  };
+  const paletteOf = (plan: ReturnType<typeof northsidePlan>) =>
+    (planToSpec(plan, PROJECT_ID).spec.design as { palette: Record<string, string> }).palette;
+
+  it("bold + local service lands on light warm-local, never near-black midnight", () => {
+    const palette = paletteOf(withStyleAndIndustry("bold", "Bicycle repair"));
+    expect(palette.bg).toBe("#faf6ef");
+    expect(palette.brand).toBe("#0f766e");
+  });
+
+  it("bold + fitness keeps midnight-bold — dark genuinely fits there", () => {
+    const palette = paletteOf(withStyleAndIndustry("bold", "CrossFit gym"));
+    expect(palette.bg).toBe("#0a0a0b");
+  });
+
+  it("bold + restaurant lands on warm-local", () => {
+    const palette = paletteOf(withStyleAndIndustry("bold", "Bakery"));
+    expect(palette.bg).toBe("#faf6ef");
+  });
+
+  it("bold + professional lands on clean-studio", () => {
+    const palette = paletteOf(withStyleAndIndustry("bold", "Law firm"));
+    expect(palette.bg).toBe("#ffffff");
+  });
+
+  it("elegant + professional lands on clean-studio, muted on bone-studio", () => {
+    expect(paletteOf(withStyleAndIndustry("elegant", "Law firm")).bg).toBe("#ffffff");
+    expect(paletteOf(withStyleAndIndustry("muted", "Bicycle repair")).bg).toBe("#ece9e2");
+  });
+
+  it("a hero with a photo uses the split-image variant; without one it stays centered", () => {
+    const pages = planToSpec(northsidePlan(), PROJECT_ID).spec.pages as Array<{
+      slug: string;
+      sections: Array<{ type: string; variant: string }>;
+    }>;
+    const home = pages.find((p) => p.slug === "index")!;
+    expect(home.sections.find((s) => s.type === "hero")!.variant).toBe("split-image");
+
+    const noPhoto = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "hero" ? { ...s, image: null } : s)),
+      })),
+    })!;
+    const pages2 = planToSpec(noPhoto, PROJECT_ID).spec.pages as Array<{
+      slug: string;
+      sections: Array<{ type: string; variant: string }>;
+    }>;
+    const home2 = pages2.find((p) => p.slug === "index")!;
+    expect(home2.sections.find((s) => s.type === "hero")!.variant).toBe("centered");
+  });
+});

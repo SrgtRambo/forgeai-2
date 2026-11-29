@@ -15,6 +15,24 @@ const plan = { businessName: "Northside Bike Works", tagline: "Ride in, ride hom
 const answer = (p: unknown = plan) => Response.json({ choices: [{ message: { content: JSON.stringify(p) } }] });
 const req = (auth = "Bearer t", body: unknown = { request }) => new Request("http://x/api", { method: "POST", headers: auth ? { authorization: auth } : {}, body: JSON.stringify(body) });
 const listing = (over: Record<string, unknown> = {}, id = KILO_MODEL) => ({ data: [{ id, pricing: { prompt: "0", completion: "0" }, supported_parameters: ["max_tokens", "response_format"], architecture: { output_modalities: ["text"] }, ...over }] });
+// The generation route fails closed when no licensed photo can be
+// loaded, so the stubbed-provider tests need a photo finder too: a
+// canned credited photo for any query.
+let photoN = 0;
+const stubPhotos = () => ({
+  used: () => photoN,
+  find: async () => {
+    const n = photoN++;
+    return {
+      kind: "photo" as const, source: "openverse" as const,
+      url: `https://x.test/p${n}.jpg`, thumbUrl: `https://x.test/p${n}.jpg`,
+      alt: "A bicycle repair photo", title: "Bicycle repair", creator: "Bike Lens",
+      creatorUrl: null, license: "by", licenseVersion: "2.0",
+      licenseUrl: "https://creativecommons.org/licenses/by/2.0/", sourceUrl: "https://example.com/photo",
+    };
+  },
+});
+const noPhotos = () => ({ used: () => 0, find: async () => null });
 const mk = (post: (u: string, init: RequestInit) => Response = () => answer(), over: Partial<Deps> = {}) => {
   const seen: Array<{ u: string; init: RequestInit }> = [];
   const d: Deps = {
@@ -23,6 +41,7 @@ const mk = (post: (u: string, init: RequestInit) => Response = () => answer(), o
       seen.push({ u, init });
       return post(u, init);
     }) as unknown as typeof fetch,
+    photos: stubPhotos,
     authenticate: async () => "u1", claim: async () => "ok", ...over,
   };
   return { d, seen };
@@ -259,6 +278,14 @@ describe("forge generation", () => {
     expect(body.quality.score).toBeGreaterThanOrEqual(90);
     expect(body.quality.checks.map((c: { id: string }) => c.id)).toContain("no-invented");
     expect(body.candidates).toEqual([{ provider: "openrouter", attempt: 1, score: body.quality.score }]);
+  });
+  it("fails closed with a 422, never a photo-less draft, when no licensed photo loads", async () => {
+    const { d } = mk(undefined, { photos: noPhotos });
+    const r = await handleGenerate(req(), d);
+    expect(r.status).toBe(422);
+    const body = await r.json();
+    expect(body.error).toMatch(/No licensed photo/);
+    expect(body.diagnostics).toMatch(/photo lookup/);
   });
   it("keeps the best draft instead of the first passing one", async () => {
     // OpenRouter's draft passes the checks but is mediocre: an over-long

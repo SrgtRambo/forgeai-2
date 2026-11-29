@@ -193,6 +193,29 @@ test("nav section renders a nav element with links", () => {
   assert.ok(/<a\b/i.test(html), "nav should render links");
 });
 
+test("nav split renders a hamburger toggle and a collapsible menu", () => {
+  const html = navVariants.split.render(CTX);
+  assert.ok(/class="nav-toggle"/.test(html), "split nav should render a hamburger toggle");
+  assert.ok(/aria-expanded="false"/.test(html), "toggle starts collapsed");
+  assert.ok(/class="nav-menu"/.test(html), "links and CTA should sit in a collapsible .nav-menu");
+  assert.ok(/aria-controls="nav-menu"/.test(html), "toggle controls the menu");
+});
+
+test("nav split CSS collapses the menu under 768px and opens it with .nav-open", () => {
+  const css = navVariants.split.css;
+  assert.ok(/@media \(max-width: 768px\)/.test(css), "split nav CSS needs a 768px breakpoint");
+  assert.ok(/\.nav-section\.nav-open \.nav-menu/.test(css), "open state shows the menu");
+  assert.ok(/\.nav-menu \{[^}]*display:none/.test(css), "menu is hidden by default on mobile");
+  assert.ok(/position:absolute/.test(css), "mobile menu drops down over the page");
+});
+
+test("nav centered also collapses under 768px; minimal wraps instead of overflowing", () => {
+  const centeredHtml = navVariants.centered.render(CTX);
+  assert.ok(/class="nav-toggle"/.test(centeredHtml), "centered nav should render a hamburger toggle");
+  assert.ok(/\.nav-section\.nav-open \.nav-menu/.test(navVariants.centered.css), "centered open state shows the menu");
+  assert.ok(/flex-wrap:wrap/.test(navVariants.minimal.css), "minimal nav wraps instead of forcing width");
+});
+
 test("testimonials with no quotes returns empty string", () => {
   const noQuotes = { ...CTX, content: { ...CTX.content, quotes: [] } };
   for (const [name, variant] of Object.entries(testimonialsVariants)) {

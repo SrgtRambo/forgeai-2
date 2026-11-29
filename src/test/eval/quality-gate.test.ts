@@ -55,6 +55,15 @@ describe("generation quality gate", () => {
       expect(files["js/vendor/gsap.min.js"]).toBeTruthy();
       expect(String(files["css/site.css"])).toContain("--spring-touch: cubic-bezier(0.22, 1.36, 0.36, 1)");
       expect(String(files["css/site.css"])).toContain(".micro-label");
+      // Mobile nav by construction, on every brief: the hamburger toggle
+      // is in the nav markup, the CSS carries the collapse rules and the
+      // horizontal-overflow guard, and the home page shows its hero photo.
+      expect(String(files["index.html"])).toContain('class="nav-toggle"');
+      expect(String(files["css/site.css"])).toContain(".nav-toggle");
+      expect(String(files["css/site.css"])).toContain(".nav-open");
+      expect(String(files["css/site.css"])).toContain("@media (max-width: 768px)");
+      expect(String(files["css/site.css"])).toContain("overflow-x: clip");
+      expect(String(files["index.html"])).toContain("<img");
       // Per-brief scores, for the gate report (and the commit message).
       console.log(`[quality-gate] ${brief.id}: draft ${draft.score}, built ${combined.score} (min ${brief.minimum})`);
     });
@@ -147,6 +156,59 @@ describe("generation quality gate", () => {
     const score = scoreDraft(plan, brief.request);
     expect(failedIds(score)).toContain("copy-quality");
     expect(score.checks.find((c) => c.id === "copy-quality")!.detail).toContain("filler sentence");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: a draft with no photos at all fails images-credited", () => {
+    const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
+    const strip = (plan: ReturnType<typeof northsidePlan>) => cleanPlan({
+      ...plan,
+      pages: plan.pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => ({
+          ...s,
+          image: null,
+          items: s.items.map((i) => ({ ...i, image: null })),
+        })),
+      })),
+    })!;
+    const score = scoreDraft(strip(northsidePlan()), brief.request);
+    expect(failedIds(score)).toContain("images-credited");
+    expect(score.checks.find((c) => c.id === "images-credited")!.detail).toContain("no real photo");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: a gallery of art only fails images-credited", () => {
+    const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
+    const plan = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "gallery" || s.type === "portfolio"
+          ? { ...s, items: s.items.map((i) => ({ ...i, image: { kind: "art", motif: "wheel", seed: 1 } })) }
+          : s)),
+      })),
+    })!;
+    const score = scoreDraft(plan, brief.request);
+    expect(failedIds(score)).toContain("images-credited");
+    expect(score.checks.find((c) => c.id === "images-credited")!.detail).toContain("gallery carries no real photo");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: a built home page with no <img> fails built-shows-photos", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = { ...files, "index.html": String(files["index.html"]).replace(/<img[^>]*>/g, "") };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-shows-photos");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: a built site without the nav toggle fails built-mobile-nav", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = { ...files, "index.html": String(files["index.html"]).replace(/<button[^>]*class="nav-toggle"[^>]*>.*?<\/button>/s, "") };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-mobile-nav");
+    expect(score.checks.find((c) => c.id === "built-mobile-nav")!.detail).toContain("nav-toggle");
     expect(score.score).toBeLessThan(QUALITY_MINIMUM);
   });
 });

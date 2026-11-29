@@ -32,11 +32,26 @@ function dropSentences(text: string, bad: (sentence: string) => boolean): string
 }
 
 /** Fail-closed check run after images are attached: a brief that requires real photos never passes on art alone.
- *  The model cannot fix this, so it is reported, not retried. */
+ *  The model cannot fix this, so it is reported, not retried. Two more
+ *  silent-drop cases fail the same way, so no generated site ships
+ *  photo-less: a brief that asks for a gallery whose items all fell back
+ *  to art (art never renders — the gallery would ship empty), and a draft
+ *  with no real photo anywhere at all. */
 export function photoRequirementIssue(plan: SitePlan, req: WebsiteRequest): string | null {
-  if (!req.features.includes("gallery") || !REQUIRES_PHOTOS.test(personText(req))) return null;
-  const items = plan.sections.filter((s) => s.type === "gallery" || s.type === "portfolio").flatMap((s) => s.items);
-  return items.some((i) => i.image?.kind === "photo") ? null : "The brief requires real photos, but no relevant photo with a licence that allows commercial use and adaptation could be loaded.";
+  const galleryItems = plan.sections.filter((s) => s.type === "gallery" || s.type === "portfolio").flatMap((s) => s.items);
+  const hasRealPhoto = plan.sections.some(
+    (s) => s.image?.kind === "photo" || s.items.some((i) => i.image?.kind === "photo"),
+  );
+  if (req.features.includes("gallery") && !galleryItems.some((i) => i.image?.kind === "photo")) {
+    return "The brief asks for a gallery, but no licensed photo could be loaded for it — real photos are needed, and the gallery would ship empty.";
+  }
+  if (!hasRealPhoto && REQUIRES_PHOTOS.test(personText(req))) {
+    return "The brief requires real photos, but no relevant photo with a licence that allows commercial use and adaptation could be loaded.";
+  }
+  if (!hasRealPhoto) {
+    return "No licensed photo could be loaded for this site — real photos are needed, and the site would ship without any.";
+  }
+  return null;
 }
 
 const NUMBER_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };

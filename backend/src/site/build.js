@@ -333,6 +333,24 @@ function buildCss(spec, usedSections) {
   lines.push(
     "body { margin: 0; font-family: var(--font-body); color: var(--ink); background: var(--bg); line-height: 1.65; -webkit-font-smoothing: antialiased; }",
   );
+  // Horizontal-overflow guard: a section that forces width (a
+  // no-wrap nav row did this on phones) clips instead of widening the
+  // page. `clip` — not `hidden` — so sticky positioning keeps working.
+  // The root causes are still fixed in the sections themselves; this is
+  // the backstop, not the fix.
+  lines.push("html, body { overflow-x: clip; }");
+  // Mobile nav toggle (every generated site): the hamburger button the
+  // nav section renders. Hidden on desktop; shown at 768px and below,
+  // where it opens the collapsible menu (see sections/nav.js). The bars
+  // become an X while the menu is open.
+  lines.push(
+    ".nav-toggle { display:none; align-items:center; justify-content:center; flex-direction:column; gap:5px; width:44px; height:44px; padding:0; background:transparent; border:1px solid var(--muted); border-radius:var(--radius-sm); cursor:pointer; flex:none; }",
+    ".nav-toggle span { display:block; width:20px; height:2px; background:var(--ink); border-radius:1px; transition:transform 0.2s ease, opacity 0.2s ease; }",
+    ".nav-section.nav-open .nav-toggle span:nth-child(1) { transform:translateY(7px) rotate(45deg); }",
+    ".nav-section.nav-open .nav-toggle span:nth-child(2) { opacity:0; }",
+    ".nav-section.nav-open .nav-toggle span:nth-child(3) { transform:translateY(-7px) rotate(-45deg); }",
+    "@media (max-width: 768px) { .nav-toggle { display:inline-flex; } }",
+  );
   lines.push("a { color: var(--brand); text-decoration: none; transition: color 0.2s ease; }");
   lines.push("a:hover { color: var(--brand-dark, var(--brand)); }");
   lines.push(
@@ -536,16 +554,22 @@ function buildJs(spec) {
     document.querySelectorAll('main section').forEach((el) => revealObserver.observe(el));
   }
 
-  // Mobile nav toggle
-  const navToggle = document.querySelector('.nav-toggle');
-  const navLinks = document.querySelector('.nav-links');
-  if (navToggle && navLinks) {
-    navToggle.addEventListener('click', () => {
-      const expanded = navToggle.getAttribute('aria-expanded') === 'true';
-      navToggle.setAttribute('aria-expanded', String(!expanded));
-      navLinks.hidden = expanded;
-    });
-  }
+  // Mobile nav toggle: each hamburger toggles .nav-open on its nav
+  // section; the CSS shows the menu as a dropdown panel only while
+  // open (at 768px and below). Closes when a menu link is tapped and
+  // on Escape, and reports its state through aria-expanded.
+  document.querySelectorAll('.nav-toggle').forEach((toggle) => {
+    const section = toggle.closest('.nav-section');
+    if (!section) return;
+    const setOpen = (open) => {
+      section.classList.toggle('nav-open', open);
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+    };
+    toggle.addEventListener('click', () => setOpen(!section.classList.contains('nav-open')));
+    toggle.addEventListener('keydown', (event) => { if (event.key === 'Escape') { setOpen(false); toggle.focus(); } });
+    section.querySelectorAll('.nav-menu a').forEach((link) => link.addEventListener('click', () => setOpen(false)));
+  });
 
   // Before/after sliders: the range input drives the reveal clip.
   document.querySelectorAll('.ba-range').forEach((input) => {

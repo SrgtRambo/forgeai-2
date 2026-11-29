@@ -86,6 +86,28 @@ for (const file of FIXTURE_FILES) {
   });
 }
 
+test("build: every site ships the overflow guard and a working mobile nav toggle", async () => {
+  const raw = fs.readFileSync(path.join(FIXTURE_DIR, "plumber.json"), "utf8");
+  const spec = buildSpecFromAnalysis(JSON.parse(raw));
+  const { files } = await buildSite(spec, spec.images, { baseUrl: "https://example.com" });
+  const css = files["css/site.css"];
+  // Horizontal-overflow backstop on the page itself.
+  assert.ok(css.includes("overflow-x: clip"), "base CSS guards against horizontal overflow");
+  // Hamburger base styles, shown only at phone width.
+  assert.ok(css.includes(".nav-toggle"), "base CSS styles the nav toggle");
+  assert.ok(css.includes("@media (max-width: 768px) { .nav-toggle { display:inline-flex; } }"), "toggle appears at 768px and below");
+  // The toggle is in the markup on the home page.
+  assert.ok(files["index.html"].includes('class="nav-toggle"'), "home page renders the nav toggle");
+  // The app script toggles the .nav-open class (not the hidden
+  // attribute, which the CSS display rules would override) and closes
+  // the menu when a link is tapped or Escape is pressed.
+  const appJs = files["js/app.js"];
+  assert.ok(appJs.includes("nav-open"), "app.js toggles the nav-open class");
+  assert.ok(appJs.includes("aria-expanded"), "app.js reports the menu state through aria-expanded");
+  assert.ok(appJs.includes("Escape"), "app.js closes the menu on Escape");
+  assert.ok(appJs.includes(".nav-menu a"), "app.js closes the menu when a menu link is tapped");
+});
+
 test("build-spec: a business with no design input gets its type preset design", () => {
   const spec = buildSpecFromAnalysis({ businessType: "restaurant", businessName: "Testaurant", businessSummary: "Food." });
   const preset = DESIGN_PRESETS["warm-local"];

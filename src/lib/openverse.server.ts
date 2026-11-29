@@ -1,8 +1,10 @@
 // Openverse photo lookup (anonymous API, no key). Bounded and cached:
-// at most MAX_LOOKUPS searches per generation, one in-flight at a time, an
-// isolate-wide minimum gap between calls, and a cache of results by query.
-// Only licences that allow commercial use and adaptation are requested, and a
-// candidate is accepted only after its image URL actually loads.
+// at most MAX_LOOKUPS photo slots per generation, one in-flight at a
+// time, an isolate-wide minimum gap between calls, and a cache of
+// results by query. Only licences that allow commercial use and
+// adaptation are requested, and a candidate is accepted only after its
+// image URL actually loads. One find() call is one slot even when it
+// retries a too-specific query with shorter prefixes (see below).
 import { ALLOWED_LICENSES, cleanImage, type PhotoImage } from "./site-images";
 
 export const OPENVERSE_URL = "https://api.openverse.org/v1/images/";
@@ -45,7 +47,7 @@ async function imageLoads(url: string, f: Fetch): Promise<boolean> {
 
 export interface PhotoFinder { find: (query: string) => Promise<PhotoImage | null>; used: () => number }
 
-/** One finder per generation: it never reuses a photo and stops after MAX_LOOKUPS searches. */
+/** One finder per generation: it never reuses a photo and stops after MAX_LOOKUPS photo slots. */
 export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoFinder {
   let lookups = 0;
   const taken = new Set<string>();
@@ -54,27 +56,44 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
     async find(query) {
       const q = query.replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
       if (!q) return null;
-      let hit = cache.get(q);
-      if (!hit || Date.now() - hit.at > CACHE_TTL_MS) {
-        if (lookups >= MAX_LOOKUPS) return null;
-        lookups += 1;
-        const wait = lastCall + MIN_GAP_MS - Date.now();
-        if (wait > 0) await sleep(wait);
-        lastCall = Date.now();
-        const params = new URLSearchParams({ q, license_type: "commercial,modification", category: "photograph", mature: "false", page_size: "10" });
-        try {
-          const res = await f(`${OPENVERSE_URL}?${params}`, { headers: { accept: "application/json", "user-agent": "ForgeAI-Studio/1.0" }, signal: AbortSignal.timeout(8000) });
-          if (!res.ok) return null; // 429 and errors are not cached: the next call may succeed
-          const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
-          const photos = (data.results ?? []).flatMap((r) => { const p = toPhoto(r, q); return p ? [p] : []; });
-          if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
-          hit = { at: Date.now(), photos };
-          cache.set(q, hit);
-        } catch { return null; }
-      }
-      for (const p of hit.photos) {
-        if (taken.has(p.url)) continue;
-        if (await imageLoads(p.thumbUrl, f)) { taken.add(p.url); return p; }
+      // Openverse matches long queries almost literally, so a
+      // four-word model query ("bicycle repair shop workbench") often
+      // returns nothing while its first two words return plenty. Retry
+      // inside this one lookup slot with shorter prefixes — full query,
+      // first two words, first word — so a specific query degrades to
+      // a general one instead of a photo-less site. A shorter query is
+      // only tried when the longer one found no candidate at all: when
+      // its photos are merely taken or unloadable, a broader search
+      // returns the same pool. Cached queries stay free; only the first
+      // fresh search in a call charges the slot.
+      const words = q.split(" ");
+      const attempts = [...new Set([q, words.slice(0, 2).join(" "), words[0]!])].filter(Boolean);
+      let charged = false;
+      for (const attempt of attempts) {
+        let hit = cache.get(attempt);
+        if (!hit || Date.now() - hit.at > CACHE_TTL_MS) {
+          if (lookups >= MAX_LOOKUPS) return null;
+          if (!charged) { lookups += 1; charged = true; }
+          const wait = lastCall + MIN_GAP_MS - Date.now();
+          if (wait > 0) await sleep(wait);
+          lastCall = Date.now();
+          const params = new URLSearchParams({ q: attempt, license_type: "commercial,modification", category: "photograph", mature: "false", page_size: "10" });
+          try {
+            const res = await f(`${OPENVERSE_URL}?${params}`, { headers: { accept: "application/json", "user-agent": "ForgeAI-Studio/1.0" }, signal: AbortSignal.timeout(8000) });
+            if (!res.ok) return null; // 429 and errors are not cached: the next call may succeed
+            const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
+            const photos = (data.results ?? []).flatMap((r) => { const p = toPhoto(r, attempt); return p ? [p] : []; });
+            if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
+            hit = { at: Date.now(), photos };
+            cache.set(attempt, hit);
+          } catch { return null; }
+        }
+        if (hit.photos.length === 0) continue;
+        for (const p of hit.photos) {
+          if (taken.has(p.url)) continue;
+          if (await imageLoads(p.thumbUrl, f)) { taken.add(p.url); return p; }
+        }
+        return null;
       }
       return null;
     },

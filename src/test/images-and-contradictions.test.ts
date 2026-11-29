@@ -40,12 +40,40 @@ describe("openverse", () => {
     resetOpenverseCache();
     expect(await broken.find("bicycle wheel")).toBeNull();
   });
+  it("shortens an over-specific query that returns nothing, within one lookup slot", async () => {
+    resetOpenverseCache();
+    let searches = 0;
+    const f = (async (u: string) => {
+      if (u.includes("api.openverse.org")) {
+        searches++;
+        const q = new URL(u).searchParams.get("q");
+        return Response.json({ results: q === "bicycle repair shop workbench" ? [] : [raw] });
+      }
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    expect((await finder.find("bicycle repair shop workbench"))?.url).toBe(raw.url);
+    expect(searches).toBe(2); // full query, then "bicycle repair"
+    expect(finder.used()).toBe(1); // one photo slot, however many searches it took
+  });
   it("cleanImage drops non-https or uncredited photos", () => {
     expect(cleanImage({ kind: "photo", url: "http://x/a.jpg", creator: "A", license: "by", sourceUrl: "https://x" })).toBeNull();
   });
 });
 
 const sec = (type: PlanSection["type"], title: string, n: number): PlanSection => ({ type, title, body: "b", cta: null, imageQuery: null, items: Array.from({ length: n }, (_, k) => ({ title: `t${k}`, text: "", price: null, imageQuery: "bicycle repair" })) });
+const stubPhoto = (url: string) => ({
+  kind: "photo" as const, source: "openverse" as const, url, thumbUrl: url, alt: "A bicycle repair photo",
+  title: "Bicycle repair", creator: "Bike Lens", creatorUrl: null, license: "by", licenseVersion: "2.0",
+  licenseUrl: "https://creativecommons.org/licenses/by/2.0/", sourceUrl: "https://example.com/photo",
+});
+const stubFinder = (prefix = "https://x.test") => {
+  let n = 0;
+  return {
+    used: () => n,
+    find: async () => stubPhoto(`${prefix}/photo-${n++}.jpg`),
+  };
+};
 describe("gallery and counts", () => {
   it("attaches art when no photo is found and never leaves a bare tile", async () => {
     const g = sec("gallery", "Gallery", 3);
@@ -54,7 +82,45 @@ describe("gallery and counts", () => {
     expect(out.sections[0]!.items.every((i) => i.image?.kind === "art")).toBe(true);
     const req = { ...emptyRequest(), features: ["gallery"], description: "We need real photos of the shop" };
     expect(photoRequirementIssue(out, req)).toMatch(/real photos/);
-    expect(photoRequirementIssue(out, { ...req, description: "x" })).toBeNull();
+    // A gallery with no real photo fails even without the "real photos"
+    // wording: art never renders, so the gallery would ship empty.
+    expect(photoRequirementIssue(out, { ...req, description: "x" })).toMatch(/gallery.*empty|empty/);
+    // And a draft with no real photo anywhere fails, gallery or not.
+    const noPhoto = { pages: [{ key: "home", label: "Home", sections: [sec("hero", "Hero", 0)] }], sections: [sec("hero", "Hero", 0)] } as unknown as SitePlan;
+    const out2 = await attachImages(noPhoto, { industry: "Bicycle repair", name: "N" }, null);
+    expect(photoRequirementIssue(out2, { ...emptyRequest(), features: ["contact-form"] })).toMatch(/No licensed photo/);
+  });
+  it("fetches a hero photo, falling back to the industry when the model omitted the query", async () => {
+    const hero = { ...sec("hero", "Same-day repairs", 0), imageQuery: null };
+    const plan = { pages: [{ key: "home", label: "Home", sections: [hero] }], sections: [hero] } as unknown as SitePlan;
+    const out = await attachImages(plan, { industry: "Bicycle repair", name: "Northside Bike Works" }, stubFinder());
+    expect(out.sections[0]!.image?.kind).toBe("photo");
+    // The hero query is used when the model wrote one.
+    const hero2 = { ...sec("hero", "Same-day repairs", 0), imageQuery: "bicycle mechanic truing a wheel" };
+    const plan2 = { pages: [{ key: "home", label: "Home", sections: [hero2] }], sections: [hero2] } as unknown as SitePlan;
+    const seen: string[] = [];
+    const tracking = { used: () => seen.length, find: async (q: string) => { seen.push(q); return stubPhoto(`https://x.test/h-${seen.length}.jpg`); } };
+    await attachImages(plan2, { industry: "Bicycle repair", name: "N" }, tracking);
+    expect(seen[0]).toBe("bicycle mechanic truing a wheel");
+  });
+  it("synthesises a gallery from the business's services when the brief asks for one and the model wrote none", async () => {
+    const services = sec("services", "Repairs", 3);
+    services.items = [
+      { title: "Standard tune-up", text: "Gears and brakes.", price: null, imageQuery: null },
+      { title: "E-bike service", text: "Motor and battery.", price: null, imageQuery: null },
+      { title: "Puncture repair", text: "While you wait.", price: null, imageQuery: null },
+    ];
+    const hero = sec("hero", "Same-day repairs", 0);
+    const plan = { pages: [{ key: "home", label: "Home", sections: [hero, services] }], sections: [hero, services] } as unknown as SitePlan;
+    const out = await attachImages(plan, { industry: "Bicycle repair", name: "N", features: ["gallery"] }, stubFinder());
+    const gallery = out.sections.find((s) => s.type === "gallery")!;
+    expect(gallery).toBeTruthy();
+    expect(gallery.items).toHaveLength(3);
+    expect(gallery.items.every((i) => i.image?.kind === "photo")).toBe(true);
+    expect(gallery.items[0]!.imageQuery).toContain("Standard tune-up");
+    // No gallery feature, no synthesis.
+    const out2 = await attachImages(plan, { industry: "Bicycle repair", name: "N", features: ["contact-form"] }, stubFinder());
+    expect(out2.sections.some((s) => s.type === "gallery")).toBe(false);
   });
   it("flags heading counts that disagree with the list", () => {
     expect(countMismatch(sec("process", "Three easy steps", 4))).toMatch(/says 3/);

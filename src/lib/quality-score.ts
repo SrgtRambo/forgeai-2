@@ -3,10 +3,11 @@
 // (SitePlan) against the brief (WebsiteRequest) and, where a built site is
 // available, the built HTML files too.
 //
-// Score is 0–100, normalised over the checks that apply to this draft
-// (a draft with no gallery simply has no image check; it is not punished
-// for it). Every check carries its own weight and a short detail string so
-// a failure names the exact problem.
+// Score is 0–100, normalised over the checks that apply to this draft.
+// Every check carries its own weight and a short detail string so
+// a failure names the exact problem. The images check always applies:
+// a draft with no real photo fails it — no generated site ships
+// photo-less.
 import { auditBuiltFiles } from "../../backend/src/site/cta-targets.js";
 import { countMismatch } from "./site-validate";
 import { COLOR_OPTIONS, PAGE_OPTIONS, personText, refusesPrices, type WebsiteRequest } from "./website-request";
@@ -189,7 +190,9 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
 
   // Real images with credits: every gallery/portfolio image is a real
   // credited photo or intentional site-specific art — never a placeholder,
-  // never a bare tile. Applies only when the draft carries images at all.
+  // never a bare tile. This check always applies now: a draft with no real
+  // photo anywhere fails it, and a brief that asked for a gallery fails
+  // it when the gallery carries no real photo. Art alone is not a photo.
   const imaged: Array<{ image: NonNullable<PlanSection["image"]>; where: string }> = [];
   for (const s of all) {
     if (s.image) imaged.push({ image: s.image, where: `${s.type} section` });
@@ -204,16 +207,21 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
     if (!image.creator || !image.license || !image.sourceUrl) return true;
     return PLACEHOLDER.test(image.url) || PLACEHOLDER.test(image.alt ?? "") || PLACEHOLDER.test(image.title ?? "");
   });
-  if (imaged.length > 0 || gallerySections.length > 0) {
-    checks.push({
-      id: "images-credited", label: "Real images with credits, no placeholders", weight: 10,
-      passed: bareItems.length === 0 && badImages.length === 0,
-      detail: [
-        bareItems.length ? `${bareItems.length} gallery item(s) with no image` : "",
-        badImages.length ? `${badImages.length} image(s) uncredited or placeholder: ${badImages.map((b) => b.where).slice(0, 2).join("; ")}` : "",
-      ].filter(Boolean).join("; ") || `${imaged.length} image(s), all credited`,
-    });
-  }
+  const realPhotos = imaged.filter(({ image }) => image.kind === "photo").length;
+  const galleryPhotos = gallerySections
+    .flatMap((s) => s.items)
+    .filter((i) => i.image?.kind === "photo").length;
+  const wantsGallery = req.features.includes("gallery");
+  checks.push({
+    id: "images-credited", label: "Real images with credits, no placeholders", weight: 10,
+    passed: bareItems.length === 0 && badImages.length === 0 && realPhotos > 0 && (!wantsGallery || galleryPhotos > 0),
+    detail: [
+      bareItems.length ? `${bareItems.length} gallery item(s) with no image` : "",
+      badImages.length ? `${badImages.length} image(s) uncredited or placeholder: ${badImages.map((b) => b.where).slice(0, 2).join("; ")}` : "",
+      realPhotos === 0 ? "no real photo in the draft" : "",
+      wantsGallery && galleryPhotos === 0 ? "gallery carries no real photo" : "",
+    ].filter(Boolean).join("; ") || `${imaged.length} image(s), all credited`,
+  });
 
   // SEO: title under 60 chars, description under 155 that names the
   // business or describes what it offers.
@@ -315,6 +323,40 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
       detail: !credits ? "No CREDITS.md in the build" : unknown ? "A photo slot credits \"Unknown\"" : `${slots} photo slot(s) credited`,
     });
   }
+
+  // Photos reach the page: a hero photo in the plan that never lands in
+  // the built home page is a silent drop — the exact failure the live
+  // Northside site shipped with. Applies whenever the plan carries a
+  // hero photo.
+  const heroPhoto = plan.pages[0]?.sections.find((s) => s.type === "hero")?.image?.kind === "photo";
+  if (heroPhoto) {
+    const homeHtml = String(files["index.html"] ?? "");
+    const imgs = (homeHtml.match(/<img\b/g) ?? []).length;
+    checks.push({
+      id: "built-shows-photos", label: "Built home page shows the hero photo", weight: 10,
+      passed: imgs > 0,
+      detail: imgs > 0 ? `${imgs} <img> tag(s) in index.html` : "plan has a hero photo but index.html has no <img>",
+    });
+  }
+
+  // Mobile nav by construction: every built site ships the hamburger
+  // toggle in the nav markup and the mobile rules (collapse under
+  // 768px) plus the horizontal-overflow guard in its CSS. A template
+  // change that drops any of those fails here instead of on a phone.
+  const css = String(files["css/site.css"] ?? "");
+  const homeHtml = String(files["index.html"] ?? "");
+  const navToggle = /class="nav-toggle"/.test(homeHtml);
+  const navRules = /@media \(max-width: ?768px\)/.test(css) && /\.nav-toggle/.test(css) && /\.nav-open/.test(css);
+  const overflowGuard = /overflow-x:\s*clip/.test(css);
+  checks.push({
+    id: "built-mobile-nav", label: "Built site has a collapsing mobile nav and no-overflow guard", weight: 5,
+    passed: navToggle && navRules && overflowGuard,
+    detail: [
+      navToggle ? "" : "no .nav-toggle button in index.html",
+      navRules ? "" : "CSS lacks the mobile nav rules",
+      overflowGuard ? "" : "CSS lacks the overflow-x guard",
+    ].filter(Boolean).join("; ") || "hamburger toggle, mobile nav rules and overflow guard present",
+  });
 
   return combine(checks);
 }

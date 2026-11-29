@@ -121,10 +121,21 @@ function inferBusinessType(plan: SitePlan): string {
 }
 
 // ── Design: preset base, then the plan's own choices ────────────────────
+// Style is a vibe, not a theme: it picks within the light presets, and
+// "bold" only reaches the dark midnight-bold preset for business types
+// where dark genuinely fits (fitness, creative). A local-service business
+// (bike shop, plumber, taxi) that asked for "bold" lands on its
+// business default — warm-local, light and photo-forward — never on a
+// near-black page by default. The business default is the fallback for
+// every style that names no preset ("clean" included).
+const DARK_FITS_BUSINESS = new Set(["fitness", "creative"]);
+
 function resolveDesign(plan: SitePlan, businessType: string): SpecDesign {
   const byStyle =
     plan.style === "bold"
-      ? getPreset("midnight-bold")
+      ? DARK_FITS_BUSINESS.has(businessType)
+        ? getPreset("midnight-bold")
+        : null
       : plan.style === "warm"
         ? getPreset("warm-local")
         : plan.style === "elegant"
