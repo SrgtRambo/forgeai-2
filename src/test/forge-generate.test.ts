@@ -93,6 +93,12 @@ describe("forge generation", () => {
     expect(sent.reasoning).toEqual({ effort: "low" });
     expect(sent.response_format).toEqual({ type: "json_object" });
     expect(sent.messages[1].content.length).toBeLessThanOrEqual(4000);
+    // Deterministic settings: low temperature + fixed seed, and the
+    // reference-first notes for the brief's category in the system prompt.
+    expect(sent.temperature).toBe(0.2);
+    expect(sent.seed).toBe(42);
+    expect(sent.messages[0].content).toContain("Reference first");
+    expect(sent.messages[0].content).toContain("bike-shop");
   });
   it("tries Groq after an OpenRouter failure and stops when Groq returns a valid draft", async () => {
     expect(GROQ_MODEL).toBe("openai/gpt-oss-120b");
@@ -107,6 +113,8 @@ describe("forge generation", () => {
     // it keeps a 4,000-token cap, with reasoning capped too.
     expect(groqSent.max_tokens).toBe(4000);
     expect(groqSent.reasoning_effort).toBe("low");
+    expect(groqSent.temperature).toBe(0.2);
+    expect(groqSent.seed).toBe(42);
   });
   it("tries Groq after an OpenRouter timeout", async () => {
     const { d, seen } = mk((u) => {
@@ -184,7 +192,9 @@ describe("forge generation", () => {
       const attempts = lines.map((l) => { try { return JSON.parse(String(l)); } catch { return null; } }).filter((o) => o?.event === "forge-generate-attempt");
       expect(attempts).toHaveLength(2);
       expect(attempts[0]).toMatchObject({ provider: "openrouter", httpStatus: 503, outcome: "http_error" });
+      expect(attempts[0].qualityScore).toBeNull();
       expect(attempts[1]).toMatchObject({ provider: "groq", httpStatus: 200, outcome: "ok", parseOk: true });
+      expect(attempts[1].qualityScore).toBeGreaterThanOrEqual(90);
       expect(attempts[1].usage).toEqual({ prompt: null, completion: null, reasoning: null });
       expect(JSON.stringify(attempts[1])).not.toContain("test-openrouter-key");
       expect(JSON.stringify(attempts[1])).not.toContain("Northside Bike Works");
@@ -214,6 +224,10 @@ describe("forge generation", () => {
     expect(sent.max_completion_tokens).toBe(6000);
     expect(sent.reasoning_effort).toBe("low");
     expect(sent).not.toHaveProperty("max_tokens");
+    // gpt-5-mini also rejects any temperature value (reasoning models only
+    // take the default), so it gets the fixed seed only.
+    expect(sent.seed).toBe(42);
+    expect(sent).not.toHaveProperty("temperature");
     expect((seen[2]!.init.headers as Record<string, string>).authorization).toBe("Bearer test-openai-key");
   });
   it("skips OpenAI when its key is not configured", async () => {
@@ -224,17 +238,66 @@ describe("forge generation", () => {
     expect(r.status).toBe(503);
     expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
   });
-  it("fails clearly when all providers return a noncompliant draft", async () => {
+  it("stops after three candidate drafts when all providers return a noncompliant draft", async () => {
     const missing = { ...plan, pages: plan.pages.filter((p) => p.key !== "contact") };
     const { d, seen } = mk(() => answer(missing));
     const r = await handleGenerate(req(), d);
     expect(r.status).toBe(503);
     const body = await r.json();
     expect(body.error).toMatch(/No provider produced a usable draft/);
-    // Each provider gets its one same-provider retry before falling through.
-    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, OPENROUTER_URL, GROQ_URL, GROQ_URL, OPENAI_URL, OPENAI_URL]);
+    // Best-of-N bound: three candidate drafts across providers (OpenRouter,
+    // its same-provider retry, then Groq) — OpenAI is never reached, so a
+    // generation costs at most three drafts instead of six.
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, OPENROUTER_URL, GROQ_URL]);
     expect(body.diagnostics).toContain("openrouter: draft failed checks");
-    expect(body.diagnostics).toContain("openai: draft failed checks");
+    expect(body.diagnostics).toContain("groq: draft failed checks");
+    expect(body.diagnostics).toContain("candidate budget (3) reached");
+  });
+  it("returns the quality score and candidate list with a successful draft", async () => {
+    const { d } = mk();
+    const body = await (await handleGenerate(req(), d)).json();
+    expect(body.quality.score).toBeGreaterThanOrEqual(90);
+    expect(body.quality.checks.map((c: { id: string }) => c.id)).toContain("no-invented");
+    expect(body.candidates).toEqual([{ provider: "openrouter", attempt: 1, score: body.quality.score }]);
+  });
+  it("keeps the best draft instead of the first passing one", async () => {
+    // OpenRouter's draft passes the checks but is mediocre: an over-long
+    // SEO title and one section with no copy. Groq's is the clean fixture.
+    const mediocre = {
+      ...plan,
+      seo: { title: "Northside Bike Works — Same-day repairs and tune-ups for commuters and e-bike riders, done right", description: "Same-day bike repairs for commuters." },
+      pages: plan.pages.map((p) => p.key === "home"
+        ? { ...p, sections: p.sections.map((s) => s.type === "about" ? { ...s, body: "", items: [] } : s) }
+        : p),
+    };
+    const { d, seen } = mk((u) => u === OPENROUTER_URL ? answer(mediocre) : answer());
+    const body = await (await handleGenerate(req(), d)).json();
+    expect(body.provider).toBe("groq");
+    expect(body.quality.score).toBeGreaterThanOrEqual(90);
+    expect(body.candidates).toHaveLength(2);
+    expect(body.candidates[0].provider).toBe("openrouter");
+    expect(body.candidates[0].score).toBeLessThan(90);
+    expect(body.candidates[1]).toEqual({ provider: "groq", attempt: 2, score: body.quality.score });
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
+  });
+  it("ships the best passing draft when none reaches the accept score", async () => {
+    // Both providers return the same mediocre passing draft: the
+    // generation still succeeds, with the best of the two candidates.
+    const mediocre = {
+      ...plan,
+      seo: { title: "Northside Bike Works — Same-day repairs and tune-ups for commuters and e-bike riders, done right", description: "Same-day bike repairs for commuters." },
+      pages: plan.pages.map((p) => p.key === "home"
+        ? { ...p, sections: p.sections.map((s) => s.type === "about" ? { ...s, body: "", items: [] } : s) }
+        : p),
+    };
+    const { d, seen } = mk(() => answer(mediocre));
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(200);
+    expect(body.provider).toBe("openrouter");
+    expect(body.quality.score).toBeLessThan(90);
+    expect(body.candidates).toHaveLength(3);
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL, OPENAI_URL]);
   });
   it("repairs invented prices and phone numbers in the actual draft", async () => {
     const { d, seen } = mk();

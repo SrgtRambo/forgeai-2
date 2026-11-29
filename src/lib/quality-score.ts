@@ -1,0 +1,336 @@
+// Generation quality rubric: a pure, deterministic scorer shared by the
+// server (best-of-N) and the eval harness. It scores a candidate draft
+// (SitePlan) against the brief (WebsiteRequest) and, where a built site is
+// available, the built HTML files too.
+//
+// Score is 0–100, normalised over the checks that apply to this draft
+// (a draft with no gallery simply has no image check; it is not punished
+// for it). Every check carries its own weight and a short detail string so
+// a failure names the exact problem.
+import { auditBuiltFiles } from "../../backend/src/site/cta-targets.js";
+import { countMismatch } from "./site-validate";
+import { COLOR_OPTIONS, PAGE_OPTIONS, personText, refusesPrices, type WebsiteRequest } from "./website-request";
+import type { PlanSection, SitePlan } from "./site-plan";
+
+/** A draft at or above this score is good enough to ship without sampling another provider. */
+export const BEST_OF_N_ACCEPT_SCORE = 90;
+/** Total candidate drafts the server will sample for one generation, across all providers. */
+export const BEST_OF_N_MAX_CANDIDATES = 3;
+/** Minimum score a known-good eval fixture must clear. */
+export const QUALITY_MINIMUM = 90;
+
+export interface QualityCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  weight: number;
+  detail: string;
+}
+
+export interface QualityScore {
+  score: number;
+  checks: QualityCheck[];
+  applicableWeight: number;
+  passedWeight: number;
+}
+
+const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/g;
+const PHONE = /\+?\d[\d\s().-]{7,}\d/g;
+const URL_RE = /\b(https?:\/\/|www\.)\S+/gi;
+const MONEY = /([$€£¥]\s?\d[\d,.]*|\d[\d,.]*\s?(mxn|usd|eur|gbp|pesos|dollars|euros)\b)/gi;
+const CLAIMS = /\b(award[- ]winning|number one|#1|no\.? ?1|best in (town|the city|the area|class)|world[- ]class|5[- ]star|five[- ]star|guarantee[ds]?|certified|licensed|insured|trusted by \d|\d+\+? (years|clients|customers|projects|weddings|happy))/i;
+const FILLER = /\b(welcome to our website|we are passionate about|one[- ]stop shop|cutting[- ]edge|look no further|unlock your|elevate your|in today'?s fast[- ]paced)/i;
+const PLACEHOLDER = /placeholder|dummyimage|placehold\.co|lorem/i;
+const digits = (s: string) => s.replace(/\D/g, "");
+
+const ACTION_BY_GOAL: Record<string, string> = {
+  leads: "contact",
+  bookings: "book",
+  showcase: "view_work",
+  visit: "visit",
+  inform: "learn_more",
+};
+
+function hexLuminance(hex: string): number {
+  const h = hex.replace("#", "");
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h;
+  const channels = [0, 2, 4].map((i) => {
+    const v = parseInt(full.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+
+/** WCAG contrast ratio between two hex colours (1–21). */
+export function contrastRatio(a: string, b: string): number {
+  const la = hexLuminance(a), lb = hexLuminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/** The plan's accent colour against white, the pairing the template uses for buttons and headings. */
+export function accentContrastVsWhite(plan: SitePlan): number {
+  const hex = COLOR_OPTIONS.find((c) => c.id === plan.accent)?.hex ?? "#334155";
+  return contrastRatio(hex, "#ffffff");
+}
+
+function allText(plan: SitePlan): string[] {
+  const out: string[] = [plan.tagline, plan.seo.title, plan.seo.description];
+  for (const s of plan.sections) {
+    out.push(s.title, s.body, s.cta ?? "");
+    for (const i of s.items) out.push(i.title, i.text, i.price ?? "");
+  }
+  return out.filter(Boolean);
+}
+
+const quotesGiven = (req: WebsiteRequest) => /["“”']/.test(req.facts) || /\btestimonial|review|quote/i.test(req.facts);
+const hoursGiven = (req: WebsiteRequest) => req.demoMode || /\d|mon|tue|wed|thu|fri|sat|sun|daily|open/i.test(req.facts);
+
+/** A feature only counts toward completeness when the facts could support
+ *  it: testimonials need supplied quotes, hours need supplied hours. A
+ *  draft is not punished for omitting a section the brief made impossible. */
+function featureSection(feature: string): string | null {
+  switch (feature) {
+    case "contact-form": return "contact";
+    case "process": return "process";
+    case "gallery": return "gallery";
+    case "hours": return "hours";
+    case "testimonials": return "testimonials";
+    case "cta": return "cta";
+    default: return null;
+  }
+}
+
+function featureSupported(feature: string, req: WebsiteRequest): boolean {
+  if (feature === "testimonials") return quotesGiven(req);
+  if (feature === "hours") return hoursGiven(req);
+  return true;
+}
+
+/** Score a candidate draft against the brief. Pure: no network, no model. */
+export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
+  const checks: QualityCheck[] = [];
+  const all = plan.sections;
+  const source = personText(req);
+  const sourceLower = source.toLowerCase();
+  const sourceDigits = digits(source);
+  const noPrices = refusesPrices(req);
+
+  // Completeness: every requested page is there.
+  const missingPages = req.layout === "multi"
+    ? req.pages.filter((id) => !plan.pages.some((p) => p.key === id))
+    : req.pages.filter((id) => {
+        const opt = PAGE_OPTIONS.find((o) => o.id === id);
+        return opt ? !all.some((s) => s.type === opt.section) : false;
+      });
+  checks.push({
+    id: "pages-complete", label: "Every requested page is present", weight: 15,
+    passed: missingPages.length === 0,
+    detail: missingPages.length ? `Missing: ${missingPages.join(", ")}` : `${plan.pages.length} pages, all requested ones present`,
+  });
+
+  // Completeness: every supportable requested feature became a section.
+  const missingFeatures = req.features.filter((f) => {
+    if (!featureSupported(f, req)) return false;
+    const type = featureSection(f);
+    if (!type) return false;
+    const sections = all.filter((s) => s.type === type);
+    if (!sections.length) return true;
+    if (f === "testimonials") return sections[0]!.items.length < 3;
+    return false;
+  });
+  checks.push({
+    id: "features-complete", label: "Every requested feature became a section", weight: 15,
+    passed: missingFeatures.length === 0,
+    detail: missingFeatures.length ? `Missing sections for: ${missingFeatures.join(", ")}` : "All requested features are sections",
+  });
+
+  const hero = plan.pages[0]?.sections[0];
+  checks.push({
+    id: "hero-cta", label: "Home opens with a hero that has a call to action", weight: 5,
+    passed: hero?.type === "hero" && !!hero.cta,
+    detail: hero?.type === "hero" ? (hero.cta ? `Hero CTA: "${hero.cta}"` : "Hero has no call to action") : "First section is not a hero",
+  });
+
+  const mismatches = all.map(countMismatch).filter((m): m is string => !!m);
+  const badProcess = all.filter((s) => s.type === "process" && (s.items.length < 3 || s.items.length > 4));
+  checks.push({
+    id: "count-match", label: "Heading numbers match their lists", weight: 10,
+    passed: mismatches.length === 0 && badProcess.length === 0,
+    detail: [...mismatches, ...badProcess.map(() => "Process section needs 3 or 4 steps")].join("; ") || "All heading numbers match",
+  });
+
+  // No invented contact, prices, hours or claims: nothing in the plan that
+  // was not in the request facts. Mirrors the checkPlan rules (demo mode
+  // allows illustrative prices; a refused price never passes).
+  const invented: string[] = [];
+  for (const text of allText(plan)) {
+    for (const m of text.match(EMAIL) ?? []) {
+      if (!sourceLower.includes(m.replace(/\.+$/, "").toLowerCase())) invented.push(`email ${m}`);
+    }
+    for (const m of text.match(PHONE) ?? []) {
+      if (!sourceDigits.includes(digits(m))) invented.push(`phone ${m}`);
+    }
+    URL_RE.lastIndex = 0;
+    if (URL_RE.test(text)) invented.push("link");
+    URL_RE.lastIndex = 0;
+    for (const m of text.match(MONEY) ?? []) {
+      if (noPrices || (!req.demoMode && !sourceDigits.includes(digits(m)))) invented.push(`price ${m}`);
+    }
+    MONEY.lastIndex = 0;
+    const claim = CLAIMS.exec(text);
+    if (claim && !sourceLower.includes(claim[0].toLowerCase())) invented.push(`claim "${claim[0]}"`);
+    CLAIMS.lastIndex = 0;
+  }
+  checks.push({
+    id: "no-invented", label: "No invented contact details, prices or claims", weight: 15,
+    passed: invented.length === 0,
+    detail: invented.length ? `Invented: ${[...new Set(invented)].slice(0, 3).join("; ")}` : "Everything in the draft comes from the brief",
+  });
+
+  // Real images with credits: every gallery/portfolio image is a real
+  // credited photo or intentional site-specific art — never a placeholder,
+  // never a bare tile. Applies only when the draft carries images at all.
+  const imaged: Array<{ image: NonNullable<PlanSection["image"]>; where: string }> = [];
+  for (const s of all) {
+    if (s.image) imaged.push({ image: s.image, where: `${s.type} section` });
+    if (s.type === "gallery" || s.type === "portfolio") {
+      for (const i of s.items) if (i.image) imaged.push({ image: i.image, where: `${s.type} item "${i.title}"` });
+    }
+  }
+  const gallerySections = all.filter((s) => s.type === "gallery" || s.type === "portfolio");
+  const bareItems = gallerySections.flatMap((s) => s.items).filter((i) => !i.image);
+  const badImages = imaged.filter(({ image }) => {
+    if (image.kind === "art") return false;
+    if (!image.creator || !image.license || !image.sourceUrl) return true;
+    return PLACEHOLDER.test(image.url) || PLACEHOLDER.test(image.alt ?? "") || PLACEHOLDER.test(image.title ?? "");
+  });
+  if (imaged.length > 0 || gallerySections.length > 0) {
+    checks.push({
+      id: "images-credited", label: "Real images with credits, no placeholders", weight: 10,
+      passed: bareItems.length === 0 && badImages.length === 0,
+      detail: [
+        bareItems.length ? `${bareItems.length} gallery item(s) with no image` : "",
+        badImages.length ? `${badImages.length} image(s) uncredited or placeholder: ${badImages.map((b) => b.where).slice(0, 2).join("; ")}` : "",
+      ].filter(Boolean).join("; ") || `${imaged.length} image(s), all credited`,
+    });
+  }
+
+  // SEO: title under 60 chars, description under 155 that names the
+  // business or describes what it offers.
+  const seoTitleOk = plan.seo.title.length > 0 && plan.seo.title.length <= 60;
+  const descWords = new Set(plan.seo.description.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4));
+  const briefWords = new Set((req.description + " " + req.audience).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4));
+  const shared = [...descWords].filter((w) => briefWords.has(w)).length;
+  const seoDescOk = plan.seo.description.length > 0 && plan.seo.description.length <= 155
+    && (plan.seo.description.toLowerCase().includes(req.name.toLowerCase()) || shared >= 2);
+  checks.push({
+    id: "seo", label: "SEO title and description fit and name the business", weight: 5,
+    passed: seoTitleOk && seoDescOk,
+    detail: [
+      seoTitleOk ? "" : `title is ${plan.seo.title.length} characters (max 60)`,
+      seoDescOk ? "" : "description does not name the business or its offer",
+    ].filter(Boolean).join("; ") || `title ${plan.seo.title.length} chars, description ${plan.seo.description.length} chars`,
+  });
+
+  // Design: the primary action serves the stated goal.
+  const wantAction = ACTION_BY_GOAL[req.goal] ?? "contact";
+  checks.push({
+    id: "design-action", label: "Design's primary action serves the site goal", weight: 5,
+    passed: plan.design.primaryAction === wantAction,
+    detail: `goal "${req.goal}" wants "${wantAction}", design says "${plan.design.primaryAction}"`,
+  });
+
+  // Design: accent colour holds a contrast floor on white, and the type
+  // scale and spacing are real choices, not missing. (Designesy-style
+  // deterministic checks, embedded — the harness never shells out.)
+  // Floor is 3:1 (WCAG large-text / non-text): every accent Forge offers
+  // clears it (lowest is amber at 3.19), so a failure means a genuinely
+  // unreadable pairing, not a strict palette.
+  const ratio = accentContrastVsWhite(plan);
+  const typeOk = ["sans", "serif", "display"].includes(plan.design.typography)
+    && ["compact", "balanced", "airy"].includes(plan.design.spacing);
+  checks.push({
+    id: "design-contrast", label: "Accent holds a 3:1 contrast floor on white; type scale present", weight: 5,
+    passed: ratio >= 3 && typeOk,
+    detail: `accent ${plan.accent} vs white is ${ratio.toFixed(2)}:1; typography ${plan.design.typography}, spacing ${plan.design.spacing}`,
+  });
+
+  // Copy: no generic filler, and no section left with neither body nor items.
+  const fillerHits = allText(plan).filter((t) => FILLER.test(t));
+  const emptySections = all.filter((s) => s.type !== "cta" && !s.body && s.items.length === 0);
+  const emptyTitles = all.filter((s) => !s.title);
+  checks.push({
+    id: "copy-quality", label: "Specific copy, no filler, no empty sections", weight: 10,
+    passed: fillerHits.length === 0 && emptySections.length === 0 && emptyTitles.length === 0,
+    detail: [
+      fillerHits.length ? `${fillerHits.length} filler sentence(s)` : "",
+      emptySections.length ? `${emptySections.length} empty section(s)` : "",
+      emptyTitles.length ? `${emptyTitles.length} untitled section(s)` : "",
+    ].filter(Boolean).join("; ") || "Every section has specific copy",
+  });
+
+  return combine(checks);
+}
+
+/** Score built site files: dead links/buttons, placeholder strings, image credits. */
+export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): QualityScore {
+  const checks: QualityCheck[] = [];
+  const htmlFiles = Object.entries(files).filter(([path]) => path.endsWith(".html"));
+
+  const dead = auditBuiltFiles(files as Record<string, string | Buffer>);
+  checks.push({
+    id: "built-no-dead-links", label: "Built site has no dead links or buttons", weight: 20,
+    passed: dead.length === 0,
+    detail: dead.length ? dead.slice(0, 3).join("; ") : "auditBuiltFiles: clean",
+  });
+
+  const placeholderHits: string[] = [];
+  for (const [path, content] of htmlFiles) {
+    const html = String(content);
+    if (/href="#"/.test(html)) placeholderHits.push(`${path}: href="#"`);
+    if (/lorem ipsum/i.test(html)) placeholderHits.push(`${path}: lorem ipsum`);
+    if (/\/\/ placeholder image/i.test(html)) placeholderHits.push(`${path}: placeholder image`);
+  }
+  checks.push({
+    id: "built-no-placeholders", label: "Built HTML has no placeholder copy or links", weight: 5,
+    passed: placeholderHits.length === 0,
+    detail: placeholderHits.length ? placeholderHits.slice(0, 3).join("; ") : "No placeholder strings in built HTML",
+  });
+
+  // Image credits: the build writes assets/CREDITS.md from the spec's
+  // images; every photo slot must name a real photographer with a source
+  // and a licence — "Unknown" means the credit never arrived.
+  const hasPhotos = plan.sections.some((s) =>
+    (s.type === "gallery" || s.type === "portfolio") && s.items.some((i) => i.image?.kind === "photo"));
+  if (hasPhotos) {
+    const credits = typeof files["assets/CREDITS.md"] === "string" ? String(files["assets/CREDITS.md"]) : "";
+    const unknown = /Unknown/.test(credits);
+    const slots = (credits.match(/^- .+$/gm) ?? []).length;
+    checks.push({
+      id: "built-images-credited", label: "Built site credits every photo", weight: 5,
+      passed: !!credits && !unknown && slots > 0,
+      detail: !credits ? "No CREDITS.md in the build" : unknown ? "A photo slot credits \"Unknown\"" : `${slots} photo slot(s) credited`,
+    });
+  }
+
+  return combine(checks);
+}
+
+/** One combined score for a draft, with the built output when available. */
+export function scoreCandidate(plan: SitePlan, req: WebsiteRequest, builtFiles?: Record<string, unknown>): QualityScore {
+  const draft = scoreDraft(plan, req);
+  if (!builtFiles) return draft;
+  const built = scoreBuilt(builtFiles, plan);
+  return combine([...draft.checks, ...built.checks]);
+}
+
+function combine(checks: QualityCheck[]): QualityScore {
+  const applicableWeight = checks.reduce((n, c) => n + c.weight, 0);
+  const passedWeight = checks.filter((c) => c.passed).reduce((n, c) => n + c.weight, 0);
+  return {
+    score: applicableWeight ? Math.round((passedWeight / applicableWeight) * 100) : 0,
+    checks,
+    applicableWeight,
+    passedWeight,
+  };
+}
