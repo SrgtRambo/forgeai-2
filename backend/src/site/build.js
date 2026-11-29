@@ -934,12 +934,108 @@ function buildJs(spec) {
           if (forgeSite && forgeSite.turnstileSiteKey && window.turnstile) {
             try { window.turnstile.reset(); } catch (e) {}
           }
+        } else if (response.status === 409) {
+          // A taken slot (connectors plan §4.2): the server names the
+          // next free times, so show them and keep the form's data for
+          // another pick — never the generic send-failed copy, and no
+          // offline backup (nothing failed to send; the time was taken).
+          var showTaken = function (text) {
+            if (messageEl) { messageEl.textContent = text; messageEl.style.color = 'var(--brand)'; }
+            if (successEl) { successEl.hidden = true; }
+          };
+          if (response.json) {
+            response.json().then(function (body) {
+              var text = (body && body.error) || 'That time is taken.';
+              var slots = body && body.nextFreeSlots;
+              if (slots && slots.length) text += ' Next free: ' + slots.join(', ') + '.';
+              showTaken(text);
+            }).catch(function () { showTaken('That time is taken.'); });
+          } else {
+            showTaken('That time is taken.');
+          }
         } else {
           sendFailed();
         }
       }).catch(sendFailed);
     });
   });
+
+  // Booking availability (connectors plan §4.2): on a keyed booking
+  // form, choosing a date asks Forge AI which times are already busy
+  // on the owner's calendar and shows them under the time field, with
+  // the next free 60-minute starts. Advisory only — the server's 409
+  // is the enforcement. The hint element exists only on keyed builds
+  // (booking.js), and this block only runs when window.FORGE_SITE
+  // exists, so key-less builds never fetch.
+  // The free-slot math mirrors the server's nextFreeSlots
+  // (src/lib/site-availability.ts): 30-minute steps, a slot must be
+  // free for 60 minutes and end by midnight. Times are UTC, like the
+  // server's (the form carries no timezone).
+  if (forgeSite && forgeSite.siteKey && typeof fetch === 'function') {
+    var forgeApiBase = String(forgeSite.submitUrl || '').split('/api/site/submit')[0];
+    var forgeBusyToText = function (busy) {
+      return busy.map(function (b) {
+        return String(b.start || '').slice(11, 16) + '–' + String(b.end || '').slice(11, 16);
+      }).filter(Boolean).join(', ');
+    };
+    var forgeNextFree = function (busy, date, afterTime) {
+      var dayStart = Date.parse(date + 'T00:00:00.000Z');
+      if (!isFinite(dayStart)) return [];
+      var dayEnd = dayStart + 24 * 60 * 60 * 1000;
+      var start = Date.parse(date + 'T' + afterTime + ':00.000Z');
+      if (!isFinite(start)) return [];
+      var step = 30 * 60 * 1000, slot = 60 * 60 * 1000;
+      var candidate = Math.ceil(start / step) * step;
+      var parsed = busy.map(function (b) {
+        return { s: Date.parse(b.start), e: Date.parse(b.end) };
+      }).filter(function (b) { return isFinite(b.s) && isFinite(b.e) && b.e > b.s; });
+      var free = [];
+      while (free.length < 3 && candidate + slot <= dayEnd) {
+        var clash = parsed.some(function (b) { return candidate < b.e && b.s < candidate + slot; });
+        if (!clash) {
+          var d = new Date(candidate);
+          var pad = function (n) { return String(n).padStart(2, '0'); };
+          free.push(pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()));
+        }
+        candidate += step;
+      }
+      return free;
+    };
+    document.querySelectorAll('form[data-form-type="booking"]').forEach(function (form) {
+      var dateField = form.querySelector('input[name="bookingDate"]');
+      var timeField = form.querySelector('input[name="bookingTime"]');
+      var hint = document.getElementById(form.id + '-availability');
+      if (!dateField || !hint) return;
+      var lastAvailability = null;
+      var showAvailability = function () {
+        if (!lastAvailability || lastAvailability.availabilityChecked !== true) { hint.hidden = true; hint.textContent = ''; return; }
+        var busy = Array.isArray(lastAvailability.busy) ? lastAvailability.busy : [];
+        if (!busy.length) {
+          hint.hidden = false;
+          hint.textContent = 'No bookings on the calendar for this date yet — every time is free.';
+          return;
+        }
+        var text = 'Busy: ' + forgeBusyToText(busy) + '.';
+        // Next free slots only make sense once the visitor has picked a
+        // time: they are the free 60-minute starts after that time.
+        if (timeField && timeField.value) {
+          var free = forgeNextFree(busy, dateField.value, timeField.value);
+          if (free.length) text += ' Next free: ' + free.join(', ') + '.';
+        }
+        hint.hidden = false;
+        hint.textContent = text;
+      };
+      dateField.addEventListener('change', function () {
+        var date = dateField.value;
+        if (!date) { lastAvailability = null; hint.hidden = true; hint.textContent = ''; return; }
+        fetch(forgeApiBase + '/api/site/availability?siteKey=' + encodeURIComponent(forgeSite.siteKey) + '&date=' + encodeURIComponent(date))
+          .then(function (response) { return response.json(); })
+          .then(function (body) { lastAvailability = body; showAvailability(); })
+          .catch(function () { lastAvailability = null; hint.hidden = true; hint.textContent = ''; });
+      });
+      if (timeField) timeField.addEventListener('change', showAvailability);
+    });
+  }
 
   // 3D tilt cards: the pointer position becomes CSS variables and the
   // stylesheet does the rotation, inner lift, and spotlight. Fine

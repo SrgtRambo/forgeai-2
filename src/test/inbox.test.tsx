@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxList } from "@/components/studio/inbox";
 import { WebsiteBuilder } from "@/components/studio/website-builder";
 import { InboxPage } from "@/routes/_authenticated/inbox.$projectId";
-import { getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead } from "@/lib/api";
+import { addBookingToCalendar, getCalendarConnectionState, getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead } from "@/lib/api";
 import type { InboxSubmission } from "@/lib/api";
 import { cleanPlan } from "@/lib/site-plan";
 import { emptyRequest, type WebsiteRequest } from "@/lib/website-request";
@@ -48,6 +48,11 @@ vi.mock("@/lib/api", () => ({
   getProjectNotifyState: vi.fn().mockResolvedValue({ notifyEmail: null }),
   getProjectAnalyticsState: vi.fn().mockResolvedValue({ ga4MeasurementId: null, googleSiteVerification: null }),
   getProjectPaymentsState: vi.fn().mockResolvedValue({ paymentsConfigured: false }),
+  getCalendarConnectionState: vi.fn().mockResolvedValue({ connected: false, account: null, connectedAt: null, watchingCalendar: false }),
+  connectCalendar: vi.fn(),
+  disconnectCalendar: vi.fn(),
+  setCalendarWatching: vi.fn(),
+  addBookingToCalendar: vi.fn(),
   updateProjectStripeKey: vi.fn(),
   updateProjectNotifyEmail: vi.fn(),
   updateProjectAnalytics: vi.fn(),
@@ -74,6 +79,7 @@ beforeEach(() => {
   // clearAllMocks keeps implementations: reset the notify mock here so a
   // previous test's address cannot leak into the next one.
   vi.mocked(getProjectNotifyState).mockResolvedValue({ notifyEmail: null });
+  vi.mocked(getCalendarConnectionState).mockResolvedValue({ connected: false, account: null, connectedAt: null, watchingCalendar: false });
 });
 
 afterEach(() => {
@@ -132,6 +138,31 @@ describe("InboxList", () => {
 
     // Read rows are not buttons: there is nothing left for a click to do.
     expect(screen.queryByRole("button", { name: /Ben Cole/ })).not.toBeInTheDocument();
+  });
+
+  it("shows an Add to calendar button on booking rows only, when a calendar is connected", () => {
+    const onAddToCalendar = vi.fn();
+    render(<InboxList submissions={submissions} onMarkRead={() => {}} onAddToCalendar={onAddToCalendar} calendarConnected />);
+
+    const button = screen.getByRole("button", { name: "Add booking from Ben Cole to your calendar" });
+    fireEvent.click(button);
+    expect(onAddToCalendar).toHaveBeenCalledOnce();
+    expect(onAddToCalendar).toHaveBeenCalledWith("sub-2");
+
+    // No calendar button for the contact row.
+    expect(screen.queryByRole("button", { name: /Ana Ruiz.*calendar/ })).not.toBeInTheDocument();
+  });
+
+  it("shows no Add to calendar button when no calendar is connected", () => {
+    render(<InboxList submissions={submissions} onMarkRead={() => {}} onAddToCalendar={() => {}} />);
+    expect(screen.queryByRole("button", { name: /to your calendar/ })).not.toBeInTheDocument();
+  });
+
+  it("reads Added to calendar, disabled, for bookings already added", () => {
+    render(<InboxList submissions={submissions} onMarkRead={() => {}} onAddToCalendar={() => {}} calendarConnected calendarAddedIds={["sub-2"]} />);
+    const button = screen.getByRole("button", { name: "Add booking from Ben Cole to your calendar" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent("Added to calendar");
   });
 });
 
@@ -250,6 +281,48 @@ describe("InboxPage", () => {
     await waitFor(() =>
       expect(screen.getByText(/Stripe payments on \(test mode\) — visitors can pay through Checkout on this site/)).toBeInTheDocument(),
     );
+  });
+
+  it("shows the connect-calendar hint when no calendar is connected", async () => {
+    mockLoaded({ id: "project-1", name: "Northside Bike Works" }, submissions);
+    render(<InboxPage projectId="project-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/Google Calendar not connected — connect it in the website builder/)).toBeInTheDocument(),
+    );
+  });
+
+  it("adds a booking to the calendar from the inbox and marks it read", async () => {
+    mockLoaded({ id: "project-1", name: "Northside Bike Works" }, submissions);
+    vi.mocked(getCalendarConnectionState).mockResolvedValue({
+      connected: true, account: "owner@example.com",
+      connectedAt: "2026-11-01T00:00:00.000Z", watchingCalendar: true,
+    });
+    vi.mocked(addBookingToCalendar).mockResolvedValue({ added: true });
+    render(<InboxPage projectId="project-1" />);
+
+    await waitFor(() => expect(screen.getByText("Ben Cole")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Add booking from Ben Cole to your calendar" }));
+
+    await waitFor(() => expect(addBookingToCalendar).toHaveBeenCalledWith("sub-2"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Add booking from Ben Cole to your calendar" })).toHaveTextContent("Added to calendar"),
+    );
+  });
+
+  it("explains when adding a booking to the calendar fails", async () => {
+    mockLoaded({ id: "project-1", name: "Northside Bike Works" }, submissions);
+    vi.mocked(getCalendarConnectionState).mockResolvedValue({
+      connected: true, account: "owner@example.com",
+      connectedAt: "2026-11-01T00:00:00.000Z", watchingCalendar: true,
+    });
+    vi.mocked(addBookingToCalendar).mockRejectedValue(new Error("Connect Google Calendar in Studio first."));
+    render(<InboxPage projectId="project-1" />);
+
+    await waitFor(() => expect(screen.getByText("Ben Cole")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Add booking from Ben Cole to your calendar" }));
+
+    await waitFor(() => expect(screen.getByText("Connect Google Calendar in Studio first.")).toBeInTheDocument());
   });
 });
 

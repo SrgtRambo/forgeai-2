@@ -59,7 +59,15 @@ export const variants = {
                   f.type === "select" && Array.isArray(f.options)
                     ? f.options.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("")
                     : "";
-                return `<div class="form-field"><label for="${id}-${f.name}">${esc(f.label)}</label>${f.type === "select" ? `<select id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>${options}</select>` : `<input type="${f.type}" id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>`}</div>`;
+                // Availability hint (connectors plan §4.2): only on a
+                // keyed site — app.js fills it when the visitor picks
+                // a date, from GET /api/site/availability. Key-less
+                // builds keep today's plain inputs, no hint, no fetch.
+                const availabilityHint =
+                  f.name === "bookingTime" && ctx.siteKey
+                    ? `<p id="${id}-form-availability" class="availability-hint" role="status" aria-live="polite" hidden></p>`
+                    : "";
+                return `<div class="form-field"><label for="${id}-${f.name}">${esc(f.label)}</label>${f.type === "select" ? `<select id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>${options}</select>` : `<input type="${f.type}" id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>`}</div>${availabilityHint}`;
               })
               .join("")}
             ${honeypotFieldHtml(id)}
@@ -82,6 +90,7 @@ export const variants = {
       .form-field input, .form-field select { font:inherit; padding:0.55rem; border:1px solid var(--muted); border-radius:var(--radius); background:var(--bg); color:var(--ink); font-size:clamp(0.95rem,1vw + 0.4rem,1rem); }
       .form-field input:focus-visible, .form-field select:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
       .form-message { font-family:var(--font-body); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); margin-top:calc(var(--space-unit) * 0.75); min-height:1.2em; }
+      .availability-hint { font-family:var(--font-body); font-size:clamp(0.85rem,1vw + 0.3rem,0.95rem); line-height:1.5; color:var(--ink); margin-top:calc(var(--space-unit) * -0.5); margin-bottom:calc(var(--space-unit) * 1); }
       .success-message { font-family:var(--font-body); font-weight:600; color:var(--brand); margin-top:calc(var(--space-unit) * 1); text-align:center; }
       .btn { display:inline-block; background:var(--brand); color:#ffffff; text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); border:none; cursor:pointer; width:100%; }
       .btn:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }

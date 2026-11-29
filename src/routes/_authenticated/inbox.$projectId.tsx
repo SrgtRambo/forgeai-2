@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { InboxList } from "@/components/studio/inbox";
-import { getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
+import { addBookingToCalendar, getCalendarConnectionState, getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
 
 export const Route = createFileRoute("/_authenticated/inbox/$projectId")({
   head: () => ({
@@ -28,6 +28,10 @@ export function InboxPage({ projectId }: { projectId: string }) {
   const [notifyEmail, setNotifyEmail] = useState<string | null>(null);
   const [notifyLoaded, setNotifyLoaded] = useState(false);
   const [paymentsConfigured, setPaymentsConfigured] = useState<boolean | null>(null);
+  const [calendarConnected, setCalendarConnected] = useState<boolean | null>(null);
+  const [calendarAddingId, setCalendarAddingId] = useState<string | null>(null);
+  const [calendarAddedIds, setCalendarAddedIds] = useState<string[]>([]);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
   const [submissions, setSubmissions] = useState<InboxSubmission[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [markError, setMarkError] = useState<string | null>(null);
@@ -39,7 +43,9 @@ export function InboxPage({ projectId }: { projectId: string }) {
         // getProject goes through the browser client (RLS): a project that
         // is not yours comes back null, which is the friendly not-owner
         // error below — never a crash, and never another owner's name.
-        const [project, inbox, deployState, notifyState, paymentsState] = await Promise.all([getProject(projectId), listInbox(projectId), getProjectDeployState(projectId), getProjectNotifyState(projectId), getProjectPaymentsState(projectId)]);
+        // The calendar check rides along but never blocks the inbox: a
+        // failed check reads as not connected (see api.ts).
+        const [project, inbox, deployState, notifyState, paymentsState, calendarState] = await Promise.all([getProject(projectId), listInbox(projectId), getProjectDeployState(projectId), getProjectNotifyState(projectId), getProjectPaymentsState(projectId), getCalendarConnectionState()]);
         if (cancelled) return;
         if (!project) {
           setError("This project could not be found, or it belongs to someone else.");
@@ -50,6 +56,7 @@ export function InboxPage({ projectId }: { projectId: string }) {
         setNotifyEmail(notifyState.notifyEmail);
         setNotifyLoaded(true);
         setPaymentsConfigured(paymentsState.paymentsConfigured);
+        setCalendarConnected(calendarState.connected);
         setSubmissions(inbox);
       } catch (e) {
         if (cancelled) return;
@@ -68,6 +75,22 @@ export function InboxPage({ projectId }: { projectId: string }) {
       setSubmissions((list) => list?.map((s) => (s.id === id ? { ...s, status: "read" } : s)) ?? null);
     } catch {
       setMarkError("Could not mark that message as read. Try again.");
+    }
+  }
+
+  async function handleAddToCalendar(id: string) {
+    setCalendarError(null);
+    setCalendarAddingId(id);
+    try {
+      await addBookingToCalendar(id);
+      // The server marks the submission read on success; mirror that
+      // here, and remember the booking as added so its button reads done.
+      setSubmissions((list) => list?.map((s) => (s.id === id ? { ...s, status: "read" } : s)) ?? null);
+      setCalendarAddedIds((list) => (list.includes(id) ? list : [...list, id]));
+    } catch (e) {
+      setCalendarError(e instanceof Error ? e.message : "Could not add that booking to your calendar.");
+    } finally {
+      setCalendarAddingId(null);
     }
   }
 
@@ -95,6 +118,11 @@ export function InboxPage({ projectId }: { projectId: string }) {
           {paymentsConfigured
             ? "Stripe payments on (test mode) — visitors can pay through Checkout on this site."
             : "Stripe payments not configured — add a Stripe test key in the website builder to take payments."}
+        </p>
+      )}
+      {calendarConnected === false && (
+        <p className="mt-2 text-sm text-muted-foreground" role="status">
+          Google Calendar not connected — connect it in the website builder to add bookings to your calendar.
         </p>
       )}
 
@@ -129,9 +157,20 @@ export function InboxPage({ projectId }: { projectId: string }) {
         <p className="mt-4 text-sm text-destructive" role="alert">{markError}</p>
       )}
 
+      {calendarError && (
+        <p className="mt-4 text-sm text-destructive" role="alert">{calendarError}</p>
+      )}
+
       {submissions && submissions.length > 0 && (
         <div className="mt-6">
-          <InboxList submissions={submissions} onMarkRead={(id) => void handleMarkRead(id)} />
+          <InboxList
+            submissions={submissions}
+            onMarkRead={(id) => void handleMarkRead(id)}
+            onAddToCalendar={(id) => void handleAddToCalendar(id)}
+            calendarConnected={calendarConnected === true}
+            calendarAddingId={calendarAddingId}
+            calendarAddedIds={calendarAddedIds}
+          />
         </div>
       )}
     </div>

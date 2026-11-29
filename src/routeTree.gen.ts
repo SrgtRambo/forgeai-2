@@ -24,11 +24,14 @@ import { Route as AuthenticatedPreviewRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedProfileRouteImport } from './routes/_authenticated/profile'
 import { Route as AuthenticatedProjectsRouteImport } from './routes/_authenticated/projects'
 import { Route as AuthenticatedStudioRouteImport } from './routes/_authenticated/studio'
+import { Route as ApiConnectionEventsRouteImport } from './routes/api/connection-events'
+import { Route as ApiMyConnectionsRouteImport } from './routes/api/my-connections'
 import { Route as ShareTokenRouteImport } from './routes/share.$token'
 import { Route as AuthenticatedInboxProjectIdRouteImport } from './routes/_authenticated/inbox.$projectId'
 import { Route as ApiAiForgeSiteEditRouteImport } from './routes/api/ai/forge-site-edit'
 import { Route as ApiAiForgeSitePlanRouteImport } from './routes/api/ai/forge-site-plan'
 import { Route as ApiSiteAnalyticsRouteImport } from './routes/api/site/analytics'
+import { Route as ApiSiteAvailabilityRouteImport } from './routes/api/site/availability'
 import { Route as ApiSiteCheckoutRouteImport } from './routes/api/site/checkout'
 import { Route as ApiSiteDeployRouteImport } from './routes/api/site/deploy'
 import { Route as ApiSiteDownloadRouteImport } from './routes/api/site/download'
@@ -39,6 +42,7 @@ import { Route as ApiSiteAuthLoginRouteImport } from './routes/api/site/auth/log
 import { Route as ApiSiteAuthMySubmissionsRouteImport } from './routes/api/site/auth/my-submissions'
 import { Route as ApiSiteAuthSignupRouteImport } from './routes/api/site/auth/signup'
 import { Route as ApiSiteCheckoutSessionIdRouteImport } from './routes/api/site/checkout.$sessionId'
+import { Route as ApiSiteInboxAddToCalendarRouteImport } from './routes/api/site/inbox/add-to-calendar'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -114,6 +118,16 @@ const AuthenticatedStudioRoute = AuthenticatedStudioRouteImport.update({
   path: '/studio',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const ApiConnectionEventsRoute = ApiConnectionEventsRouteImport.update({
+  id: '/api/connection-events',
+  path: '/api/connection-events',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMyConnectionsRoute = ApiMyConnectionsRouteImport.update({
+  id: '/api/my-connections',
+  path: '/api/my-connections',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ShareTokenRoute = ShareTokenRouteImport.update({
   id: '/share/$token',
   path: '/share/$token',
@@ -138,6 +152,11 @@ const ApiAiForgeSitePlanRoute = ApiAiForgeSitePlanRouteImport.update({
 const ApiSiteAnalyticsRoute = ApiSiteAnalyticsRouteImport.update({
   id: '/api/site/analytics',
   path: '/api/site/analytics',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSiteAvailabilityRoute = ApiSiteAvailabilityRouteImport.update({
+  id: '/api/site/availability',
+  path: '/api/site/availability',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSiteCheckoutRoute = ApiSiteCheckoutRouteImport.update({
@@ -192,6 +211,12 @@ const ApiSiteCheckoutSessionIdRoute =
     path: '/$sessionId',
     getParentRoute: () => ApiSiteCheckoutRoute,
   } as any)
+const ApiSiteInboxAddToCalendarRoute =
+  ApiSiteInboxAddToCalendarRouteImport.update({
+    id: '/add-to-calendar',
+    path: '/add-to-calendar',
+    getParentRoute: () => ApiSiteInboxRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -208,21 +233,25 @@ export interface FileRoutesByFullPath {
   '/profile': typeof AuthenticatedProfileRoute
   '/projects': typeof AuthenticatedProjectsRoute
   '/studio': typeof AuthenticatedStudioRoute
+  '/api/connection-events': typeof ApiConnectionEventsRoute
+  '/api/my-connections': typeof ApiMyConnectionsRoute
   '/share/$token': typeof ShareTokenRoute
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
   '/api/site/analytics': typeof ApiSiteAnalyticsRoute
+  '/api/site/availability': typeof ApiSiteAvailabilityRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
   '/api/site/deploy': typeof ApiSiteDeployRoute
   '/api/site/download': typeof ApiSiteDownloadRoute
-  '/api/site/inbox': typeof ApiSiteInboxRoute
+  '/api/site/inbox': typeof ApiSiteInboxRouteWithChildren
   '/api/site/payments-key': typeof ApiSitePaymentsKeyRoute
   '/api/site/submit': typeof ApiSiteSubmitRoute
   '/api/site/auth/login': typeof ApiSiteAuthLoginRoute
   '/api/site/auth/my-submissions': typeof ApiSiteAuthMySubmissionsRoute
   '/api/site/auth/signup': typeof ApiSiteAuthSignupRoute
   '/api/site/checkout/$sessionId': typeof ApiSiteCheckoutSessionIdRoute
+  '/api/site/inbox/add-to-calendar': typeof ApiSiteInboxAddToCalendarRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -239,21 +268,25 @@ export interface FileRoutesByTo {
   '/profile': typeof AuthenticatedProfileRoute
   '/projects': typeof AuthenticatedProjectsRoute
   '/studio': typeof AuthenticatedStudioRoute
+  '/api/connection-events': typeof ApiConnectionEventsRoute
+  '/api/my-connections': typeof ApiMyConnectionsRoute
   '/share/$token': typeof ShareTokenRoute
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
   '/api/site/analytics': typeof ApiSiteAnalyticsRoute
+  '/api/site/availability': typeof ApiSiteAvailabilityRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
   '/api/site/deploy': typeof ApiSiteDeployRoute
   '/api/site/download': typeof ApiSiteDownloadRoute
-  '/api/site/inbox': typeof ApiSiteInboxRoute
+  '/api/site/inbox': typeof ApiSiteInboxRouteWithChildren
   '/api/site/payments-key': typeof ApiSitePaymentsKeyRoute
   '/api/site/submit': typeof ApiSiteSubmitRoute
   '/api/site/auth/login': typeof ApiSiteAuthLoginRoute
   '/api/site/auth/my-submissions': typeof ApiSiteAuthMySubmissionsRoute
   '/api/site/auth/signup': typeof ApiSiteAuthSignupRoute
   '/api/site/checkout/$sessionId': typeof ApiSiteCheckoutSessionIdRoute
+  '/api/site/inbox/add-to-calendar': typeof ApiSiteInboxAddToCalendarRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -272,21 +305,25 @@ export interface FileRoutesById {
   '/_authenticated/profile': typeof AuthenticatedProfileRoute
   '/_authenticated/projects': typeof AuthenticatedProjectsRoute
   '/_authenticated/studio': typeof AuthenticatedStudioRoute
+  '/api/connection-events': typeof ApiConnectionEventsRoute
+  '/api/my-connections': typeof ApiMyConnectionsRoute
   '/share/$token': typeof ShareTokenRoute
   '/_authenticated/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
   '/api/site/analytics': typeof ApiSiteAnalyticsRoute
+  '/api/site/availability': typeof ApiSiteAvailabilityRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
   '/api/site/deploy': typeof ApiSiteDeployRoute
   '/api/site/download': typeof ApiSiteDownloadRoute
-  '/api/site/inbox': typeof ApiSiteInboxRoute
+  '/api/site/inbox': typeof ApiSiteInboxRouteWithChildren
   '/api/site/payments-key': typeof ApiSitePaymentsKeyRoute
   '/api/site/submit': typeof ApiSiteSubmitRoute
   '/api/site/auth/login': typeof ApiSiteAuthLoginRoute
   '/api/site/auth/my-submissions': typeof ApiSiteAuthMySubmissionsRoute
   '/api/site/auth/signup': typeof ApiSiteAuthSignupRoute
   '/api/site/checkout/$sessionId': typeof ApiSiteCheckoutSessionIdRoute
+  '/api/site/inbox/add-to-calendar': typeof ApiSiteInboxAddToCalendarRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -305,11 +342,14 @@ export interface FileRouteTypes {
     | '/profile'
     | '/projects'
     | '/studio'
+    | '/api/connection-events'
+    | '/api/my-connections'
     | '/share/$token'
     | '/inbox/$projectId'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
     | '/api/site/analytics'
+    | '/api/site/availability'
     | '/api/site/checkout'
     | '/api/site/deploy'
     | '/api/site/download'
@@ -320,6 +360,7 @@ export interface FileRouteTypes {
     | '/api/site/auth/my-submissions'
     | '/api/site/auth/signup'
     | '/api/site/checkout/$sessionId'
+    | '/api/site/inbox/add-to-calendar'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -336,11 +377,14 @@ export interface FileRouteTypes {
     | '/profile'
     | '/projects'
     | '/studio'
+    | '/api/connection-events'
+    | '/api/my-connections'
     | '/share/$token'
     | '/inbox/$projectId'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
     | '/api/site/analytics'
+    | '/api/site/availability'
     | '/api/site/checkout'
     | '/api/site/deploy'
     | '/api/site/download'
@@ -351,6 +395,7 @@ export interface FileRouteTypes {
     | '/api/site/auth/my-submissions'
     | '/api/site/auth/signup'
     | '/api/site/checkout/$sessionId'
+    | '/api/site/inbox/add-to-calendar'
   id:
     | '__root__'
     | '/'
@@ -368,11 +413,14 @@ export interface FileRouteTypes {
     | '/_authenticated/profile'
     | '/_authenticated/projects'
     | '/_authenticated/studio'
+    | '/api/connection-events'
+    | '/api/my-connections'
     | '/share/$token'
     | '/_authenticated/inbox/$projectId'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
     | '/api/site/analytics'
+    | '/api/site/availability'
     | '/api/site/checkout'
     | '/api/site/deploy'
     | '/api/site/download'
@@ -383,6 +431,7 @@ export interface FileRouteTypes {
     | '/api/site/auth/my-submissions'
     | '/api/site/auth/signup'
     | '/api/site/checkout/$sessionId'
+    | '/api/site/inbox/add-to-calendar'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -392,14 +441,17 @@ export interface RootRouteChildren {
   PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   TermsRoute: typeof TermsRoute
+  ApiConnectionEventsRoute: typeof ApiConnectionEventsRoute
+  ApiMyConnectionsRoute: typeof ApiMyConnectionsRoute
   ShareTokenRoute: typeof ShareTokenRoute
   ApiAiForgeSiteEditRoute: typeof ApiAiForgeSiteEditRoute
   ApiAiForgeSitePlanRoute: typeof ApiAiForgeSitePlanRoute
   ApiSiteAnalyticsRoute: typeof ApiSiteAnalyticsRoute
+  ApiSiteAvailabilityRoute: typeof ApiSiteAvailabilityRoute
   ApiSiteCheckoutRoute: typeof ApiSiteCheckoutRouteWithChildren
   ApiSiteDeployRoute: typeof ApiSiteDeployRoute
   ApiSiteDownloadRoute: typeof ApiSiteDownloadRoute
-  ApiSiteInboxRoute: typeof ApiSiteInboxRoute
+  ApiSiteInboxRoute: typeof ApiSiteInboxRouteWithChildren
   ApiSitePaymentsKeyRoute: typeof ApiSitePaymentsKeyRoute
   ApiSiteSubmitRoute: typeof ApiSiteSubmitRoute
   ApiSiteAuthLoginRoute: typeof ApiSiteAuthLoginRoute
@@ -514,6 +566,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedStudioRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/connection-events': {
+      id: '/api/connection-events'
+      path: '/api/connection-events'
+      fullPath: '/api/connection-events'
+      preLoaderRoute: typeof ApiConnectionEventsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/my-connections': {
+      id: '/api/my-connections'
+      path: '/api/my-connections'
+      fullPath: '/api/my-connections'
+      preLoaderRoute: typeof ApiMyConnectionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/share/$token': {
       id: '/share/$token'
       path: '/share/$token'
@@ -547,6 +613,13 @@ declare module '@tanstack/react-router' {
       path: '/api/site/analytics'
       fullPath: '/api/site/analytics'
       preLoaderRoute: typeof ApiSiteAnalyticsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/site/availability': {
+      id: '/api/site/availability'
+      path: '/api/site/availability'
+      fullPath: '/api/site/availability'
+      preLoaderRoute: typeof ApiSiteAvailabilityRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/site/checkout': {
@@ -619,6 +692,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSiteCheckoutSessionIdRouteImport
       parentRoute: typeof ApiSiteCheckoutRoute
     }
+    '/api/site/inbox/add-to-calendar': {
+      id: '/api/site/inbox/add-to-calendar'
+      path: '/add-to-calendar'
+      fullPath: '/api/site/inbox/add-to-calendar'
+      preLoaderRoute: typeof ApiSiteInboxAddToCalendarRouteImport
+      parentRoute: typeof ApiSiteInboxRoute
+    }
   }
 }
 
@@ -663,6 +743,18 @@ const ApiSiteCheckoutRouteWithChildren = ApiSiteCheckoutRoute._addFileChildren(
   ApiSiteCheckoutRouteChildren,
 )
 
+interface ApiSiteInboxRouteChildren {
+  ApiSiteInboxAddToCalendarRoute: typeof ApiSiteInboxAddToCalendarRoute
+}
+
+const ApiSiteInboxRouteChildren: ApiSiteInboxRouteChildren = {
+  ApiSiteInboxAddToCalendarRoute: ApiSiteInboxAddToCalendarRoute,
+}
+
+const ApiSiteInboxRouteWithChildren = ApiSiteInboxRoute._addFileChildren(
+  ApiSiteInboxRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
@@ -670,14 +762,17 @@ const rootRouteChildren: RootRouteChildren = {
   PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   TermsRoute: TermsRoute,
+  ApiConnectionEventsRoute: ApiConnectionEventsRoute,
+  ApiMyConnectionsRoute: ApiMyConnectionsRoute,
   ShareTokenRoute: ShareTokenRoute,
   ApiAiForgeSiteEditRoute: ApiAiForgeSiteEditRoute,
   ApiAiForgeSitePlanRoute: ApiAiForgeSitePlanRoute,
   ApiSiteAnalyticsRoute: ApiSiteAnalyticsRoute,
+  ApiSiteAvailabilityRoute: ApiSiteAvailabilityRoute,
   ApiSiteCheckoutRoute: ApiSiteCheckoutRouteWithChildren,
   ApiSiteDeployRoute: ApiSiteDeployRoute,
   ApiSiteDownloadRoute: ApiSiteDownloadRoute,
-  ApiSiteInboxRoute: ApiSiteInboxRoute,
+  ApiSiteInboxRoute: ApiSiteInboxRouteWithChildren,
   ApiSitePaymentsKeyRoute: ApiSitePaymentsKeyRoute,
   ApiSiteSubmitRoute: ApiSiteSubmitRoute,
   ApiSiteAuthLoginRoute: ApiSiteAuthLoginRoute,

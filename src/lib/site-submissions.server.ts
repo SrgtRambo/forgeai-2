@@ -6,6 +6,12 @@
 // See ~/workspace/forge-ai-fullstack.md §API and §2B.
 import type { Email, SentEmail } from "./email.server";
 import { isValidEmailAddress, validateSubmission } from "./site-submissions";
+import {
+  BOOKING_DURATION_MINUTES,
+  isSlotBusy,
+  nextFreeSlots,
+} from "./site-availability";
+import { readCalendarCache } from "./site-availability.server";
 
 /** The smallest slice of the Supabase client these handlers use, so a fake
  *  can stand in for it in tests. The real client satisfies it structurally. */
@@ -231,6 +237,27 @@ export function createSubmitHandler(deps: SubmissionHandlerDeps) {
       .maybeSingle();
     if (projectError || !project) return json(404, genericFailure);
     const projectRow = project as { id: string; name?: string | null; notify_email?: string | null };
+
+    // Calendar availability (connectors plan §4.2): when a cache row
+    // exists for this project, a booking that overlaps the owner's
+    // busy times is refused with 409 + the next free slots — and NO
+    // row is inserted. No row, a missing table, or any cache error
+    // means today's behaviour (accept): a stale or missing cache
+    // never blocks a booking. A booking occupies a 60-minute slot
+    // starting at bookingTime (the form carries date + time only, no
+    // duration — see src/lib/site-availability.ts).
+    if (value.type === "booking" && value.bookingDate && value.bookingTime) {
+      const busy = await readCalendarCache(deps.db, value.siteKey);
+      if (
+        busy &&
+        isSlotBusy(busy, value.bookingDate, value.bookingTime, BOOKING_DURATION_MINUTES)
+      ) {
+        return json(409, {
+          error: "That time is taken.",
+          nextFreeSlots: nextFreeSlots(busy, value.bookingDate, value.bookingTime),
+        });
+      }
+    }
 
     const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
     const { count, error: countError } = await deps.db

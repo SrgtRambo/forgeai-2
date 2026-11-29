@@ -16,7 +16,7 @@ import { EditChat } from "@/components/studio/edit-chat";
 import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
 import { savePreviewDraft } from "@/lib/preview-draft";
 import { backend } from "@/lib/backend";
-import { approveProject, deployProject, downloadProjectZip, getProjectAnalyticsState, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, saveProject, updateProjectAnalytics, updateProjectDraft, updateProjectNotifyEmail, updateProjectStripeKey } from "@/lib/api";
+import { approveProject, connectCalendar, deployProject, disconnectCalendar, downloadProjectZip, getCalendarConnectionState, getProjectAnalyticsState, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, saveProject, setCalendarWatching, updateProjectAnalytics, updateProjectDraft, updateProjectNotifyEmail, updateProjectStripeKey, type CalendarConnectionState } from "@/lib/api";
 import { isValidEmailAddress } from "@/lib/site-submissions";
 import { validateGa4MeasurementId, validateGoogleSiteVerification } from "@/lib/site-analytics";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
@@ -108,6 +108,13 @@ export function WebsiteBuilder(props: {
   const [stripeKeyError, setStripeKeyError] = useState<string | null>(null);
   const [savingStripeKey, setSavingStripeKey] = useState(false);
 
+  // Google Calendar for bookings (connectors plan §4.2): the owner's
+  // own Google account, connected per-person (Foundable holds the
+  // tokens; nothing is stored in Supabase). Null until loaded.
+  const [calendarState, setCalendarState] = useState<CalendarConnectionState | null>(null);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [calendarBusy, setCalendarBusy] = useState(false);
+
   useEffect(() => {
     if (!savedId) {
       setApproved(false);
@@ -120,6 +127,8 @@ export function WebsiteBuilder(props: {
       setAnalyticsSaved(null);
       setStripeKey("");
       setPaymentsConfigured(false);
+      setCalendarState(null);
+      setCalendarError(null);
       return;
     }
     let cancelled = false;
@@ -161,6 +170,16 @@ export function WebsiteBuilder(props: {
       })
       .catch(() => {
         if (cancelled) return;
+      });
+    getCalendarConnectionState()
+      .then((s) => {
+        if (cancelled) return;
+        setCalendarState(s);
+        setCalendarError(null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCalendarState(null);
       });
     return () => {
       cancelled = true;
@@ -490,6 +509,73 @@ export function WebsiteBuilder(props: {
     }
   };
 
+  // Google Calendar for bookings (connectors plan §4.2): connect the
+  // owner's own Google account, disconnect it, and watch it for
+  // changes. Each action reloads the connection state afterwards so
+  // the card shows the real state.
+  const refreshCalendarState = async () => {
+    try {
+      setCalendarState(await getCalendarConnectionState());
+      setCalendarError(null);
+    } catch (e) {
+      setCalendarError("Could not check the calendar connection: " + (e instanceof Error ? e.message : "try again"));
+    }
+  };
+
+  const handleConnectCalendar = async () => {
+    setCalendarError(null);
+    setCalendarBusy(true);
+    try {
+      const started = await connectCalendar();
+      if (!started) {
+        setCalendarError("Could not start the Google Calendar connection. Try again.");
+        return;
+      }
+      // The connect finishes in the tab that opened, which comes back
+      // to this page; this tab shows the connection once it reloads.
+      setCalendarError("Continue in the tab that opened — once Google sends you back here, the connection shows below.");
+      await refreshCalendarState();
+    } catch (e) {
+      setCalendarError("Could not start the Google Calendar connection: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setCalendarBusy(false);
+    }
+  };
+
+  const handleDisconnectCalendar = async () => {
+    setCalendarError(null);
+    setCalendarBusy(true);
+    try {
+      if (!(await disconnectCalendar())) {
+        setCalendarError("Could not disconnect Google Calendar. Try again.");
+        return;
+      }
+      await refreshCalendarState();
+      toast.success("Google Calendar disconnected.");
+    } catch (e) {
+      setCalendarError("Could not disconnect Google Calendar: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setCalendarBusy(false);
+    }
+  };
+
+  const handleCalendarWatching = async (watch: boolean) => {
+    setCalendarError(null);
+    setCalendarBusy(true);
+    try {
+      if (!(await setCalendarWatching(watch))) {
+        setCalendarError(watch ? "Could not start watching your calendar. Try again." : "Could not stop watching your calendar. Try again.");
+        return;
+      }
+      await refreshCalendarState();
+      toast.success(watch ? "Checking availability against your calendar." : "Availability checking turned off.");
+    } catch (e) {
+      setCalendarError("Could not change the availability check: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setCalendarBusy(false);
+    }
+  };
+
   async function save() {
     if (!plan) return;
     setSaving(true);
@@ -749,6 +835,55 @@ export function WebsiteBuilder(props: {
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {savedId && (
+          <div className="mt-6 rounded-xl border border-border bg-card/60 p-4">
+            <h3 className="text-sm font-semibold">Bookings &amp; calendar</h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Connect your Google Calendar so Forge AI can keep busy times fresh and check
+              bookings against them — and so you can add a booking to your calendar from
+              the inbox. This connects your own Google account; nothing of it is stored here.
+            </p>
+            {calendarError && (
+              <p className="mt-2 text-xs text-destructive" role="alert">{calendarError}</p>
+            )}
+            {!calendarState?.connected && (
+              <div className="mt-3">
+                <Button variant="outline" size="sm" onClick={() => void handleConnectCalendar()} disabled={calendarBusy}>
+                  {calendarBusy ? "Connecting…" : "Connect Google Calendar"}
+                </Button>
+                {!calendarError && (
+                  <p className="mt-2 text-xs text-muted-foreground">No calendar connected.</p>
+                )}
+              </div>
+            )}
+            {calendarState?.connected && (
+              <div className="mt-3 space-y-3">
+                <p className="text-xs text-muted-foreground" role="status">
+                  Connected as {calendarState.account ?? "your Google account"}
+                  {calendarState.connectedAt ? ` since ${new Date(calendarState.connectedAt).toLocaleDateString()}` : ""}.
+                </p>
+                <div className="flex items-center gap-3">
+                  <Switch
+                    checked={calendarState.watchingCalendar}
+                    onCheckedChange={(checked) => void handleCalendarWatching(checked)}
+                    disabled={calendarBusy}
+                    aria-label="Check availability when visitors book"
+                  />
+                  <span className="text-sm">Check availability when visitors book</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {calendarState.watchingCalendar
+                    ? "On — Forge AI watches your calendar for changes and keeps busy times fresh, so a taken slot is turned away with the next free times."
+                    : "Off — bookings are accepted without checking your calendar."}
+                </p>
+                <Button variant="outline" size="sm" onClick={() => void handleDisconnectCalendar()} disabled={calendarBusy}>
+                  Disconnect Google Calendar
+                </Button>
+              </div>
+            )}
           </div>
         )}
 

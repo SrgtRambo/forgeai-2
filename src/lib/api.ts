@@ -314,8 +314,100 @@ export async function updateProjectStripeKey(
   return { paymentsConfigured: (body as { paymentsConfigured?: unknown }).paymentsConfigured === true };
 }
 
-export async function deployProject(projectId: string): Promise<{ url: string; projectName: string }> {
-  const res = await fetch("/api/site/deploy", {
+// ── Google Calendar for bookings (connectors plan §4.2) ──
+// The site owner connects their OWN Google account in Studio
+// (per-person connection — Foundable holds the tokens, nothing of
+// it is stored in Supabase). Connecting lets Forge AI keep busy
+// times fresh so bookings can be checked, and lets the owner add a
+// booking to their calendar from the inbox. The session token follows
+// the same pattern as the inbox helpers (backend.auth.getSession() →
+// Bearer token); the connection calls go through /api/my-connections.
+import {
+  connectMyAccount,
+  disconnectMyAccount,
+  finishMyConnect,
+  listMyConnections,
+  stopWatchingMyAccount,
+  watchMyAccount,
+} from "@/lib/connections";
+
+export interface CalendarConnectionState {
+  connected: boolean;
+  account: string | null;
+  connectedAt: string | null;
+  watchingCalendar: boolean;
+}
+
+const calendarDisconnected: CalendarConnectionState = {
+  connected: false,
+  account: null,
+  connectedAt: null,
+  watchingCalendar: false,
+};
+
+/** The owner's Google Calendar connection, if any. A check that fails
+ *  (signed out, Foundable unreachable) reads as not connected — the
+ *  Studio card and the inbox hint degrade to "connect first", never
+ *  to an error that blocks the page. Finishes a connect the owner
+ *  just came back from before listing, so the state is current. */
+export async function getCalendarConnectionState(): Promise<CalendarConnectionState> {
+  try {
+    const token = await inboxToken();
+    // Completes a connect round-trip (null when the page did not just
+    // come back from one); the list below then shows the new state.
+    await finishMyConnect(token).catch(() => null);
+    const connections = await listMyConnections(token);
+    const calendar = (connections ?? []).find((c) => c.app === "google_calendar");
+    if (!calendar) return calendarDisconnected;
+    return {
+      connected: true,
+      account: calendar.account,
+      connectedAt: calendar.connectedAt,
+      watchingCalendar: calendar.watching.includes("calendar_event"),
+    };
+  } catch {
+    return calendarDisconnected;
+  }
+}
+
+/** Opens the owner's own Google Calendar connect in a tab of its own.
+ *  False where Foundable could not start it. The connection finishes
+ *  when Google sends the tab back to this page (see
+ *  getCalendarConnectionState, which completes it on load). */
+export async function connectCalendar(): Promise<boolean> {
+  return connectMyAccount("google_calendar", await inboxToken());
+}
+
+export async function disconnectCalendar(): Promise<boolean> {
+  return disconnectMyAccount("google_calendar", await inboxToken());
+}
+
+/** Turn the availability watch on/off: while watched, Foundable posts
+ *  each calendar change to /api/connection-events and Forge AI
+ *  refreshes the project's busy-times cache. */
+export async function setCalendarWatching(watch: boolean): Promise<boolean> {
+  const token = await inboxToken();
+  return watch
+    ? watchMyAccount("google_calendar", "calendar_event", token)
+    : stopWatchingMyAccount("google_calendar", "calendar_event", token);
+}
+
+/** Add one booking submission to the owner's Google Calendar (server
+ *  route, owner-checked). The server marks the submission read on
+ *  success. Throws with the server's message otherwise — including
+ *  "Connect Google Calendar in Studio first." when not connected. */
+export async function addBookingToCalendar(submissionId: string): Promise<{ added: boolean }> {
+  const res = await fetch("/api/site/inbox/add-to-calendar", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
+    body: JSON.stringify({ submissionId }),
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not add that booking to your calendar."));
+  return { added: (body as { added?: unknown }).added === true };
+}
+
+export async function deployProject(projectId: string): Promise<{ url: string; projectName: string }> {  const res = await fetch("/api/site/deploy", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
     body: JSON.stringify({ projectId }),

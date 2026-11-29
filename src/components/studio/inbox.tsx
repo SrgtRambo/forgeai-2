@@ -9,9 +9,18 @@ import type { InboxSubmission } from "@/lib/api";
 export type InboxTypeFilter = "all" | "contact" | "booking";
 export type InboxStatusFilter = "all" | "new" | "read";
 
-export function InboxList({ submissions, onMarkRead }: {
+export function InboxList({ submissions, onMarkRead, onAddToCalendar, calendarConnected = false, calendarAddingId = null, calendarAddedIds = [] }: {
   submissions: InboxSubmission[];
   onMarkRead: (id: string) => void;
+  /** Add one booking to the owner's Google Calendar (inbox page wires
+   *  this to the server route). Only shown on booking rows, and only
+   *  when a calendar is connected. */
+  onAddToCalendar?: (id: string) => void;
+  calendarConnected?: boolean;
+  /** The booking currently being added (its button is disabled). */
+  calendarAddingId?: string | null;
+  /** Bookings already added to the calendar (their buttons read done). */
+  calendarAddedIds?: string[];
 }) {
   const [typeFilter, setTypeFilter] = useState<InboxTypeFilter>("all");
   const [statusFilter, setStatusFilter] = useState<InboxStatusFilter>("all");
@@ -93,7 +102,9 @@ export function InboxList({ submissions, onMarkRead }: {
             </>
           );
           // A new row is a button: selecting it marks it read. A read row is
-          // plain text — there is nothing left for a click to do.
+          // plain text — there is nothing left for a click to do. The
+          // "Add to calendar" action sits outside the row button (a
+          // button inside a button is invalid), below the row.
           return (
             <li key={s.id}>
               {s.status === "new" ? (
@@ -107,6 +118,23 @@ export function InboxList({ submissions, onMarkRead }: {
                 </button>
               ) : (
                 <div className="rounded-lg border border-border bg-card/70 p-4">{body}</div>
+              )}
+              {s.type === "booking" && calendarConnected && onAddToCalendar && (
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onAddToCalendar(s.id)}
+                    disabled={calendarAddingId === s.id || calendarAddedIds.includes(s.id)}
+                    aria-label={`Add booking from ${s.name} to your calendar`}
+                    className="rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:border-primary/50 disabled:opacity-50"
+                  >
+                    {calendarAddedIds.includes(s.id)
+                      ? "Added to calendar"
+                      : calendarAddingId === s.id
+                        ? "Adding…"
+                        : "Add to calendar"}
+                  </button>
+                </div>
               )}
             </li>
           );

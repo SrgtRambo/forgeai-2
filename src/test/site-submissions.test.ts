@@ -73,6 +73,7 @@ class FakeQuery implements SubmissionQueryBuilder {
   private rows(): Row[] {
     if (this.table === "forge_projects") return this.db.projects;
     if (this.table === "forge_site_payment_keys") return this.db.paymentKeys;
+    if (this.table === "forge_site_calendar_cache") return this.db.calendarCache;
     return this.db.submissions;
   }
   private filtered(): Row[] {
@@ -165,6 +166,7 @@ class FakeDb implements SubmissionsDb {
   projects: Row[] = [];
   submissions: Row[] = [];
   paymentKeys: Row[] = [];
+  calendarCache: Row[] = [];
   seq = 0;
   from(table: string): SubmissionTable {
     return new FakeTable(this, table);
