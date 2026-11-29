@@ -46,6 +46,7 @@ vi.mock("@/lib/api", () => ({
   saveProject: vi.fn(),
   updateProjectDraft: vi.fn(),
   downloadProjectZip: vi.fn(),
+  editDraft: vi.fn(),
   getProjectDeployState: vi.fn(),
   getProjectNotifyState: vi.fn().mockResolvedValue({ notifyEmail: null }),
   getProjectPaymentsState: vi.fn().mockResolvedValue({ paymentsConfigured: false }),

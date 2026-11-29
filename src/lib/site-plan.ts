@@ -61,6 +61,11 @@ function cleanSections(raw: unknown): PlanSection[] {
   return out;
 }
 
+/** One section through the same cleaning a full draft gets, or null when it is not a section at all. */
+export function cleanSection(raw: unknown): PlanSection | null {
+  return cleanSections([raw])[0] ?? null;
+}
+
 export function cleanPlan(raw: unknown): SitePlan | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;

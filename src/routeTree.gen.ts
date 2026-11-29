@@ -26,6 +26,7 @@ import { Route as AuthenticatedProjectsRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedStudioRouteImport } from './routes/_authenticated/studio'
 import { Route as ShareTokenRouteImport } from './routes/share.$token'
 import { Route as AuthenticatedInboxProjectIdRouteImport } from './routes/_authenticated/inbox.$projectId'
+import { Route as ApiAiForgeSiteEditRouteImport } from './routes/api/ai/forge-site-edit'
 import { Route as ApiAiForgeSitePlanRouteImport } from './routes/api/ai/forge-site-plan'
 import { Route as ApiSiteCheckoutRouteImport } from './routes/api/site/checkout'
 import { Route as ApiSiteDeployRouteImport } from './routes/api/site/deploy'
@@ -123,6 +124,11 @@ const AuthenticatedInboxProjectIdRoute =
     path: '/inbox/$projectId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const ApiAiForgeSiteEditRoute = ApiAiForgeSiteEditRouteImport.update({
+  id: '/api/ai/forge-site-edit',
+  path: '/api/ai/forge-site-edit',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAiForgeSitePlanRoute = ApiAiForgeSitePlanRouteImport.update({
   id: '/api/ai/forge-site-plan',
   path: '/api/ai/forge-site-plan',
@@ -198,6 +204,7 @@ export interface FileRoutesByFullPath {
   '/studio': typeof AuthenticatedStudioRoute
   '/share/$token': typeof ShareTokenRoute
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
+  '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
   '/api/site/deploy': typeof ApiSiteDeployRoute
@@ -227,6 +234,7 @@ export interface FileRoutesByTo {
   '/studio': typeof AuthenticatedStudioRoute
   '/share/$token': typeof ShareTokenRoute
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
+  '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
   '/api/site/deploy': typeof ApiSiteDeployRoute
@@ -258,6 +266,7 @@ export interface FileRoutesById {
   '/_authenticated/studio': typeof AuthenticatedStudioRoute
   '/share/$token': typeof ShareTokenRoute
   '/_authenticated/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
+  '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
   '/api/site/deploy': typeof ApiSiteDeployRoute
@@ -289,6 +298,7 @@ export interface FileRouteTypes {
     | '/studio'
     | '/share/$token'
     | '/inbox/$projectId'
+    | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
     | '/api/site/checkout'
     | '/api/site/deploy'
@@ -318,6 +328,7 @@ export interface FileRouteTypes {
     | '/studio'
     | '/share/$token'
     | '/inbox/$projectId'
+    | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
     | '/api/site/checkout'
     | '/api/site/deploy'
@@ -348,6 +359,7 @@ export interface FileRouteTypes {
     | '/_authenticated/studio'
     | '/share/$token'
     | '/_authenticated/inbox/$projectId'
+    | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
     | '/api/site/checkout'
     | '/api/site/deploy'
@@ -369,6 +381,7 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   TermsRoute: typeof TermsRoute
   ShareTokenRoute: typeof ShareTokenRoute
+  ApiAiForgeSiteEditRoute: typeof ApiAiForgeSiteEditRoute
   ApiAiForgeSitePlanRoute: typeof ApiAiForgeSitePlanRoute
   ApiSiteCheckoutRoute: typeof ApiSiteCheckoutRouteWithChildren
   ApiSiteDeployRoute: typeof ApiSiteDeployRoute
@@ -502,6 +515,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedInboxProjectIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/api/ai/forge-site-edit': {
+      id: '/api/ai/forge-site-edit'
+      path: '/api/ai/forge-site-edit'
+      fullPath: '/api/ai/forge-site-edit'
+      preLoaderRoute: typeof ApiAiForgeSiteEditRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/ai/forge-site-plan': {
       id: '/api/ai/forge-site-plan'
       path: '/api/ai/forge-site-plan'
@@ -631,6 +651,7 @@ const rootRouteChildren: RootRouteChildren = {
   ResetPasswordRoute: ResetPasswordRoute,
   TermsRoute: TermsRoute,
   ShareTokenRoute: ShareTokenRoute,
+  ApiAiForgeSiteEditRoute: ApiAiForgeSiteEditRoute,
   ApiAiForgeSitePlanRoute: ApiAiForgeSitePlanRoute,
   ApiSiteCheckoutRoute: ApiSiteCheckoutRouteWithChildren,
   ApiSiteDeployRoute: ApiSiteDeployRoute,

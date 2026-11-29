@@ -281,6 +281,58 @@ export async function deployProject(projectId: string): Promise<{ url: string; p
   return { url: out.url, projectName: out.projectName };
 }
 
+// ── The edit chat: one requested change to a saved draft ──
+// Goes through the Foundable server route (service role + ownership
+// check), not the browser client. The server merges the patch and returns
+// the new plan; it never saves — the Studio's save() does that, which
+// resets approval, as an edited draft needs approving again.
+export interface EditChatMessage { role: "user" | "assistant"; content: string }
+export interface EditDraftResult {
+  plan: SitePlan;
+  changed: string[];
+  fixes: string[];
+  score: { score: number; checks: Array<{ id: string; label: string; passed: boolean; detail: string }> };
+  provider: string;
+  model: string;
+  scoreWarning?: string;
+}
+
+export async function editDraft(
+  projectId: string,
+  message: string,
+  history: EditChatMessage[] = [],
+): Promise<EditDraftResult> {
+  const res = await fetch("/api/ai/forge-site-edit", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
+    body: JSON.stringify({ projectId, message, history }),
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not apply that edit."));
+  const out = body as {
+    plan?: unknown; changed?: unknown; fixes?: unknown; score?: unknown;
+    provider?: unknown; model?: unknown; scoreWarning?: unknown;
+  };
+  const plan = cleanPlan(out.plan);
+  const score = out.score as EditDraftResult["score"] | undefined;
+  if (
+    !plan || !Array.isArray(out.changed) || !Array.isArray(out.fixes) ||
+    !score || typeof score.score !== "number" || !Array.isArray(score.checks) ||
+    typeof out.provider !== "string" || typeof out.model !== "string"
+  ) {
+    throw new Error("The edit came back in a shape the preview cannot show. Please try again.");
+  }
+  return {
+    plan,
+    changed: out.changed as string[],
+    fixes: out.fixes as string[],
+    score,
+    provider: out.provider,
+    model: out.model,
+    ...(typeof out.scoreWarning === "string" ? { scoreWarning: out.scoreWarning } : {}),
+  };
+}
+
 // ── The site ZIP: the saved draft as a downloadable static site ──
 // Goes through the Foundable server route (service role + ownership
 // check), not the browser client. Needs a saved project: the site key

@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { SitePreview } from "@/components/site-preview";
+import { EditChat } from "@/components/studio/edit-chat";
 import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
 import { savePreviewDraft } from "@/lib/preview-draft";
 import { backend } from "@/lib/backend";
@@ -687,6 +688,14 @@ export function WebsiteBuilder(props: {
           </div>
 
           <aside className="space-y-4">
+            <EditChat
+              projectId={savedId}
+              disabled={busy}
+              onEditApplied={(next) => {
+                setPlan(next);
+                setDirty(true);
+              }}
+            />
             <div className="rounded-xl border border-border bg-card/70 p-4">
               <h3 className="text-sm font-semibold">Search listing</h3>
               <p className="mt-2 text-sm text-primary">{plan.seo.title}</p>

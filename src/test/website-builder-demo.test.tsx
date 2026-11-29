@@ -4,12 +4,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WebsiteBuilder } from "@/components/studio/website-builder";
 import { backend } from "@/lib/backend";
-import { getBusinessProfile, saveBusinessProfile, saveProject, updateProjectDraft } from "@/lib/api";
+import { getBusinessProfile, saveBusinessProfile, saveProject, updateProjectDraft, editDraft } from "@/lib/api";
 import { cleanPlan } from "@/lib/site-plan";
 import { emptyRequest, sampleWebsiteRequest, type WebsiteRequest } from "@/lib/website-request";
 
 vi.mock("@/lib/backend", () => ({
   backend: { auth: { getSession: vi.fn() } },
+}));
+
+// The builder links with the router; stub Link so the tests exercise the
+// component, not the router.
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, params, children, ...props }: { to: string; params?: Record<string, string>; children: React.ReactNode }) => {
+    let href = to;
+    for (const [k, v] of Object.entries(params ?? {})) href = href.replace(`$${k}`, v);
+    return (
+      <a href={href} {...props}>
+        {children}
+      </a>
+    );
+  },
 }));
 
 vi.mock("@/components/site-preview", () => ({ SitePreview: () => null }));
@@ -23,6 +37,7 @@ vi.mock("@/lib/api", () => ({
   saveProject: vi.fn(),
   updateProjectDraft: vi.fn(),
   downloadProjectZip: vi.fn(),
+  editDraft: vi.fn(),
   getProjectDeployState: vi.fn().mockResolvedValue({ approved: false, liveUrl: null, vercelProjectId: null }),
   getProjectNotifyState: vi.fn().mockResolvedValue({ notifyEmail: null }),
   getProjectPaymentsState: vi.fn().mockResolvedValue({ paymentsConfigured: false }),
@@ -184,5 +199,49 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
         request: expect.objectContaining({ demoMode: true }),
       }),
     }));
+  });
+
+  it("shows the edit chat in the workspace and marks the draft unsaved when an edit lands", async () => {
+    const request: WebsiteRequest = {
+      ...emptyRequest(),
+      name: "Northside Bike Works",
+      description: "Bicycle repair for local commuters.",
+    };
+    const plan = cleanPlan({
+      businessName: request.name,
+      request,
+      pages: [{
+        key: "home",
+        label: "Home",
+        sections: [{ type: "hero", title: "Sample repairs", body: "Illustrative demo copy.", items: [], cta: "Book a repair" }],
+      }],
+    });
+    const edited = cleanPlan({
+      businessName: request.name,
+      request,
+      pages: [{
+        key: "home",
+        label: "Home",
+        sections: [{ type: "hero", title: "Fixed today, riding tomorrow", body: "Illustrative demo copy.", items: [], cta: "Book a repair" }],
+      }],
+    });
+    expect(plan).not.toBeNull();
+    expect(edited).not.toBeNull();
+    vi.mocked(editDraft).mockResolvedValue({
+      plan: edited!, changed: ["Updated the hero section on Home"], fixes: [],
+      score: { score: 98, checks: [] }, provider: "openrouter", model: "deepseek/deepseek-v3.2",
+    });
+    const { setPlan } = renderBuilder({ request, plan, savedId: "saved-project", initialStep: 4 });
+
+    expect(screen.getByText("Ask ForgeAI to edit")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Ask for an edit"), { target: { value: "Shorten the hero headline." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send edit request" }));
+
+    await waitFor(() => expect(editDraft).toHaveBeenCalledWith("saved-project", "Shorten the hero headline.", []));
+    expect(setPlan).toHaveBeenCalledWith(edited);
+    expect(screen.getByText("Updated the hero section on Home")).toBeInTheDocument();
+    // An edit is an unsaved change: the draft needs saving (which clears
+    // the approval) before it can deploy again.
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument();
   });
 });
