@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { InboxList } from "@/components/studio/inbox";
-import { addBookingToCalendar, getCalendarConnectionState, getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
+import { addBookingToCalendar, getCalendarConnectionState, getGmailConnectionState, getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead, replyToSubmission, type InboxSubmission } from "@/lib/api";
 
 export const Route = createFileRoute("/_authenticated/inbox/$projectId")({
   head: () => ({
@@ -32,6 +32,7 @@ export function InboxPage({ projectId }: { projectId: string }) {
   const [calendarAddingId, setCalendarAddingId] = useState<string | null>(null);
   const [calendarAddedIds, setCalendarAddedIds] = useState<string[]>([]);
   const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [gmailConnected, setGmailConnected] = useState<boolean | null>(null);
   const [submissions, setSubmissions] = useState<InboxSubmission[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [markError, setMarkError] = useState<string | null>(null);
@@ -43,9 +44,9 @@ export function InboxPage({ projectId }: { projectId: string }) {
         // getProject goes through the browser client (RLS): a project that
         // is not yours comes back null, which is the friendly not-owner
         // error below — never a crash, and never another owner's name.
-        // The calendar check rides along but never blocks the inbox: a
-        // failed check reads as not connected (see api.ts).
-        const [project, inbox, deployState, notifyState, paymentsState, calendarState] = await Promise.all([getProject(projectId), listInbox(projectId), getProjectDeployState(projectId), getProjectNotifyState(projectId), getProjectPaymentsState(projectId), getCalendarConnectionState()]);
+        // The calendar and Gmail checks ride along but never block
+        // the inbox: a failed check reads as not connected (see api.ts).
+        const [project, inbox, deployState, notifyState, paymentsState, calendarState, gmailState] = await Promise.all([getProject(projectId), listInbox(projectId), getProjectDeployState(projectId), getProjectNotifyState(projectId), getProjectPaymentsState(projectId), getCalendarConnectionState(), getGmailConnectionState()]);
         if (cancelled) return;
         if (!project) {
           setError("This project could not be found, or it belongs to someone else.");
@@ -57,6 +58,7 @@ export function InboxPage({ projectId }: { projectId: string }) {
         setNotifyLoaded(true);
         setPaymentsConfigured(paymentsState.paymentsConfigured);
         setCalendarConnected(calendarState.connected);
+        setGmailConnected(gmailState.connected);
         setSubmissions(inbox);
       } catch (e) {
         if (cancelled) return;
@@ -94,6 +96,15 @@ export function InboxPage({ projectId }: { projectId: string }) {
     }
   }
 
+  // Reply to one submission as the owner's Gmail. The server marks
+  // the submission read and records the Gmail message id on success;
+  // mirror both here so the row shows "Replied". A failure is thrown
+  // back to the reply box, which shows it beside the box.
+  async function handleReply(id: string, text: string) {
+    await replyToSubmission(id, text);
+    setSubmissions((list) => list?.map((s) => (s.id === id ? { ...s, status: "read", replied: true } : s)) ?? null);
+  }
+
   return (
     <div className="mx-auto max-w-3xl p-6 text-foreground">
       <h1 className="text-2xl font-bold">{projectName ? `${projectName} inbox` : "Inbox"}</h1>
@@ -123,6 +134,11 @@ export function InboxPage({ projectId }: { projectId: string }) {
       {calendarConnected === false && (
         <p className="mt-2 text-sm text-muted-foreground" role="status">
           Google Calendar not connected — connect it in the website builder to add bookings to your calendar.
+        </p>
+      )}
+      {gmailConnected === false && (
+        <p className="mt-2 text-sm text-muted-foreground" role="status">
+          Gmail not connected — connect it in the website builder to reply to messages from the inbox.
         </p>
       )}
 
@@ -170,6 +186,8 @@ export function InboxPage({ projectId }: { projectId: string }) {
             calendarConnected={calendarConnected === true}
             calendarAddingId={calendarAddingId}
             calendarAddedIds={calendarAddedIds}
+            onReply={(id, text) => handleReply(id, text)}
+            gmailConnected={gmailConnected === true}
           />
         </div>
       )}

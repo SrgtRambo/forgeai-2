@@ -142,6 +142,9 @@ export interface InboxSubmission {
   id: string; type: "contact" | "booking"; name: string; email: string | null; phone: string | null;
   message: string; bookingDate: string | null; bookingTime: string | null;
   status: "new" | "read" | "archived"; createdAt: string;
+  /** True when a reply was sent from the owner's Gmail for this
+   *  submission (the server derives it from payload.reply). */
+  replied: boolean;
 }
 
 async function inboxToken(): Promise<string> {
@@ -405,6 +408,84 @@ export async function addBookingToCalendar(submissionId: string): Promise<{ adde
   const body: unknown = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(inboxError(body, "Could not add that booking to your calendar."));
   return { added: (body as { added?: unknown }).added === true };
+}
+
+// ── Gmail reply from the inbox (connectors plan §4.3) ──
+// The site owner connects their OWN Gmail in Studio (per-person
+// connection — Foundable holds the tokens, nothing of it is stored
+// in Supabase). Connecting lets the owner reply to enquiries from
+// the Studio inbox, sending as their own Gmail. Replies are plain
+// text, and there is no thread to join: a submission came from a web
+// form, not from an email thread.
+export interface GmailConnectionState {
+  connected: boolean;
+  account: string | null;
+  connectedAt: string | null;
+}
+
+const gmailDisconnected: GmailConnectionState = {
+  connected: false,
+  account: null,
+  connectedAt: null,
+};
+
+/** The owner's Gmail connection, if any. A check that fails
+ *  (signed out, Foundable unreachable) reads as not connected — the
+ *  Studio card and the inbox hint degrade to "connect first", never
+ *  to an error that blocks the page. Finishes a connect the owner
+ *  just came back from before listing, so the state is current. */
+export async function getGmailConnectionState(): Promise<GmailConnectionState> {
+  try {
+    const token = await inboxToken();
+    // Completes a connect round-trip (null when the page did not just
+    // come back from one); the list below then shows the new state.
+    await finishMyConnect(token).catch(() => null);
+    const connections = await listMyConnections(token);
+    const gmail = (connections ?? []).find((c) => c.app === "gmail");
+    if (!gmail) return gmailDisconnected;
+    return {
+      connected: true,
+      account: gmail.account,
+      connectedAt: gmail.connectedAt,
+    };
+  } catch {
+    return gmailDisconnected;
+  }
+}
+
+/** Opens the owner's own Gmail connect in a tab of its own.
+ *  False where Foundable could not start it. The connection finishes
+ *  when Google sends the tab back to this page (see
+ *  getGmailConnectionState, which completes it on load). */
+export async function connectGmail(): Promise<boolean> {
+  return connectMyAccount("gmail", await inboxToken());
+}
+
+export async function disconnectGmail(): Promise<boolean> {
+  return disconnectMyAccount("gmail", await inboxToken());
+}
+
+/** Reply to one inbox submission as the owner's Gmail (server route,
+ *  owner-checked). The server marks the submission read and records
+ *  the Gmail message id on success. Throws with the server's message
+ *  otherwise — including "Connect Gmail in Studio first." when not
+ *  connected. */
+export async function replyToSubmission(
+  submissionId: string,
+  text: string,
+): Promise<{ replied: boolean; messageId: string | null }> {
+  const res = await fetch("/api/site/inbox/reply", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
+    body: JSON.stringify({ submissionId, text }),
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not send that reply."));
+  const out = body as { replied?: unknown; messageId?: unknown };
+  return {
+    replied: out.replied === true,
+    messageId: typeof out.messageId === "string" ? out.messageId : null,
+  };
 }
 
 export async function deployProject(projectId: string): Promise<{ url: string; projectName: string }> {  const res = await fetch("/api/site/deploy", {

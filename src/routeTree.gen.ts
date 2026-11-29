@@ -43,6 +43,7 @@ import { Route as ApiSiteAuthMySubmissionsRouteImport } from './routes/api/site/
 import { Route as ApiSiteAuthSignupRouteImport } from './routes/api/site/auth/signup'
 import { Route as ApiSiteCheckoutSessionIdRouteImport } from './routes/api/site/checkout.$sessionId'
 import { Route as ApiSiteInboxAddToCalendarRouteImport } from './routes/api/site/inbox/add-to-calendar'
+import { Route as ApiSiteInboxReplyRouteImport } from './routes/api/site/inbox/reply'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -217,6 +218,11 @@ const ApiSiteInboxAddToCalendarRoute =
     path: '/add-to-calendar',
     getParentRoute: () => ApiSiteInboxRoute,
   } as any)
+const ApiSiteInboxReplyRoute = ApiSiteInboxReplyRouteImport.update({
+  id: '/reply',
+  path: '/reply',
+  getParentRoute: () => ApiSiteInboxRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -252,6 +258,7 @@ export interface FileRoutesByFullPath {
   '/api/site/auth/signup': typeof ApiSiteAuthSignupRoute
   '/api/site/checkout/$sessionId': typeof ApiSiteCheckoutSessionIdRoute
   '/api/site/inbox/add-to-calendar': typeof ApiSiteInboxAddToCalendarRoute
+  '/api/site/inbox/reply': typeof ApiSiteInboxReplyRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -287,6 +294,7 @@ export interface FileRoutesByTo {
   '/api/site/auth/signup': typeof ApiSiteAuthSignupRoute
   '/api/site/checkout/$sessionId': typeof ApiSiteCheckoutSessionIdRoute
   '/api/site/inbox/add-to-calendar': typeof ApiSiteInboxAddToCalendarRoute
+  '/api/site/inbox/reply': typeof ApiSiteInboxReplyRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -324,6 +332,7 @@ export interface FileRoutesById {
   '/api/site/auth/signup': typeof ApiSiteAuthSignupRoute
   '/api/site/checkout/$sessionId': typeof ApiSiteCheckoutSessionIdRoute
   '/api/site/inbox/add-to-calendar': typeof ApiSiteInboxAddToCalendarRoute
+  '/api/site/inbox/reply': typeof ApiSiteInboxReplyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -361,6 +370,7 @@ export interface FileRouteTypes {
     | '/api/site/auth/signup'
     | '/api/site/checkout/$sessionId'
     | '/api/site/inbox/add-to-calendar'
+    | '/api/site/inbox/reply'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -396,6 +406,7 @@ export interface FileRouteTypes {
     | '/api/site/auth/signup'
     | '/api/site/checkout/$sessionId'
     | '/api/site/inbox/add-to-calendar'
+    | '/api/site/inbox/reply'
   id:
     | '__root__'
     | '/'
@@ -432,6 +443,7 @@ export interface FileRouteTypes {
     | '/api/site/auth/signup'
     | '/api/site/checkout/$sessionId'
     | '/api/site/inbox/add-to-calendar'
+    | '/api/site/inbox/reply'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -699,6 +711,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSiteInboxAddToCalendarRouteImport
       parentRoute: typeof ApiSiteInboxRoute
     }
+    '/api/site/inbox/reply': {
+      id: '/api/site/inbox/reply'
+      path: '/reply'
+      fullPath: '/api/site/inbox/reply'
+      preLoaderRoute: typeof ApiSiteInboxReplyRouteImport
+      parentRoute: typeof ApiSiteInboxRoute
+    }
   }
 }
 
@@ -745,10 +764,12 @@ const ApiSiteCheckoutRouteWithChildren = ApiSiteCheckoutRoute._addFileChildren(
 
 interface ApiSiteInboxRouteChildren {
   ApiSiteInboxAddToCalendarRoute: typeof ApiSiteInboxAddToCalendarRoute
+  ApiSiteInboxReplyRoute: typeof ApiSiteInboxReplyRoute
 }
 
 const ApiSiteInboxRouteChildren: ApiSiteInboxRouteChildren = {
   ApiSiteInboxAddToCalendarRoute: ApiSiteInboxAddToCalendarRoute,
+  ApiSiteInboxReplyRoute: ApiSiteInboxReplyRoute,
 }
 
 const ApiSiteInboxRouteWithChildren = ApiSiteInboxRoute._addFileChildren(

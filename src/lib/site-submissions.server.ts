@@ -162,6 +162,11 @@ export interface SubmissionRow {
   bookingTime: string | null;
   status: SubmissionStatus;
   createdAt: string;
+  /** True when a reply was sent from the owner's Gmail for this
+   *  submission (payload.reply.gmailMessageId is present — see
+   *  src/lib/site-inbox-reply.server.ts). No `replied` status exists:
+   *  the status CHECK allows only new/read/archived. */
+  replied: boolean;
 }
 
 /** Hourly submission cap per project (design doc §API). */
@@ -177,6 +182,17 @@ function bearerToken(request: Request): string | null {
   return /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
 }
 
+/** True when the row's payload records a sent Gmail reply
+ *  ({ reply: { gmailMessageId } }); anything else (no payload, no
+ *  reply key, no message id) is not replied. */
+function hasReply(payload: unknown): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const reply = (payload as { reply?: unknown }).reply;
+  if (!reply || typeof reply !== "object" || Array.isArray(reply)) return false;
+  const id = (reply as { gmailMessageId?: unknown }).gmailMessageId;
+  return typeof id === "string" && id.length > 0;
+}
+
 function rowToResponse(row: Record<string, unknown>): SubmissionRow {
   return {
     id: String(row.id),
@@ -189,6 +205,7 @@ function rowToResponse(row: Record<string, unknown>): SubmissionRow {
     bookingTime: (row.booking_time as string | null) ?? null,
     status: (row.status as SubmissionStatus) ?? "new",
     createdAt: String(row.created_at ?? ""),
+    replied: hasReply(row.payload),
   };
 }
 
@@ -380,7 +397,7 @@ export function createInboxHandler(deps: SubmissionHandlerDeps) {
       }
       const { data, error } = await deps.db
         .from("forge_site_submissions")
-        .select("id, type, name, email, phone, message, booking_date, booking_time, status, created_at")
+        .select("id, type, name, email, phone, message, booking_date, booking_time, status, created_at, payload")
         .eq("project_id", projectId)
         .order("created_at", { ascending: false })
         .limit(100);

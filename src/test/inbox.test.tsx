@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxList } from "@/components/studio/inbox";
 import { WebsiteBuilder } from "@/components/studio/website-builder";
 import { InboxPage } from "@/routes/_authenticated/inbox.$projectId";
-import { addBookingToCalendar, getCalendarConnectionState, getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead } from "@/lib/api";
+import { addBookingToCalendar, getCalendarConnectionState, getGmailConnectionState, getProject, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, listInbox, markSubmissionRead, replyToSubmission } from "@/lib/api";
 import type { InboxSubmission } from "@/lib/api";
 import { cleanPlan } from "@/lib/site-plan";
 import { emptyRequest, type WebsiteRequest } from "@/lib/website-request";
@@ -53,6 +53,10 @@ vi.mock("@/lib/api", () => ({
   disconnectCalendar: vi.fn(),
   setCalendarWatching: vi.fn(),
   addBookingToCalendar: vi.fn(),
+  getGmailConnectionState: vi.fn().mockResolvedValue({ connected: false, account: null, connectedAt: null }),
+  connectGmail: vi.fn(),
+  disconnectGmail: vi.fn(),
+  replyToSubmission: vi.fn(),
   updateProjectStripeKey: vi.fn(),
   updateProjectNotifyEmail: vi.fn(),
   updateProjectAnalytics: vi.fn(),
@@ -64,12 +68,12 @@ const submissions: InboxSubmission[] = [
   {
     id: "sub-1", type: "contact", name: "Ana Ruiz", email: "ana@example.com", phone: "555-0100",
     message: "Do you repair e-bikes?", bookingDate: null, bookingTime: null,
-    status: "new", createdAt: "2026-11-28T10:00:00.000Z",
+    status: "new", createdAt: "2026-11-28T10:00:00.000Z", replied: false,
   },
   {
     id: "sub-2", type: "booking", name: "Ben Cole", email: "ben@example.com", phone: null,
     message: "Saturday tune-up, please.", bookingDate: "2026-12-05", bookingTime: "09:30",
-    status: "read", createdAt: "2026-11-27T09:00:00.000Z",
+    status: "read", createdAt: "2026-11-27T09:00:00.000Z", replied: false,
   },
 ];
 
@@ -80,6 +84,7 @@ beforeEach(() => {
   // previous test's address cannot leak into the next one.
   vi.mocked(getProjectNotifyState).mockResolvedValue({ notifyEmail: null });
   vi.mocked(getCalendarConnectionState).mockResolvedValue({ connected: false, account: null, connectedAt: null, watchingCalendar: false });
+  vi.mocked(getGmailConnectionState).mockResolvedValue({ connected: false, account: null, connectedAt: null });
 });
 
 afterEach(() => {
@@ -163,6 +168,62 @@ describe("InboxList", () => {
     const button = screen.getByRole("button", { name: "Add booking from Ben Cole to your calendar" });
     expect(button).toBeDisabled();
     expect(button).toHaveTextContent("Added to calendar");
+  });
+
+  it("shows a reply box on rows with an email only when Gmail is connected", () => {
+    const onReply = vi.fn();
+    render(<InboxList submissions={submissions} onMarkRead={() => {}} onReply={onReply} gmailConnected />);
+
+    expect(screen.getByRole("textbox", { name: "Reply to Ana Ruiz" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Reply to Ben Cole" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Send reply to/ })).toHaveLength(2);
+  });
+
+  it("shows no reply box when Gmail is not connected", () => {
+    render(<InboxList submissions={submissions} onMarkRead={() => {}} onReply={() => {}} />);
+    expect(screen.queryByRole("textbox", { name: /Reply to/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Send reply to/ })).not.toBeInTheDocument();
+  });
+
+  it("shows no reply box on a submission with no email, even when Gmail is connected", () => {
+    const phoneOnly: InboxSubmission = {
+      id: "sub-3", type: "booking", name: "Pat Lee", email: null, phone: "555-0101",
+      message: "Call me about Saturday.", bookingDate: "2026-12-06", bookingTime: "10:00",
+      status: "new", createdAt: "2026-11-28T09:00:00.000Z", replied: false,
+    };
+    render(<InboxList submissions={[phoneOnly]} onMarkRead={() => {}} onReply={() => {}} gmailConnected />);
+    expect(screen.queryByRole("textbox", { name: /Reply to/ })).not.toBeInTheDocument();
+  });
+
+  it("sends the typed reply through onReply, and shows Replied once the row is replied", async () => {
+    const onReply = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(
+      <InboxList submissions={submissions} onMarkRead={() => {}} onReply={onReply} gmailConnected />,
+    );
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to Ana Ruiz" }), { target: { value: "Yes — we repair e-bikes." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send reply to Ana Ruiz" }));
+    await waitFor(() => expect(onReply).toHaveBeenCalledWith("sub-1", "Yes — we repair e-bikes."));
+
+    rerender(
+      <InboxList
+        submissions={submissions.map((s) => (s.id === "sub-1" ? { ...s, status: "read" as const, replied: true } : s))}
+        onMarkRead={() => {}}
+        onReply={onReply}
+        gmailConnected
+      />,
+    );
+    expect(screen.getByText("Replied — sent from your Gmail.")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Reply to Ana Ruiz" })).not.toBeInTheDocument();
+  });
+
+  it("shows the send error beside the box when the reply fails", async () => {
+    const onReply = vi.fn().mockRejectedValue(new Error("Connect Gmail in Studio first."));
+    render(<InboxList submissions={submissions} onMarkRead={() => {}} onReply={onReply} gmailConnected />);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to Ana Ruiz" }), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send reply to Ana Ruiz" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Connect Gmail in Studio first."));
   });
 });
 
@@ -324,6 +385,33 @@ describe("InboxPage", () => {
 
     await waitFor(() => expect(screen.getByText("Connect Google Calendar in Studio first.")).toBeInTheDocument());
   });
+
+  it("shows the connect-Gmail hint when Gmail is not connected", async () => {
+    mockLoaded({ id: "project-1", name: "Northside Bike Works" }, submissions);
+    render(<InboxPage projectId="project-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/Gmail not connected — connect it in the website builder/)).toBeInTheDocument(),
+    );
+  });
+
+  it("replies from the inbox when Gmail is connected and marks the row replied", async () => {
+    mockLoaded({ id: "project-1", name: "Northside Bike Works" }, submissions);
+    vi.mocked(getGmailConnectionState).mockResolvedValue({
+      connected: true, account: "owner@example.com",
+      connectedAt: "2026-11-01T00:00:00.000Z",
+    });
+    vi.mocked(replyToSubmission).mockResolvedValue({ replied: true, messageId: "gmail-msg-1" });
+    render(<InboxPage projectId="project-1" />);
+
+    await waitFor(() => expect(screen.getByText("Ana Ruiz")).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to Ana Ruiz" }), { target: { value: "Yes — we repair e-bikes." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send reply to Ana Ruiz" }));
+
+    await waitFor(() => expect(replyToSubmission).toHaveBeenCalledWith("sub-1", "Yes — we repair e-bikes."));
+    await waitFor(() => expect(screen.getByText("Replied — sent from your Gmail.")).toBeInTheDocument());
+    expect(screen.queryByRole("textbox", { name: "Reply to Ana Ruiz" })).not.toBeInTheDocument();
+  });
 });
 
 describe("WebsiteBuilder Inbox button", () => {
@@ -366,5 +454,26 @@ describe("WebsiteBuilder Inbox button", () => {
 
     expect(screen.queryByRole("link", { name: "Inbox" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open preview" })).toBeInTheDocument();
+  });
+
+  it("shows Connect Gmail in the Connected apps card when Gmail is not connected", async () => {
+    renderBuilder("saved-project");
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeInTheDocument());
+    expect(screen.getByText("Connected apps")).toBeInTheDocument();
+    expect(screen.getByText(/reply to enquiries from the Studio inbox, sending as your own Gmail/)).toBeInTheDocument();
+    // The calendar section keeps its behaviour in the same card.
+    expect(screen.getByRole("button", { name: "Connect Google Calendar" })).toBeInTheDocument();
+  });
+
+  it("shows the connected Gmail account and a disconnect button when Gmail is connected", async () => {
+    vi.mocked(getGmailConnectionState).mockResolvedValue({
+      connected: true, account: "owner@example.com",
+      connectedAt: "2026-11-01T00:00:00.000Z",
+    });
+    renderBuilder("saved-project");
+
+    await waitFor(() => expect(screen.getByText(/Connected as owner@example\.com/)).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Disconnect Gmail" })).toBeInTheDocument();
   });
 });

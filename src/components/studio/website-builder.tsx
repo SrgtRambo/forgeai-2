@@ -16,7 +16,7 @@ import { EditChat } from "@/components/studio/edit-chat";
 import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
 import { savePreviewDraft } from "@/lib/preview-draft";
 import { backend } from "@/lib/backend";
-import { approveProject, connectCalendar, deployProject, disconnectCalendar, downloadProjectZip, getCalendarConnectionState, getProjectAnalyticsState, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, saveProject, setCalendarWatching, updateProjectAnalytics, updateProjectDraft, updateProjectNotifyEmail, updateProjectStripeKey, type CalendarConnectionState } from "@/lib/api";
+import { approveProject, connectCalendar, connectGmail, deployProject, disconnectCalendar, disconnectGmail, downloadProjectZip, getCalendarConnectionState, getGmailConnectionState, getProjectAnalyticsState, getProjectDeployState, getProjectNotifyState, getProjectPaymentsState, saveProject, setCalendarWatching, updateProjectAnalytics, updateProjectDraft, updateProjectNotifyEmail, updateProjectStripeKey, type CalendarConnectionState, type GmailConnectionState } from "@/lib/api";
 import { isValidEmailAddress } from "@/lib/site-submissions";
 import { validateGa4MeasurementId, validateGoogleSiteVerification } from "@/lib/site-analytics";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
@@ -115,6 +115,13 @@ export function WebsiteBuilder(props: {
   const [calendarError, setCalendarError] = useState<string | null>(null);
   const [calendarBusy, setCalendarBusy] = useState(false);
 
+  // Gmail reply from the inbox (connectors plan §4.3): the owner's
+  // own Gmail, connected per-person the same way as the calendar.
+  // Null until loaded.
+  const [gmailState, setGmailState] = useState<GmailConnectionState | null>(null);
+  const [gmailError, setGmailError] = useState<string | null>(null);
+  const [gmailBusy, setGmailBusy] = useState(false);
+
   useEffect(() => {
     if (!savedId) {
       setApproved(false);
@@ -129,6 +136,8 @@ export function WebsiteBuilder(props: {
       setPaymentsConfigured(false);
       setCalendarState(null);
       setCalendarError(null);
+      setGmailState(null);
+      setGmailError(null);
       return;
     }
     let cancelled = false;
@@ -180,6 +189,16 @@ export function WebsiteBuilder(props: {
       .catch(() => {
         if (cancelled) return;
         setCalendarState(null);
+      });
+    getGmailConnectionState()
+      .then((s) => {
+        if (cancelled) return;
+        setGmailState(s);
+        setGmailError(null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setGmailState(null);
       });
     return () => {
       cancelled = true;
@@ -576,6 +595,55 @@ export function WebsiteBuilder(props: {
     }
   };
 
+  // Gmail reply from the inbox (connectors plan §4.3): connect the
+  // owner's own Gmail, and disconnect it. Each action reloads the
+  // connection state afterwards so the card shows the real state.
+  const refreshGmailState = async () => {
+    try {
+      setGmailState(await getGmailConnectionState());
+      setGmailError(null);
+    } catch (e) {
+      setGmailError("Could not check the Gmail connection: " + (e instanceof Error ? e.message : "try again"));
+    }
+  };
+
+  const handleConnectGmail = async () => {
+    setGmailError(null);
+    setGmailBusy(true);
+    try {
+      const started = await connectGmail();
+      if (!started) {
+        setGmailError("Could not start the Gmail connection. Try again.");
+        return;
+      }
+      // The connect finishes in the tab that opened, which comes back
+      // to this page; this tab shows the connection once it reloads.
+      setGmailError("Continue in the tab that opened — once Google sends you back here, the connection shows below.");
+      await refreshGmailState();
+    } catch (e) {
+      setGmailError("Could not start the Gmail connection: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setGmailBusy(false);
+    }
+  };
+
+  const handleDisconnectGmail = async () => {
+    setGmailError(null);
+    setGmailBusy(true);
+    try {
+      if (!(await disconnectGmail())) {
+        setGmailError("Could not disconnect Gmail. Try again.");
+        return;
+      }
+      await refreshGmailState();
+      toast.success("Gmail disconnected.");
+    } catch (e) {
+      setGmailError("Could not disconnect Gmail: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setGmailBusy(false);
+    }
+  };
+
   async function save() {
     if (!plan) return;
     setSaving(true);
@@ -840,11 +908,16 @@ export function WebsiteBuilder(props: {
 
         {savedId && (
           <div className="mt-6 rounded-xl border border-border bg-card/60 p-4">
-            <h3 className="text-sm font-semibold">Bookings &amp; calendar</h3>
+            <h3 className="text-sm font-semibold">Connected apps</h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Connect the Google account you run this business on. These connect your own
+              accounts; nothing of them is stored here.
+            </p>
+            <h4 className="mt-4 text-sm font-semibold">Google Calendar</h4>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               Connect your Google Calendar so Forge AI can keep busy times fresh and check
               bookings against them — and so you can add a booking to your calendar from
-              the inbox. This connects your own Google account; nothing of it is stored here.
+              the inbox.
             </p>
             {calendarError && (
               <p className="mt-2 text-xs text-destructive" role="alert">{calendarError}</p>
@@ -881,6 +954,35 @@ export function WebsiteBuilder(props: {
                 </p>
                 <Button variant="outline" size="sm" onClick={() => void handleDisconnectCalendar()} disabled={calendarBusy}>
                   Disconnect Google Calendar
+                </Button>
+              </div>
+            )}
+            <h4 className="mt-5 border-t border-border pt-4 text-sm font-semibold">Gmail</h4>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Connect Gmail to reply to enquiries from the Studio inbox, sending as your
+              own Gmail.
+            </p>
+            {gmailError && (
+              <p className="mt-2 text-xs text-destructive" role="alert">{gmailError}</p>
+            )}
+            {!gmailState?.connected && (
+              <div className="mt-3">
+                <Button variant="outline" size="sm" onClick={() => void handleConnectGmail()} disabled={gmailBusy}>
+                  {gmailBusy ? "Connecting…" : "Connect Gmail"}
+                </Button>
+                {!gmailError && (
+                  <p className="mt-2 text-xs text-muted-foreground">No Gmail connected.</p>
+                )}
+              </div>
+            )}
+            {gmailState?.connected && (
+              <div className="mt-3 space-y-3">
+                <p className="text-xs text-muted-foreground" role="status">
+                  Connected as {gmailState.account ?? "your Gmail account"}
+                  {gmailState.connectedAt ? ` since ${new Date(gmailState.connectedAt).toLocaleDateString()}` : ""}.
+                </p>
+                <Button variant="outline" size="sm" onClick={() => void handleDisconnectGmail()} disabled={gmailBusy}>
+                  Disconnect Gmail
                 </Button>
               </div>
             )}

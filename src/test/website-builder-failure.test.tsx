@@ -17,6 +17,13 @@ vi.mock("@/components/studio/profile-prefill", () => ({
 vi.mock("@/lib/api", () => ({
   saveProject: vi.fn(),
   updateProjectDraft: vi.fn(),
+  getCalendarConnectionState: vi.fn().mockResolvedValue({ connected: false, account: null, connectedAt: null, watchingCalendar: false }),
+  getGmailConnectionState: vi.fn().mockResolvedValue({ connected: false, account: null, connectedAt: null }),
+  connectCalendar: vi.fn(),
+  disconnectCalendar: vi.fn(),
+  setCalendarWatching: vi.fn(),
+  connectGmail: vi.fn(),
+  disconnectGmail: vi.fn(),
 }));
 
 const request = {
