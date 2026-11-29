@@ -155,7 +155,15 @@ export interface Deps {
  *  A gallery whose photos all fail still falls back to art, and
  *  photoRequirementIssue then fails the generation closed instead of
  *  shipping a photo-less site — art never renders, so a silent drop
- *  there is not an option. */
+ *  there is not an option.
+ *
+ *  A model-written imageQuery is a plain description ("close-up of
+ *  gears", "mechanic working on a bike") — it may not name the business
+ *  at all. It is qualified with the industry when it doesn't already
+ *  contain the industry's first word, so the photo libraries search the
+ *  business, not a generic word. Without this, the Commons fallback's
+ *  anchor rule (the title must contain the query's first word) matches
+ *  a "close-up" of a beetle or a "mechanic" working on a steam pump. */
 export async function attachImages(
   plan: SitePlan,
   req: { industry: string; name: string; features?: readonly string[] },
@@ -164,6 +172,11 @@ export async function attachImages(
   let n = 0;
   const findPhoto = async (query: string): Promise<PhotoImage | null> =>
     finder ? await finder.find(query).catch(() => null) : null;
+  const qualifyQuery = (query: string): string => {
+    const anchor = req.industry.trim().split(/\s+/)[0] ?? "";
+    if (!anchor) return query;
+    return query.toLowerCase().includes(anchor.toLowerCase()) ? query : `${req.industry} ${query}`;
+  };
 
   const pages = plan.pages.map((page) => ({
     ...page,
@@ -177,7 +190,7 @@ export async function attachImages(
     for (const s of page.sections) {
       if (s.type !== "hero") continue;
       s.image = null;
-      const photo = await findPhoto(s.imageQuery || req.industry);
+      const photo = await findPhoto(s.imageQuery ? qualifyQuery(s.imageQuery) : req.industry);
       if (photo) s.image = photo;
     }
   }
@@ -233,7 +246,7 @@ export async function attachImages(
       }
       s.image = null;
       for (const i of s.items) {
-        const query = i.imageQuery || `${req.industry} ${i.title}`;
+        const query = i.imageQuery ? qualifyQuery(i.imageQuery) : `${req.industry} ${i.title}`;
         const photo = await findPhoto(query);
         i.image = photo ?? artFor(`${req.industry} ${i.title}`, n++);
       }

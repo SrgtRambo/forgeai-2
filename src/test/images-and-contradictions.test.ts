@@ -199,6 +199,20 @@ describe("gallery and counts", () => {
     await attachImages(plan2, { industry: "Bicycle repair", name: "N" }, tracking);
     expect(seen[0]).toBe("bicycle mechanic truing a wheel");
   });
+  it("qualifies a model-written image query with the industry so the photo search names the business", async () => {
+    // A model query like "close-up of gears" must not reach the photo
+    // libraries as-is: the Commons fallback's anchor rule would match
+    // a "close-up" of a beetle. The industry prefix makes the anchor
+    // the business word, on both the hero and gallery items.
+    const hero = { ...sec("hero", "Same-day repairs", 0), imageQuery: "close-up of gears" };
+    const gallery = sec("gallery", "Gallery", 1);
+    gallery.items = [{ title: "Precision work", text: "", price: null, imageQuery: "mechanic working on a bike" }];
+    const plan = { pages: [{ key: "home", label: "Home", sections: [hero, gallery] }], sections: [hero, gallery] } as unknown as SitePlan;
+    const seen: string[] = [];
+    const tracking = { used: () => seen.length, lastStatus: () => "ok", find: async (q: string) => { seen.push(q); return stubPhoto(`https://x.test/q-${seen.length}.jpg`); } };
+    await attachImages(plan, { industry: "Bicycle repair", name: "N" }, tracking);
+    expect(seen).toEqual(["Bicycle repair close-up of gears", "Bicycle repair mechanic working on a bike"]);
+  });
   it("synthesises a gallery from the business's services when the brief asks for one and the model wrote none", async () => {
     const services = sec("services", "Repairs", 3);
     services.items = [

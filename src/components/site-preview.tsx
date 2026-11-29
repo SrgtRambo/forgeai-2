@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Menu, X } from "lucide-react";
 import { composeSections, type SiteDesignPlan, type SiteComposition } from "@/lib/site-design";
+import { DARK_FITS_BUSINESS, inferBusinessType } from "@/lib/plan-to-spec";
 import { creditLine, type ArtImage } from "@/lib/site-images";
 import type { Accent, PlanSection, SitePlan, SiteStyle } from "@/lib/site-plan";
 
@@ -109,6 +110,22 @@ function Hero({ s, c, l, name, design, composition, ctas, onCta }: {
   const split = composition === "showcase" || design.layout === "split";
   const pad = design.spacing === "compact" ? "clamp(2rem, 6cqi, 3.5rem)" : "clamp(3.5rem, 9cqi, 6.5rem)";
   const headingFont = siteHeadingFont(design);
+  // The preview never showed the hero photo at all — the hero read as
+  // an empty dark block. Mirror the built site: split puts the photo
+  // beside the text, centered puts it below, both with its credit.
+  const photo = s.image?.kind === "photo" ? s.image : null;
+  const heroFigure = (extraClass: string) =>
+    photo ? (
+      <figure className={`m-0 ${extraClass}`}>
+        <div className={`overflow-hidden ${l.radius}`}>
+          <img src={photo.url} alt={photo.alt || s.title} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="size-full object-cover" />
+        </div>
+        <figcaption className="mt-1 text-[11px] opacity-80">
+          <a href={photo.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline">{creditLine(photo)}</a>
+          {photo.licenseUrl && (<> · <a href={photo.licenseUrl} target="_blank" rel="noopener noreferrer" className="underline">licence</a></>)}
+        </figcaption>
+      </figure>
+    ) : null;
   const ctaButtons = (wrapClass: string) => (
     (ctas.primary || ctas.secondary) && (
       <div className={`flex flex-wrap gap-3 ${wrapClass}`}>
@@ -131,16 +148,20 @@ function Hero({ s, c, l, name, design, composition, ctas, onCta }: {
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.2em] opacity-80">{name}</p>
           <h2 style={{ fontFamily: headingFont }} className={`mt-3 text-[clamp(2.25rem,8cqi,5.5rem)] leading-[1.04] ${l.heading}`}>{s.title}</h2>
+          {split && photo && s.body && <p className="mt-5 max-w-[48ch] text-base leading-relaxed opacity-90 @3xl:text-lg">{s.body}</p>}
+          {split && photo && ctaButtons("mt-6")}
           {!split && s.body && <p className="mt-5 max-w-[62ch] text-base leading-relaxed opacity-90 @3xl:text-lg">{s.body}</p>}
           {!split && ctaButtons("mt-7")}
         </div>
-        {split && (s.body || ctas.primary || ctas.secondary) && (
+        {split && photo && heroFigure("")}
+        {split && !photo && (s.body || ctas.primary || ctas.secondary) && (
           <div className="border-l-2 pl-5 @2xl:pl-7" style={{ borderColor: dark ? "#ffffff80" : c.bg }}>
             {s.body && <p className="max-w-[48ch] text-base leading-relaxed opacity-90 @3xl:text-lg">{s.body}</p>}
             {ctaButtons("mt-6")}
           </div>
         )}
       </div>
+      {!split && heroFigure(l.center ? "mx-auto mt-8 max-w-4xl" : "mt-8 max-w-4xl")}
     </section>
   );
 }
@@ -275,10 +296,22 @@ function Section({ s, c, l, alt, form, design, composition, palette, ctas, onCta
   );
 }
 
+// The Studio preview and the built site must agree on the hero: style
+// "bold" is dark only for fitness/creative businesses — the same rule
+// plan-to-spec's resolveDesign uses. A bike shop that asked for "bold"
+// got a dark teal hero in the preview while the built site was light,
+// so the preview is where the "everything is black" complaint came from.
+export function previewLook(plan: SitePlan) {
+  const palette = SITE_PALETTE[plan.design.palette];
+  const l = { ...LOOK[plan.style], page: palette.page, alt: palette.alt };
+  if (l.heroDark && !DARK_FITS_BUSINESS.has(inferBusinessType(plan))) l.heroDark = false;
+  return l;
+}
+
 export function SitePreview({ plan }: { plan: SitePlan }) {
   const c = ACCENT[plan.accent];
   const palette = SITE_PALETTE[plan.design.palette];
-  const l = { ...LOOK[plan.style], page: palette.page, alt: palette.alt };
+  const l = previewLook(plan);
   const prefersReducedMotion = useReducedMotion() === true;
   const hasRendered = useRef(false);
   useEffect(() => { hasRendered.current = true; }, []);

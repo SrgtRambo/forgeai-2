@@ -115,7 +115,7 @@ const BUSINESS_KEYWORDS: Array<[RegExp, string]> = [
   [/law|account|consult|financ|real estate|insurance/i, "professional"],
 ];
 
-function inferBusinessType(plan: SitePlan): string {
+export function inferBusinessType(plan: SitePlan): string {
   if (plan.sections.some((s) => s.type === "menu")) return "restaurant";
   const haystack = [plan.request?.industry ?? "", plan.request?.description ?? ""].join(" ");
   for (const [re, type] of BUSINESS_KEYWORDS) {
@@ -132,7 +132,7 @@ function inferBusinessType(plan: SitePlan): string {
 // business default — warm-local, light and photo-forward — never on a
 // near-black page by default. The business default is the fallback for
 // every style that names no preset ("clean" included).
-const DARK_FITS_BUSINESS = new Set(["fitness", "creative"]);
+export const DARK_FITS_BUSINESS = new Set(["fitness", "creative"]);
 
 function resolveDesign(plan: SitePlan, businessType: string): SpecDesign {
   const byStyle =

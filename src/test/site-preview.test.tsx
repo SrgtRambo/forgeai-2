@@ -1,9 +1,43 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SitePreview } from "@/components/site-preview";
+import { SitePreview, previewLook } from "@/components/site-preview";
 import { cleanPlan } from "@/lib/site-plan";
 import { emptyRequest } from "@/lib/website-request";
+
+const heroPhoto = {
+  kind: "photo" as const, source: "openverse" as const,
+  url: "https://x.test/hero.jpg", thumbUrl: "https://x.test/hero-thumb.jpg",
+  alt: "A bicycle repair photo", title: "Bicycle repair shop",
+  creator: "Bike Lens", creatorUrl: null, license: "by", licenseVersion: "2.0",
+  licenseUrl: "https://creativecommons.org/licenses/by/2.0/", sourceUrl: "https://example.com/photo",
+};
+
+function planWithBoldHero(industry: string, withPhoto: boolean) {
+  const request = { ...emptyRequest(), name: "Northside Bike Works", industry, style: "bold", accent: "teal" };
+  return cleanPlan({
+    businessName: request.name,
+    style: "bold",
+    accent: "teal",
+    request,
+    pages: [
+      {
+        key: "home",
+        label: "Home",
+        sections: [
+          {
+            type: "hero",
+            title: "Back on the road today",
+            body: "Same-day repairs.",
+            items: [],
+            cta: null,
+            image: withPhoto ? heroPhoto : null,
+          },
+        ],
+      },
+    ],
+  })!;
+}
 
 function planForDemoMode(demoMode: boolean) {
   const request = { ...emptyRequest(), name: "Northside Bike Works", demoMode };
@@ -95,5 +129,29 @@ describe("SitePreview CTAs", () => {
     render(<SitePreview plan={planForDemoMode(false)} />);
 
     expect(screen.queryByRole("button", { name: /Book now|Get in touch/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("SitePreview hero", () => {
+  it("renders the hero photo when the plan has one", () => {
+    render(<SitePreview plan={planWithBoldHero("Bicycle repair", true)} />);
+
+    const img = screen.getByAltText("A bicycle repair photo");
+    expect(img).toBeInTheDocument();
+    expect(img.getAttribute("src")).toBe("https://x.test/hero.jpg");
+  });
+
+  it("shows no hero photo when the plan has none", () => {
+    render(<SitePreview plan={planWithBoldHero("Bicycle repair", false)} />);
+
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("keeps a bold hero light for a local-service business", () => {
+    expect(previewLook(planWithBoldHero("Bicycle repair", false)).heroDark).toBe(false);
+  });
+
+  it("keeps a bold hero dark for a fitness business", () => {
+    expect(previewLook(planWithBoldHero("CrossFit gym", false)).heroDark).toBe(true);
   });
 });
