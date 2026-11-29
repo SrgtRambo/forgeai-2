@@ -29,6 +29,13 @@
       "when": 1795409148109,
       "tag": "0003_business_profiles_table_and_project_category",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795918954904,
+      "tag": "0004_apply_migration_1_revoke_service_role_grant",
+      "breakpoints": true
     }
   ]
 }
