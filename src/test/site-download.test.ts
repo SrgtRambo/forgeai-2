@@ -1,0 +1,191 @@
+// Tests for GET /api/site/download (Phase 2A): the handler with an
+// injected fake Supabase client — auth, ownership, and a real ZIP of the
+// rendered site. No live database, no network.
+import JSZip from "jszip";
+import { describe, expect, it } from "vitest";
+import { createDownloadHandler, specForAvailableKit } from "../lib/site-download.server";
+import type {
+  DbResult,
+  SubmissionQueryBuilder,
+  SubmissionsDb,
+  SubmissionTable,
+} from "../lib/site-submissions.server";
+import { northsidePlan } from "./northside-plan-fixture";
+
+type Row = Record<string, unknown>;
+const FAKE_JPEG = new TextEncoder().encode("fake-jpeg-bytes");
+
+// Minimal fake Supabase client: only the chain the download handler
+// uses (from().select().eq().maybeSingle()).
+class FakeQuery implements SubmissionQueryBuilder {
+  private filters: Array<{ col: string; value: unknown }> = [];
+
+  constructor(private rows: Row[]) {}
+
+  select(): SubmissionQueryBuilder {
+    return this;
+  }
+  insert(): SubmissionQueryBuilder {
+    return this;
+  }
+  update(): SubmissionQueryBuilder {
+    return this;
+  }
+  eq(column: string, value: unknown): SubmissionQueryBuilder {
+    this.filters.push({ col: column, value });
+    return this;
+  }
+  gte(): SubmissionQueryBuilder {
+    return this;
+  }
+  order(): SubmissionQueryBuilder {
+    return this;
+  }
+  limit(): SubmissionQueryBuilder {
+    return this;
+  }
+  private filtered(): Row[] {
+    return this.rows.filter((r) => this.filters.every((f) => r[f.col] === f.value));
+  }
+  async maybeSingle(): Promise<DbResult> {
+    return { data: this.filtered()[0] ?? null, error: null };
+  }
+  async single(): Promise<DbResult> {
+    return { data: this.filtered()[0] ?? null, error: null };
+  }
+  then<TResult1 = DbResult, TResult2 = never>(
+    onfulfilled?: ((value: DbResult) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): PromiseLike<TResult1 | TResult2> {
+    const data = this.filtered();
+    return Promise.resolve({ data, error: null, count: data.length }).then(
+      onfulfilled,
+      onrejected,
+    );
+  }
+}
+
+class FakeDb implements SubmissionsDb {
+  constructor(private projects: Row[]) {}
+  from(table: string): SubmissionTable {
+    if (table !== "forge_projects") throw new Error(`unexpected table ${table}`);
+    return {
+      select: () => new FakeQuery(this.projects),
+      insert: () => new FakeQuery(this.projects),
+      update: () => new FakeQuery(this.projects),
+    };
+  }
+}
+
+const projectRow = (overrides: Partial<Row> = {}): Row => ({
+  id: "proj-1",
+  user_id: "user-1",
+  name: "Northside Bike Works",
+  plan: northsidePlan(),
+  ...overrides,
+});
+
+const authenticate = async (token: string): Promise<string | null> =>
+  token === "token-1" ? "user-1" : token === "token-2" ? "user-2" : null;
+
+const handlerWith = (projects: Row[], fetchPhoto?: (url: string) => Promise<Uint8Array | null>) =>
+  createDownloadHandler({
+    db: new FakeDb(projects),
+    authenticate,
+    fetchPhoto: fetchPhoto ?? (async () => FAKE_JPEG),
+  });
+
+const get = (handler: (r: Request) => Promise<Response>, projectId: string, token?: string) =>
+  handler(
+    new Request(`http://localhost/api/site/download?projectId=${encodeURIComponent(projectId)}`, {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    }),
+  );
+
+describe("specForAvailableKit — effects kit missing in the bundled runtime", () => {
+  const subtle = { design: { motion: "subtle" } };
+  it("degrades motion to none when the kit did not load", () => {
+    const out = specForAvailableKit(subtle, "") as { design: { motion: string } };
+    expect(out.design.motion).toBe("none");
+    expect(subtle.design.motion).toBe("subtle");
+  });
+  it("keeps motion when the kit loaded", () => {
+    expect(specForAvailableKit(subtle, "/* fx kit */")).toBe(subtle);
+  });
+  it("leaves a motionless spec alone", () => {
+    const none = { design: { motion: "none" } };
+    expect(specForAvailableKit(none, "")).toBe(none);
+  });
+});
+
+describe("GET /api/site/download", () => {
+  it("returns 401 without a bearer token", async () => {
+    const res = await get(handlerWith([projectRow()]), "proj-1");
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 401 for a token that signs in nobody", async () => {
+    const res = await get(handlerWith([projectRow()]), "proj-1", "nope");
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 404 for an unknown project id", async () => {
+    const res = await get(handlerWith([projectRow()]), "missing", "token-1");
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 404 when the caller does not own the project", async () => {
+    const res = await get(handlerWith([projectRow()]), "proj-1", "token-2");
+    expect(res.status).toBe(404);
+  });
+
+  it("returns 400 when the project has no website draft", async () => {
+    const res = await get(
+      handlerWith([projectRow({ plan: { businessName: "No pages here" } })]),
+      "proj-1",
+      "token-1",
+    );
+    expect(res.status).toBe(400);
+  });
+
+  it("returns a ZIP with the rendered site for the owner", async () => {
+    const res = await get(handlerWith([projectRow()]), "proj-1", "token-1");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/zip");
+    expect(res.headers.get("content-disposition")).toContain("northside-bike-works.zip");
+    const zip = await JSZip.loadAsync(await res.arrayBuffer());
+    const names = Object.keys(zip.files);
+    expect(names).toContain("index.html");
+    expect(names).toContain("contact.html");
+    expect(names).toContain("js/app.js");
+    expect(names).toContain("css/site.css");
+    expect(names).toContain("assets/images/img-1.jpg");
+    const index = await zip.file("index.html")!.async("string");
+    expect(index).toContain('"siteKey":"proj-1"');
+    expect(index).toContain('data-form-type="booking"');
+    const photo = await zip.file("assets/images/img-1.jpg")!.async("uint8array");
+    expect(Array.from(photo)).toEqual(Array.from(FAKE_JPEG));
+    const siteJson = JSON.parse(await zip.file("site.json")!.async("string")) as {
+      images: unknown[];
+    };
+    expect(siteJson.images.length).toBeGreaterThan(0);
+  });
+
+  it("still returns a ZIP when a photo will not download — the photo is dropped, not faked", async () => {
+    const res = await get(
+      handlerWith([projectRow()], async () => null),
+      "proj-1",
+      "token-1",
+    );
+    expect(res.status).toBe(200);
+    const zip = await JSZip.loadAsync(await res.arrayBuffer());
+    const names = Object.keys(zip.files);
+    expect(names.filter((n) => n.startsWith("assets/images/"))).toEqual([]);
+    const siteJson = JSON.parse(await zip.file("site.json")!.async("string")) as {
+      images: unknown[];
+    };
+    expect(siteJson.images).toEqual([]);
+    const index = await zip.file("index.html")!.async("string");
+    expect(index).not.toContain("assets/images/");
+  });
+});

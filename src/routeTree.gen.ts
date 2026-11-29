@@ -27,6 +27,7 @@ import { Route as AuthenticatedStudioRouteImport } from './routes/_authenticated
 import { Route as ShareTokenRouteImport } from './routes/share.$token'
 import { Route as AuthenticatedInboxProjectIdRouteImport } from './routes/_authenticated/inbox.$projectId'
 import { Route as ApiAiForgeSitePlanRouteImport } from './routes/api/ai/forge-site-plan'
+import { Route as ApiSiteDownloadRouteImport } from './routes/api/site/download'
 import { Route as ApiSiteInboxRouteImport } from './routes/api/site/inbox'
 import { Route as ApiSiteSubmitRouteImport } from './routes/api/site/submit'
 
@@ -120,6 +121,11 @@ const ApiAiForgeSitePlanRoute = ApiAiForgeSitePlanRouteImport.update({
   path: '/api/ai/forge-site-plan',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSiteDownloadRoute = ApiSiteDownloadRouteImport.update({
+  id: '/api/site/download',
+  path: '/api/site/download',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSiteInboxRoute = ApiSiteInboxRouteImport.update({
   id: '/api/site/inbox',
   path: '/api/site/inbox',
@@ -149,6 +155,7 @@ export interface FileRoutesByFullPath {
   '/share/$token': typeof ShareTokenRoute
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/site/download': typeof ApiSiteDownloadRoute
   '/api/site/inbox': typeof ApiSiteInboxRoute
   '/api/site/submit': typeof ApiSiteSubmitRoute
 }
@@ -170,6 +177,7 @@ export interface FileRoutesByTo {
   '/share/$token': typeof ShareTokenRoute
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/site/download': typeof ApiSiteDownloadRoute
   '/api/site/inbox': typeof ApiSiteInboxRoute
   '/api/site/submit': typeof ApiSiteSubmitRoute
 }
@@ -193,6 +201,7 @@ export interface FileRoutesById {
   '/share/$token': typeof ShareTokenRoute
   '/_authenticated/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/site/download': typeof ApiSiteDownloadRoute
   '/api/site/inbox': typeof ApiSiteInboxRoute
   '/api/site/submit': typeof ApiSiteSubmitRoute
 }
@@ -216,6 +225,7 @@ export interface FileRouteTypes {
     | '/share/$token'
     | '/inbox/$projectId'
     | '/api/ai/forge-site-plan'
+    | '/api/site/download'
     | '/api/site/inbox'
     | '/api/site/submit'
   fileRoutesByTo: FileRoutesByTo
@@ -237,6 +247,7 @@ export interface FileRouteTypes {
     | '/share/$token'
     | '/inbox/$projectId'
     | '/api/ai/forge-site-plan'
+    | '/api/site/download'
     | '/api/site/inbox'
     | '/api/site/submit'
   id:
@@ -259,6 +270,7 @@ export interface FileRouteTypes {
     | '/share/$token'
     | '/_authenticated/inbox/$projectId'
     | '/api/ai/forge-site-plan'
+    | '/api/site/download'
     | '/api/site/inbox'
     | '/api/site/submit'
   fileRoutesById: FileRoutesById
@@ -272,6 +284,7 @@ export interface RootRouteChildren {
   TermsRoute: typeof TermsRoute
   ShareTokenRoute: typeof ShareTokenRoute
   ApiAiForgeSitePlanRoute: typeof ApiAiForgeSitePlanRoute
+  ApiSiteDownloadRoute: typeof ApiSiteDownloadRoute
   ApiSiteInboxRoute: typeof ApiSiteInboxRoute
   ApiSiteSubmitRoute: typeof ApiSiteSubmitRoute
 }
@@ -404,6 +417,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAiForgeSitePlanRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/site/download': {
+      id: '/api/site/download'
+      path: '/api/site/download'
+      fullPath: '/api/site/download'
+      preLoaderRoute: typeof ApiSiteDownloadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/site/inbox': {
       id: '/api/site/inbox'
       path: '/api/site/inbox'
@@ -459,6 +479,7 @@ const rootRouteChildren: RootRouteChildren = {
   TermsRoute: TermsRoute,
   ShareTokenRoute: ShareTokenRoute,
   ApiAiForgeSitePlanRoute: ApiAiForgeSitePlanRoute,
+  ApiSiteDownloadRoute: ApiSiteDownloadRoute,
   ApiSiteInboxRoute: ApiSiteInboxRoute,
   ApiSiteSubmitRoute: ApiSiteSubmitRoute,
 }

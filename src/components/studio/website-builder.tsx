@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, Check, CircleAlert, ExternalLink, Inbox, Laptop, Loader2, Monitor, Pencil, Smartphone, Tablet, Wand2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Download, ExternalLink, Inbox, Laptop, Loader2, Monitor, Pencil, Smartphone, Tablet, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { SitePreview } from "@/components/site-preview";
 import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
 import { savePreviewDraft } from "@/lib/preview-draft";
 import { backend } from "@/lib/backend";
-import { saveProject, updateProjectDraft } from "@/lib/api";
+import { downloadProjectZip, saveProject, updateProjectDraft } from "@/lib/api";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import {
   COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, findClarifications, requestToMessage, sampleWebsiteRequest, type Clarification, type WebsiteRequest,
@@ -72,6 +72,7 @@ export function WebsiteBuilder(props: {
   const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string; provider: string } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [reconcileNote, setReconcileNote] = useState<string | null>(null);
   const [sampleNotice, setSampleNotice] = useState<string | null>(null);
   const [dismissedQuestions, setDismissedQuestions] = useState<string[]>([]);
@@ -263,6 +264,25 @@ export function WebsiteBuilder(props: {
     if (!win) toast.error("Pop-up blocked — allow pop-ups for this site, then try again.");
   };
 
+  // Download the saved draft as a ZIP of the static site. Needs a saved
+  // project: the site key is the project id, so unsaved drafts cannot
+  // download — the button says so instead of failing silently.
+  const downloadZip = async () => {
+    if (!savedId) {
+      toast.error("Save the draft first — the download needs a saved project.");
+      return;
+    }
+    setDownloading(true);
+    try {
+      await downloadProjectZip(savedId);
+      toast.success("Your site ZIP is downloading.");
+    } catch (e) {
+      toast.error("Could not download: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   async function save() {
     if (!plan) return;
     setSaving(true);
@@ -362,6 +382,7 @@ export function WebsiteBuilder(props: {
             <Button variant="outline" onClick={() => setStep(3)}><Pencil aria-hidden /> Edit requirements</Button>
             <Button variant="outline" onClick={() => void generate()} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
             <Button variant="outline" onClick={openPreview}><ExternalLink aria-hidden /> Open preview</Button>
+            <Button variant="outline" onClick={() => void downloadZip()} disabled={!savedId || downloading} title={savedId ? "Download this site as a ZIP file" : "Save the draft first — the download needs a saved project"}><Download aria-hidden /> {downloading ? "Preparing…" : "Download ZIP"}</Button>
             {savedId && (
               <Button variant="outline" asChild>
                 <Link to="/inbox/$projectId" params={{ projectId: savedId }}><Inbox aria-hidden /> Inbox</Link>

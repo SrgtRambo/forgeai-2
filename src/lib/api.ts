@@ -176,3 +176,29 @@ export async function markSubmissionRead(id: string, status: "read" | "archived"
     throw new Error(inboxError(body, "Could not update that submission."));
   }
 }
+
+// ── The site ZIP: the saved draft as a downloadable static site ──
+// Goes through the Foundable server route (service role + ownership
+// check), not the browser client. Needs a saved project: the site key
+// is the project id.
+export async function downloadProjectZip(projectId: string): Promise<void> {
+  const res = await fetch(`/api/site/download?projectId=${encodeURIComponent(projectId)}`, {
+    headers: { authorization: `Bearer ${await inboxToken()}` },
+  });
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => ({}));
+    throw new Error(inboxError(body, "Could not download the site."));
+  }
+  const filename =
+    /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ??
+    `${projectId}.zip`;
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

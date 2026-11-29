@@ -1,0 +1,134 @@
+// Tests for the Studio-plan → backend-spec converter (Phase 2A): a full
+// Northside Bike Works plan converts to a spec that passes the backend
+// validator, and the backend renderer builds a wired-up site from it —
+// real siteKey, typed forms with honeypot, real CTAs, no dead links,
+// real photo bytes in the ZIP payload.
+import { describe, expect, it } from "vitest";
+import { validateSpec } from "../../backend/src/site/spec.js";
+import { auditBuiltFiles } from "../../backend/src/site/cta-targets.js";
+import { buildSite } from "../../backend/src/site/build.js";
+import { cleanPlan } from "../lib/site-plan";
+import { planToSpec } from "../lib/plan-to-spec";
+import { northsidePlan } from "./northside-plan-fixture";
+
+const PROJECT_ID = "00000000-0000-4000-8000-000000000001";
+const FAKE_JPEG = Buffer.from("fake-jpeg-bytes");
+
+async function buildConverted() {
+  const plan = northsidePlan();
+  const { spec, images } = planToSpec(plan, PROJECT_ID);
+  const { files } = await buildSite(
+    spec,
+    images.map((img) => ({ ...img, source: "url", _buffer: FAKE_JPEG })),
+    { siteKey: PROJECT_ID },
+  );
+  return { plan, spec, images, files };
+}
+
+describe("planToSpec — Northside Bike Works plan", () => {
+  it("produces a spec that passes the backend validator", () => {
+    const { spec } = planToSpec(northsidePlan(), PROJECT_ID);
+    const result = validateSpec(spec);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("carries the project id as the site key and the facts as contact details", () => {
+    const { spec } = planToSpec(northsidePlan(), PROJECT_ID);
+    const meta = spec.meta as Record<string, unknown>;
+    expect(meta.siteKey).toBe(PROJECT_ID);
+    expect(meta.businessName).toBe("Northside Bike Works");
+    expect(meta.businessType).toBe("service");
+    expect(meta.demoMode).toBe(true);
+    const contact = meta.contact as { email?: string; phone?: string };
+    expect(contact.email).toBe("hello@northsidebikes.example");
+    expect(contact.phone).toContain("555");
+  });
+
+  it("emits a booking section plus the contact form for the bookings goal", () => {
+    const { spec } = planToSpec(northsidePlan(), PROJECT_ID);
+    const pages = spec.pages as Array<{ slug: string; sections: Array<{ type: string }> }>;
+    const home = pages.find((p) => p.slug === "index")!;
+    const contactPage = pages.find((p) => p.slug === "contact")!;
+    const homeTypes = home.sections.map((s) => s.type);
+    expect(homeTypes).toContain("booking");
+    expect(homeTypes[0]).toBe("nav");
+    expect(homeTypes[homeTypes.length - 1]).toBe("footer");
+    expect(contactPage.sections.map((s) => s.type)).toContain("contact");
+    const forms = spec.forms as Array<{ id: string }>;
+    expect(forms.map((f) => f.id).sort()).toEqual(["booking-1", "contact-1"]);
+  });
+
+  it("builds a site wired to the submissions API, with no dead controls", async () => {
+    const { files } = await buildConverted();
+    const index = String(files["index.html"]);
+    const contact = String(files["contact.html"]);
+    expect(index).toContain("window.FORGE_SITE");
+    expect(index).toContain(`"siteKey":"${PROJECT_ID}"`);
+    expect(contact).toContain('data-form-type="contact"');
+    expect(index).toContain('data-form-type="booking"');
+    expect(index).toContain('name="website"');
+    expect(contact).toContain('name="website"');
+    expect(index).toContain('id="booking"');
+    for (const [path, content] of Object.entries(files)) {
+      if (path.endsWith(".html")) expect(String(content)).not.toContain('href="#"');
+    }
+    expect(auditBuiltFiles(files)).toEqual([]);
+    expect(files["js/app.js"]).toBeTruthy();
+  });
+
+  it("lands real photo bytes in the build, never a placeholder string", async () => {
+    const { files, images } = await buildConverted();
+    expect(images.length).toBeGreaterThan(0);
+    for (const img of images) {
+      expect(files[`assets/images/${img.id}.jpg`]).toEqual(FAKE_JPEG);
+    }
+    for (const [path, content] of Object.entries(files)) {
+      expect(String(content)).not.toContain("// placeholder image");
+    }
+  });
+
+  it("labels demo mode in the footer", async () => {
+    const { files } = await buildConverted();
+    expect(String(files["index.html"])).toContain("Demo preview");
+  });
+
+  it("drops photos it could not fetch instead of referencing them", () => {
+    const { spec } = planToSpec(northsidePlan(), PROJECT_ID, {
+      availableImageIds: new Set(),
+    });
+    expect((spec.images as unknown[]).length).toBe(0);
+    const result = validateSpec(spec);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("maps a menu section to the restaurant business type", () => {
+    const plan = northsidePlan();
+    const withMenu = cleanPlan({
+      ...plan,
+      pages: [
+        ...plan.pages,
+        {
+          key: "menu",
+          label: "Menu",
+          sections: [
+            {
+              type: "menu",
+              title: "Workshop menu",
+              body: "",
+              items: [{ title: "Tune-up", text: "Full check.", price: null, imageQuery: null }],
+              cta: null,
+              imageQuery: null,
+            },
+          ],
+        },
+      ],
+    })!;
+    const { spec } = planToSpec(withMenu, PROJECT_ID);
+    expect((spec.meta as Record<string, unknown>).businessType).toBe("restaurant");
+    const result = validateSpec(spec);
+    expect(result.errors).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+});
