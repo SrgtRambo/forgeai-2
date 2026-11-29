@@ -5,6 +5,12 @@
 // adaptation are requested, and a candidate is accepted only after its
 // image URL actually loads. One find() call is one slot even when it
 // retries a too-specific query with shorter prefixes (see below).
+// A 429 is retried once, honouring Retry-After (capped at 10s), because
+// a shared serverless egress can exhaust Openverse's anonymous quota.
+// lastStatus() reports the last failure mode for the 422 diagnostics:
+// the live failure is invisible from outside, so a failed generation
+// must name its cause (search status, 0 results, thumbnails failing
+// to load, budget exhausted) instead of the generic "no usable photo".
 import { ALLOWED_LICENSES, cleanImage, type PhotoImage } from "./site-images";
 
 export const OPENVERSE_URL = "https://api.openverse.org/v1/images/";
@@ -49,14 +55,72 @@ async function imageLoads(url: string, f: Fetch): Promise<boolean> {
   } catch { return false; }
 }
 
-export interface PhotoFinder { find: (query: string) => Promise<PhotoImage | null>; used: () => number }
+export interface PhotoFinder {
+  find: (query: string) => Promise<PhotoImage | null>;
+  used: () => number;
+  /** `lookups used/total; <last failure>` — the 422 diagnostics carry this. */
+  lastStatus: () => string;
+}
+
+/** Retry-After in ms, capped at 60s; a bare number is seconds, an HTTP date is parsed. */
+function retryAfterMs(header: string | null): number {
+  if (!header) return 1000;
+  const n = Number(header);
+  if (Number.isFinite(n)) return Math.max(0, Math.min(n, 60)) * 1000;
+  const t = Date.parse(header);
+  return Number.isFinite(t) ? Math.max(0, Math.min(t - Date.now(), 60000)) : 1000;
+}
+
+/** One Openverse search, retried once on 429 (honouring Retry-After, capped
+ *  at 10s) and once on 5xx / network errors. Never throws. */
+async function searchWithRetry(
+  url: string,
+  f: Fetch,
+): Promise<{ res: Response | null; status: string }> {
+  let last = "search error";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await f(url, {
+        headers: { accept: "application/json", "user-agent": "ForgeAI-Studio/1.0" },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (res.status === 429) {
+        last = "search 429";
+        if (attempt === 0) {
+          await sleep(Math.min(retryAfterMs(res.headers.get("retry-after")), 10000));
+          continue;
+        }
+        return { res, status: `${last} (retried)` };
+      }
+      if (!res.ok) {
+        last = `search ${res.status}`;
+        if (res.status >= 500 && attempt === 0) {
+          await sleep(1000);
+          continue;
+        }
+        return { res, status: last };
+      }
+      return { res, status: "search 200" };
+    } catch (e) {
+      last = `search error: ${e instanceof Error ? e.name : "fetch failed"}`;
+      if (attempt === 0) {
+        await sleep(1000);
+        continue;
+      }
+      return { res: null, status: last };
+    }
+  }
+  return { res: null, status: last };
+}
 
 /** One finder per generation: it never reuses a photo and stops after MAX_LOOKUPS photo slots. */
 export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoFinder {
   let lookups = 0;
+  let status = "no lookup yet";
   const taken = new Set<string>();
   return {
     used: () => lookups,
+    lastStatus: () => `lookups ${lookups}/${MAX_LOOKUPS}; ${status}`,
     async find(query) {
       const q = query.replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
       if (!q) return null;
@@ -77,29 +141,45 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
       for (const attempt of attempts) {
         let hit = cache.get(attempt);
         if (!hit || Date.now() - hit.at > CACHE_TTL_MS) {
-          if (lookups >= MAX_LOOKUPS) return null;
+          if (lookups >= MAX_LOOKUPS) {
+            status = "lookup budget exhausted";
+            return null;
+          }
           if (!charged) { lookups += 1; charged = true; }
           const wait = lastCall + MIN_GAP_MS - Date.now();
           if (wait > 0) await sleep(wait);
           lastCall = Date.now();
           const params = new URLSearchParams({ q: attempt, license_type: "commercial,modification", category: "photograph", mature: "false", page_size: "10" });
+          const { res, status: searchStatus } = await searchWithRetry(`${OPENVERSE_URL}?${params}`, f);
+          if (!res || !res.ok) {
+            status = `${searchStatus} for '${attempt}'`;
+            continue;
+          }
+          let data: { results?: Array<Record<string, unknown>> };
           try {
-            const res = await f(`${OPENVERSE_URL}?${params}`, { headers: { accept: "application/json", "user-agent": "ForgeAI-Studio/1.0" }, signal: AbortSignal.timeout(8000) });
-            if (!res.ok) continue; // 429 and errors are not cached: the next, shorter attempt may succeed
-            const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
-            const photos = (data.results ?? []).flatMap((r) => { const p = toPhoto(r, attempt); return p ? [p] : []; });
-            if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
-            hit = { at: Date.now(), photos };
-            cache.set(attempt, hit);
-          } catch { continue; }
+            data = (await res.json()) as { results?: Array<Record<string, unknown>> };
+          } catch {
+            status = `bad json for '${attempt}'`;
+            continue;
+          }
+          const photos = (data.results ?? []).flatMap((r) => { const p = toPhoto(r, attempt); return p ? [p] : []; });
+          if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
+          hit = { at: Date.now(), photos };
+          cache.set(attempt, hit);
         }
-        if (hit.photos.length === 0) continue;
+        if (hit.photos.length === 0) {
+          status = `0 usable results for '${attempt}'`;
+          continue;
+        }
+        let tried = 0;
         for (const p of hit.photos) {
           if (taken.has(p.url)) continue;
-          if (await imageLoads(p.thumbUrl, f)) { taken.add(p.url); return p; }
+          tried += 1;
+          if (await imageLoads(p.thumbUrl, f)) { taken.add(p.url); status = "ok"; return p; }
         }
         // Every candidate failed to load (or was already taken): the
         // shorter prefix is a different pool, so try it.
+        status = `all ${tried} candidate(s) failed to load for '${attempt}'`;
         continue;
       }
       return null;

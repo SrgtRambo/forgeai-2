@@ -91,7 +91,10 @@ describe("openverse", () => {
     }) as unknown as typeof fetch;
     const finder = photoFinder(f);
     expect((await finder.find("bicycle repair shop workbench"))?.url).toBe(raw.url);
-    expect(searches).toBe(2);
+    // The 429 is retried once (no Retry-After here, so a 1s wait) before
+    // the shorter prefix succeeds — the failed call still does not kill
+    // the slot.
+    expect(searches).toBe(3);
     expect(finder.used()).toBe(1);
   });
   it("shortens an over-specific query that returns nothing, within one lookup slot", async () => {
@@ -110,6 +113,41 @@ describe("openverse", () => {
     expect(searches).toBe(2); // full query, then "bicycle repair"
     expect(finder.used()).toBe(1); // one photo slot, however many searches it took
   });
+  it("retries a 429 once, honouring Retry-After, then succeeds", async () => {
+    // A shared serverless egress can exhaust Openverse's anonymous quota:
+    // the live retry (2026-11-29) still failed with the UA fix in place,
+    // so a transient 429 must not kill the slot outright.
+    resetOpenverseCache();
+    let searches = 0;
+    const f = (async (u: string) => {
+      if (u.includes("api.openverse.org")) {
+        searches++;
+        if (searches === 1) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+        return Response.json({ results: [raw] });
+      }
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    expect((await finder.find("bicycle repair"))?.url).toBe(raw.url);
+    expect(searches).toBe(2);
+    expect(finder.lastStatus()).toContain("ok");
+  });
+  it("records the failure mode in lastStatus when every attempt fails", async () => {
+    resetOpenverseCache();
+    const rateLimited = photoFinder((async (u: string) => {
+      if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch);
+    expect(await rateLimited.find("bicycle repair")).toBeNull();
+    expect(rateLimited.lastStatus()).toMatch(/lookups 1\/6; search 429/);
+    resetOpenverseCache();
+    const empty = photoFinder((async (u: string) => {
+      if (u.includes("api.openverse.org")) return Response.json({ results: [] });
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch);
+    expect(await empty.find("bicycle repair")).toBeNull();
+    expect(empty.lastStatus()).toMatch(/0 usable results/);
+  });
   it("cleanImage drops non-https or uncredited photos", () => {
     expect(cleanImage({ kind: "photo", url: "http://x/a.jpg", creator: "A", license: "by", sourceUrl: "https://x" })).toBeNull();
   });
@@ -125,6 +163,7 @@ const stubFinder = (prefix = "https://x.test") => {
   let n = 0;
   return {
     used: () => n,
+    lastStatus: () => "ok",
     find: async () => stubPhoto(`${prefix}/photo-${n++}.jpg`),
   };
 };
@@ -153,7 +192,7 @@ describe("gallery and counts", () => {
     const hero2 = { ...sec("hero", "Same-day repairs", 0), imageQuery: "bicycle mechanic truing a wheel" };
     const plan2 = { pages: [{ key: "home", label: "Home", sections: [hero2] }], sections: [hero2] } as unknown as SitePlan;
     const seen: string[] = [];
-    const tracking = { used: () => seen.length, find: async (q: string) => { seen.push(q); return stubPhoto(`https://x.test/h-${seen.length}.jpg`); } };
+    const tracking = { used: () => seen.length, lastStatus: () => "ok", find: async (q: string) => { seen.push(q); return stubPhoto(`https://x.test/h-${seen.length}.jpg`); } };
     await attachImages(plan2, { industry: "Bicycle repair", name: "N" }, tracking);
     expect(seen[0]).toBe("bicycle mechanic truing a wheel");
   });

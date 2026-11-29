@@ -21,6 +21,7 @@ const listing = (over: Record<string, unknown> = {}, id = KILO_MODEL) => ({ data
 let photoN = 0;
 const stubPhotos = () => ({
   used: () => photoN,
+  lastStatus: () => "ok",
   find: async () => {
     const n = photoN++;
     return {
@@ -32,7 +33,7 @@ const stubPhotos = () => ({
     };
   },
 });
-const noPhotos = () => ({ used: () => 0, find: async () => null });
+const noPhotos = () => ({ used: () => 0, lastStatus: () => "lookups 0/6; 0 usable results", find: async () => null });
 const mk = (post: (u: string, init: RequestInit) => Response = () => answer(), over: Partial<Deps> = {}) => {
   const seen: Array<{ u: string; init: RequestInit }> = [];
   const d: Deps = {
