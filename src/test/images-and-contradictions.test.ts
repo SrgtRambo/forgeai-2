@@ -35,10 +35,64 @@ describe("openverse", () => {
     const finder = photoFinder(f);
     expect((await finder.find("bicycle repair"))?.url).toBe(raw.url);
     expect(await finder.find("bicycle repair")).toBeNull(); // same photo is never reused
-    expect(searches).toBe(1);
+    // The second find falls back to "bicycle" once the only candidate is
+    // taken — the cached "bicycle repair" query itself is never re-searched.
+    expect(searches).toBe(2);
     const broken = photoFinder((async (u: string) => u.includes("api.openverse.org") ? Response.json({ results: [{ ...raw, thumbnail: "https://x.test/t2.jpg" }] }) : new Response("no", { status: 404 })) as unknown as typeof fetch);
     resetOpenverseCache();
     expect(await broken.find("bicycle wheel")).toBeNull();
+  });
+  it("sends a User-Agent when checking a thumbnail loads", async () => {
+    // Openverse's thumbnail endpoint 403s a bare Range GET (verified
+    // live 2026-11-29) — without the header every candidate is rejected
+    // and generation fails closed with no photos at all.
+    resetOpenverseCache();
+    const f = (async (u: string, init?: unknown) => {
+      if (u.includes("api.openverse.org")) return Response.json({ results: [raw] });
+      const ua = (init as { headers?: Record<string, string> } | undefined)?.headers?.["user-agent"];
+      return ua
+        ? new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } })
+        : new Response("no", { status: 403 });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    expect((await finder.find("bicycle repair"))?.url).toBe(raw.url);
+  });
+  it("falls back to a shorter prefix when every candidate of the longer query fails to load", async () => {
+    resetOpenverseCache();
+    const good = { ...raw, url: "https://x.test/good.jpg", thumbnail: "https://x.test/t-good.jpg" };
+    const bad = { ...raw, url: "https://x.test/bad.jpg", thumbnail: "https://x.test/t-bad.jpg" };
+    let searches = 0;
+    const f = (async (u: string) => {
+      if (u.includes("api.openverse.org")) {
+        searches++;
+        const q = new URL(u).searchParams.get("q");
+        return Response.json({ results: q === "bicycle repair shop" ? [bad] : q === "bicycle repair" ? [good] : [] });
+      }
+      return u.includes("t-good")
+        ? new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } })
+        : new Response("no", { status: 404 });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    expect((await finder.find("bicycle repair shop"))?.url).toBe(good.url);
+    expect(searches).toBe(2);
+  });
+  it("a failed API call does not kill the slot", async () => {
+    resetOpenverseCache();
+    let searches = 0;
+    const f = (async (u: string) => {
+      if (u.includes("api.openverse.org")) {
+        searches++;
+        const q = new URL(u).searchParams.get("q");
+        return q === "bicycle repair shop workbench"
+          ? new Response("slow down", { status: 429 })
+          : Response.json({ results: [raw] });
+      }
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    expect((await finder.find("bicycle repair shop workbench"))?.url).toBe(raw.url);
+    expect(searches).toBe(2);
+    expect(finder.used()).toBe(1);
   });
   it("shortens an over-specific query that returns nothing, within one lookup slot", async () => {
     resetOpenverseCache();

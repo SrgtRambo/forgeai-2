@@ -38,7 +38,11 @@ export function toPhoto(r: Record<string, unknown>, alt: string): PhotoImage | n
 
 async function imageLoads(url: string, f: Fetch): Promise<boolean> {
   try {
-    const res = await f(url, { method: "GET", headers: { range: "bytes=0-0" }, signal: AbortSignal.timeout(6000) });
+    // Openverse's thumbnail endpoint 403s requests with no User-Agent
+    // (verified live 2026-11-29: a bare Range GET 403s, the same request
+    // with any UA returns 206) — without this header every candidate is
+    // rejected and generation fails closed with no photos at all.
+    const res = await f(url, { method: "GET", headers: { range: "bytes=0-0", "user-agent": "ForgeAI-Studio/1.0" }, signal: AbortSignal.timeout(6000) });
     const ok = res.ok && /^image\//i.test(res.headers.get("content-type") ?? "");
     void res.body?.cancel().catch(() => {});
     return ok;
@@ -62,10 +66,11 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
       // inside this one lookup slot with shorter prefixes — full query,
       // first two words, first word — so a specific query degrades to
       // a general one instead of a photo-less site. A shorter query is
-      // only tried when the longer one found no candidate at all: when
-      // its photos are merely taken or unloadable, a broader search
-      // returns the same pool. Cached queries stay free; only the first
-      // fresh search in a call charges the slot.
+      // tried whenever the longer one produced no usable photo at all:
+      // no results, an API error, or every candidate failing to load —
+      // each prefix returns a different pool, so a broader search can
+      // succeed where the narrower one could not. Cached queries stay
+      // free; only the first fresh search in a call charges the slot.
       const words = q.split(" ");
       const attempts = [...new Set([q, words.slice(0, 2).join(" "), words[0]!])].filter(Boolean);
       let charged = false;
@@ -80,20 +85,22 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
           const params = new URLSearchParams({ q: attempt, license_type: "commercial,modification", category: "photograph", mature: "false", page_size: "10" });
           try {
             const res = await f(`${OPENVERSE_URL}?${params}`, { headers: { accept: "application/json", "user-agent": "ForgeAI-Studio/1.0" }, signal: AbortSignal.timeout(8000) });
-            if (!res.ok) return null; // 429 and errors are not cached: the next call may succeed
+            if (!res.ok) continue; // 429 and errors are not cached: the next, shorter attempt may succeed
             const data = (await res.json()) as { results?: Array<Record<string, unknown>> };
             const photos = (data.results ?? []).flatMap((r) => { const p = toPhoto(r, attempt); return p ? [p] : []; });
             if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
             hit = { at: Date.now(), photos };
             cache.set(attempt, hit);
-          } catch { return null; }
+          } catch { continue; }
         }
         if (hit.photos.length === 0) continue;
         for (const p of hit.photos) {
           if (taken.has(p.url)) continue;
           if (await imageLoads(p.thumbUrl, f)) { taken.add(p.url); return p; }
         }
-        return null;
+        // Every candidate failed to load (or was already taken): the
+        // shorter prefix is a different pool, so try it.
+        continue;
       }
       return null;
     },
