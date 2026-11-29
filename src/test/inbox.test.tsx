@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxList } from "@/components/studio/inbox";
 import { WebsiteBuilder } from "@/components/studio/website-builder";
 import { InboxPage } from "@/routes/_authenticated/inbox.$projectId";
-import { getProject, getProjectDeployState, listInbox, markSubmissionRead } from "@/lib/api";
+import { getProject, getProjectDeployState, getProjectNotifyState, listInbox, markSubmissionRead } from "@/lib/api";
 import type { InboxSubmission } from "@/lib/api";
 import { cleanPlan } from "@/lib/site-plan";
 import { emptyRequest, type WebsiteRequest } from "@/lib/website-request";
@@ -45,6 +45,8 @@ vi.mock("@/lib/api", () => ({
   updateProjectDraft: vi.fn(),
   downloadProjectZip: vi.fn(),
   getProjectDeployState: vi.fn().mockResolvedValue({ approved: false, liveUrl: null, vercelProjectId: null }),
+  getProjectNotifyState: vi.fn().mockResolvedValue({ notifyEmail: null }),
+  updateProjectNotifyEmail: vi.fn(),
   approveProject: vi.fn(),
   deployProject: vi.fn(),
 }));
@@ -65,6 +67,9 @@ const submissions: InboxSubmission[] = [
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("fetch", vi.fn());
+  // clearAllMocks keeps implementations: reset the notify mock here so a
+  // previous test's address cannot leak into the next one.
+  vi.mocked(getProjectNotifyState).mockResolvedValue({ notifyEmail: null });
 });
 
 afterEach(() => {
@@ -211,6 +216,26 @@ describe("InboxPage", () => {
 
     await waitFor(() => expect(screen.getByText(/Could not mark that message as read/)).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Mark message from Ana Ruiz as read" })).toBeInTheDocument();
+  });
+
+  it("shows email notifications on with the address when one is set", async () => {
+    mockLoaded({ id: "project-1", name: "Northside Bike Works" }, submissions);
+    vi.mocked(getProjectNotifyState).mockResolvedValue({ notifyEmail: "owner@example.com" });
+    render(<InboxPage projectId="project-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/Email notifications on — new submissions are emailed to owner@example\.com/)).toBeInTheDocument(),
+    );
+  });
+
+  it("shows email notifications off when no address is set", async () => {
+    mockLoaded({ id: "project-1", name: "Northside Bike Works" }, submissions);
+    vi.mocked(getProjectNotifyState).mockResolvedValue({ notifyEmail: null });
+    render(<InboxPage projectId="project-1" />);
+
+    await waitFor(() =>
+      expect(screen.getByText(/Email notifications off — add a notification email in the website builder/)).toBeInTheDocument(),
+    );
   });
 });
 

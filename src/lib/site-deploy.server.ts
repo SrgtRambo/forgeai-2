@@ -32,6 +32,9 @@ export interface DeployHandlerDeps {
   fetchPhoto?: (url: string) => Promise<Uint8Array | null>;
   /** The Vercel API token (VERCEL_TOKEN). Absent → honest 503, never a deploy. */
   vercelToken?: string;
+  /** Public Cloudflare Turnstile site key (TURNSTILE_SITE_KEY). Absent →
+   *  the deployed forms carry no challenge widget. */
+  turnstileSiteKey?: string;
   /** Fetch for the Vercel API. Defaults to the global fetch; tests inject a stub
    *  so no test ever touches api.vercel.com. */
   vercelFetch?: typeof fetch;
@@ -237,7 +240,9 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
 
     let files: Record<string, string | Uint8Array | Buffer>;
     try {
-      files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto);
+      files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto, {
+        turnstileSiteKey: deps.turnstileSiteKey,
+      });
     } catch {
       return json(503, { error: "The site could not be built right now. Try again shortly." });
     }

@@ -14,6 +14,8 @@ export interface SubmissionInput {
   bookingTime?: unknown;
   /** Honeypot: must be empty. */
   website?: unknown;
+  /** Cloudflare Turnstile token from the generated-site form, if any. */
+  turnstileToken?: unknown;
 }
 
 /** A submission after validation + sanitising: every string tag-stripped and trimmed. */
@@ -27,6 +29,8 @@ export interface ValidatedSubmission {
   message: string;
   bookingDate: string | null;
   bookingTime: string | null;
+  /** Turnstile token as submitted, or null when the form sent none. */
+  turnstileToken: string | null;
 }
 
 export type ValidationResult =
@@ -34,6 +38,12 @@ export type ValidationResult =
   | { ok: false; field: string; error: string };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** The same email shape the submission validator accepts. Shared with
+ *  Studio (the notify-email field) so the client and server agree. */
+export function isValidEmailAddress(value: string): boolean {
+  return value.length <= 254 && EMAIL_RE.test(value);
+}
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -133,5 +143,5 @@ export function validateSubmission(input: unknown, now: Date = new Date()): Vali
     bookingTime = rawTime;
   }
 
-  return { ok: true, value: { siteKey, type, name, email, phone, message, bookingDate, bookingTime } };
+  return { ok: true, value: { siteKey, type, name, email, phone, message, bookingDate, bookingTime, turnstileToken: asCleanString(body.turnstileToken) } };
 }

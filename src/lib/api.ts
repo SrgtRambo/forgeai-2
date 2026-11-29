@@ -208,6 +208,32 @@ export async function approveProject(projectId: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+// ── Per-site owner email notification (design doc §2B) ──
+// The owner enters the address in Studio; the submit route mails them on
+// each new submission via Foundable's own mailer. Null means off. The
+// column arrives with migration supabase/migrations/
+// 20261128_forge_site_notify_email.sql; until it is applied the read
+// falls back to "off" (same pattern as getProjectDeployState) and a
+// save throws the honest database error instead of pretending it saved.
+export interface ProjectNotifyState {
+  notifyEmail: string | null;
+}
+
+export async function getProjectNotifyState(projectId: string): Promise<ProjectNotifyState> {
+  const { data, error } = await backend.from("forge_projects").select("notify_email").eq("id", projectId).maybeSingle();
+  if (error || !data) return { notifyEmail: null };
+  const email = (data as { notify_email: string | null }).notify_email;
+  return { notifyEmail: typeof email === "string" && email.trim() ? email.trim() : null };
+}
+
+export async function updateProjectNotifyEmail(projectId: string, email: string | null): Promise<void> {
+  const { error } = await backend
+    .from("forge_projects")
+    .update({ notify_email: email, updated_at: new Date().toISOString() })
+    .eq("id", projectId);
+  if (error) throw new Error(error.message);
+}
+
 export async function deployProject(projectId: string): Promise<{ url: string; projectName: string }> {
   const res = await fetch("/api/site/deploy", {
     method: "POST",

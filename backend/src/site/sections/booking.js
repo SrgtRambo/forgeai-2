@@ -5,7 +5,7 @@
 // localStorage and the success message is honest about that
 // (see cta-targets.js).
 
-import { honeypotFieldHtml, resolveSuccessMessage } from "../cta-targets.js";
+import { honeypotFieldHtml, resolveSuccessMessage, turnstileWidgetHtml } from "../cta-targets.js";
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
@@ -63,6 +63,7 @@ export const variants = {
               })
               .join("")}
             ${honeypotFieldHtml(id)}
+                ${turnstileWidgetHtml(ctx.turnstileSiteKey)}
             <button type="submit" class="btn">${esc(form.submitLabel || "Request booking")}</button>
             <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
           </form>

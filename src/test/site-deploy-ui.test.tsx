@@ -9,7 +9,9 @@ import {
   approveProject,
   deployProject,
   getProjectDeployState,
+  getProjectNotifyState,
   updateProjectDraft,
+  updateProjectNotifyEmail,
 } from "@/lib/api";
 import { cleanPlan } from "@/lib/site-plan";
 import { emptyRequest, type WebsiteRequest } from "@/lib/website-request";
@@ -45,6 +47,8 @@ vi.mock("@/lib/api", () => ({
   updateProjectDraft: vi.fn(),
   downloadProjectZip: vi.fn(),
   getProjectDeployState: vi.fn(),
+  getProjectNotifyState: vi.fn().mockResolvedValue({ notifyEmail: null }),
+  updateProjectNotifyEmail: vi.fn(),
   approveProject: vi.fn(),
   deployProject: vi.fn(),
 }));
@@ -91,6 +95,9 @@ beforeEach(() => {
     liveUrl: null,
     vercelProjectId: null,
   });
+  // clearAllMocks keeps implementations: reset the notify mock here so a
+  // previous test's saved address cannot leak into the next one.
+  vi.mocked(getProjectNotifyState).mockResolvedValue({ notifyEmail: null });
 });
 
 afterEach(() => {
@@ -184,5 +191,45 @@ describe("WebsiteBuilder Approve & deploy", () => {
       expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled(),
     );
     expect(screen.getByRole("button", { name: "Deploy" })).toBeDisabled();
+  });
+});
+
+describe("WebsiteBuilder form notifications", () => {
+  it("shows the saved notification email and that notifications are on", async () => {
+    vi.mocked(getProjectNotifyState).mockResolvedValue({ notifyEmail: "owner@example.com" });
+    renderBuilder("saved-project");
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("Notification email")).toHaveValue("owner@example.com"),
+    );
+    expect(screen.getByText(/Notifications on — new submissions are emailed to owner@example\.com/)).toBeInTheDocument();
+  });
+
+  it("shows notifications off when no address is saved", async () => {
+    renderBuilder("saved-project");
+
+    await waitFor(() => expect(screen.getByText("Notifications off.")).toBeInTheDocument());
+  });
+
+  it("saves a valid email and rejects an invalid one without calling the API", async () => {
+    vi.mocked(updateProjectNotifyEmail).mockResolvedValue(undefined);
+    renderBuilder("saved-project");
+
+    const input = await screen.findByLabelText("Notification email");
+    fireEvent.change(input, { target: { value: "not-an-email" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save email" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/valid email address/);
+    expect(updateProjectNotifyEmail).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "owner@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save email" }));
+    await waitFor(() =>
+      expect(updateProjectNotifyEmail).toHaveBeenCalledWith("saved-project", "owner@example.com"),
+    );
+  });
+
+  it("hides the field entirely for an unsaved draft", () => {
+    renderBuilder(null);
+    expect(screen.queryByLabelText("Notification email")).not.toBeInTheDocument();
   });
 });

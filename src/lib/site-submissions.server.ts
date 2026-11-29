@@ -3,8 +3,9 @@
 // authenticate function) so tests can inject a fake — serverBackend() is
 // never hard-coded inside the handler logic. The thin TanStack routes in
 // src/routes/api/site/ wire the real serverBackend() in.
-// See ~/workspace/forge-ai-fullstack.md §API.
-import { validateSubmission } from "./site-submissions";
+// See ~/workspace/forge-ai-fullstack.md §API and §2B.
+import type { Email, SentEmail } from "./email.server";
+import { isValidEmailAddress, validateSubmission } from "./site-submissions";
 
 /** The smallest slice of the Supabase client these handlers use, so a fake
  *  can stand in for it in tests. The real client satisfies it structurally. */
@@ -45,6 +46,99 @@ export interface SubmissionHandlerDeps {
   /** The signed-in user's id for a bearer token, or null. Only the inbox needs it. */
   authenticate?: (token: string) => Promise<string | null>;
   now?: () => Date;
+  /** Owner-notification mailer (Foundable's sendEmail in the real route).
+   *  Absent → no notification is attempted. Best-effort: a failure never
+   *  fails the visitor's submission. */
+  sendEmail?: (email: Email) => Promise<SentEmail>;
+  /** Cloudflare Turnstile secret (TURNSTILE_SECRET_KEY). Unset → the
+   *  Turnstile check is skipped entirely; honeypot + hourly cap remain. */
+  turnstileSecret?: string;
+  /** Verifies a Turnstile token against the secret. Defaults to the real
+   *  Cloudflare siteverify call; tests inject a stub. */
+  verifyTurnstile?: (token: string) => Promise<boolean>;
+  /** The Studio inbox URL for a project, used in the notification email.
+   *  Defaults to the Forge AI app's inbox page. */
+  inboxUrl?: (projectId: string) => string;
+}
+
+/** Cloudflare Turnstile server verification endpoint (design doc §2B). */
+export const TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+
+/** The Forge AI app, where the Studio inbox lives. */
+export const FORGE_APP_URL = "https://forgeai.foundable.app";
+
+/** Verify one Turnstile token with Cloudflare. Any failure — a "no" from
+ *  Cloudflare, a network error, an unreadable answer — is a failed check
+ *  (fail closed when a secret is configured). */
+export async function verifyTurnstileToken(
+  token: string,
+  secret: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  try {
+    const res = await fetchImpl(TURNSTILE_VERIFY_URL, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ secret, response: token }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const answer = (await res.json().catch(() => ({}))) as { success?: unknown };
+    return answer.success === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The owner-notification email for one stored submission. Reply-to is the
+ *  visitor (when they gave an email); the body carries the visitor's
+ *  details and a link to the Studio inbox. Pure, so tests can check the
+ *  exact words without sending anything. */
+export function buildOwnerNotificationEmail(args: {
+  projectId: string;
+  projectName: string;
+  submissionId: string;
+  type: "contact" | "booking";
+  name: string;
+  email: string | null;
+  phone: string | null;
+  message: string;
+  bookingDate: string | null;
+  bookingTime: string | null;
+  notifyEmail: string;
+  inboxUrl: (projectId: string) => string;
+}): Email {
+  const { projectName, submissionId, type } = args;
+  const kind = type === "booking" ? "booking request" : "contact message";
+  const subject = `New ${kind} on ${projectName}`;
+  const lines = [
+    `You have a new ${kind} on ${projectName}.`,
+    "",
+    `From: ${args.name}`,
+    args.email ? `Email: ${args.email}` : null,
+    args.phone ? `Phone: ${args.phone}` : null,
+    args.bookingDate ? `Booking date: ${args.bookingDate}${args.bookingTime ? ` at ${args.bookingTime}` : ""}` : null,
+    "",
+    args.message,
+    "",
+    `See it in your inbox: ${args.inboxUrl(args.projectId)}`,
+  ].filter((l): l is string => l !== null);
+  const text = lines.join("\n");
+  const esc = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const html = [
+    `<p>You have a new ${kind} on <strong>${esc(projectName)}</strong>.</p>`,
+    `<p>From: ${esc(args.name)}${args.email ? `<br>Email: ${esc(args.email)}` : ""}${args.phone ? `<br>Phone: ${esc(args.phone)}` : ""}${args.bookingDate ? `<br>Booking date: ${esc(args.bookingDate)}${args.bookingTime ? ` at ${esc(args.bookingTime)}` : ""}` : ""}</p>`,
+    `<p>${esc(args.message).replace(/\n/g, "<br>")}</p>`,
+    `<p><a href="${esc(args.inboxUrl(args.projectId))}">See it in your inbox</a></p>`,
+  ].join("\n");
+  return {
+    to: args.notifyEmail,
+    subject,
+    text,
+    html,
+    ...(args.email ? { replyTo: args.email } : {}),
+    idempotencyKey: `submission-${submissionId}`,
+  };
 }
 
 export type SubmissionStatus = "new" | "read" | "archived";
@@ -93,6 +187,12 @@ function rowToResponse(row: Record<string, unknown>): SubmissionRow {
 
 /** POST /api/site/submit — public; called by strangers on a generated site. */
 export function createSubmitHandler(deps: SubmissionHandlerDeps) {
+  const turnstileSecret = deps.turnstileSecret ?? "";
+  const verifyTurnstile =
+    deps.verifyTurnstile ?? ((token: string) => verifyTurnstileToken(token, turnstileSecret));
+  const inboxUrl =
+    deps.inboxUrl ?? ((projectId: string) => `${FORGE_APP_URL}/inbox/${projectId}`);
+
   return async function handleSubmit(request: Request): Promise<Response> {
     if (request.method !== "POST") return json(405, { error: "Use POST." });
     let input: unknown;
@@ -107,14 +207,29 @@ export function createSubmitHandler(deps: SubmissionHandlerDeps) {
     if (!checked.ok) return json(400, { error: checked.error, field: checked.field });
     const value = checked.value;
 
+    // Turnstile (design doc §2B): only when a secret is configured. A
+    // missing secret means the check is skipped entirely — honeypot +
+    // hourly cap remain the protection, and a legitimate submission is
+    // never blocked for a missing key. A configured secret with a
+    // missing or failing token is a plain 400.
+    if (turnstileSecret) {
+      if (!value.turnstileToken) {
+        return json(400, { error: "Complete the spam check and try again.", field: "turnstileToken" });
+      }
+      if (!(await verifyTurnstile(value.turnstileToken))) {
+        return json(400, { error: "The spam check could not be verified. Try again.", field: "turnstileToken" });
+      }
+    }
+
     // Unknown key → 404 with the same generic body as a validation failure:
     // never leak which site keys exist.
     const { data: project, error: projectError } = await deps.db
       .from("forge_projects")
-      .select("id")
+      .select("id, name, notify_email")
       .eq("id", value.siteKey)
       .maybeSingle();
     if (projectError || !project) return json(404, genericFailure);
+    const projectRow = project as { id: string; name?: string | null; notify_email?: string | null };
 
     const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
     const { count, error: countError } = await deps.db
@@ -151,7 +266,46 @@ export function createSubmitHandler(deps: SubmissionHandlerDeps) {
     if (insertError || !inserted) {
       return json(503, { error: "The submission could not be saved. Try again shortly." });
     }
-    return json(201, { id: (inserted as { id: string }).id, status: "new" });
+    const submissionId = (inserted as { id: string }).id;
+
+    // Owner notification (design doc §2B): best-effort, after the row is
+    // stored. No notify_email set, no mailer wired, or an invalid stored
+    // address → nothing to send. A mailer that reports not_available /
+    // refused (or throws, though sendEmail never does) is logged and the
+    // submission still answers 201 — the visitor's send must never fail
+    // because the owner's notification did.
+    const notifyEmail =
+      typeof projectRow.notify_email === "string" ? projectRow.notify_email.trim() : "";
+    if (deps.sendEmail && notifyEmail && isValidEmailAddress(notifyEmail)) {
+      try {
+        const sent = await deps.sendEmail(
+          buildOwnerNotificationEmail({
+            projectId: value.siteKey,
+            projectName:
+              typeof projectRow.name === "string" && projectRow.name.trim()
+                ? projectRow.name.trim()
+                : "your site",
+            submissionId,
+            type: value.type,
+            name: value.name,
+            email: value.email,
+            phone: value.phone,
+            message: value.message,
+            bookingDate: value.bookingDate,
+            bookingTime: value.bookingTime,
+            notifyEmail,
+            inboxUrl,
+          }),
+        );
+        if (sent.status === "not_available" || sent.status === "refused") {
+          console.warn(`Owner notification for submission ${submissionId} was ${sent.status}: ${sent.message}`);
+        }
+      } catch (e) {
+        console.warn(`Owner notification for submission ${submissionId} failed: ${e instanceof Error ? e.message : "unknown error"}`);
+      }
+    }
+
+    return json(201, { id: submissionId, status: "new" });
   };
 }
 

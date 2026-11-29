@@ -4,9 +4,10 @@
 import { describe, expect, it } from "vitest";
 import { validateSubmission } from "../lib/site-submissions";
 import {
-  createInboxHandler, createSubmitHandler,
+  buildOwnerNotificationEmail, createInboxHandler, createSubmitHandler, verifyTurnstileToken,
   type DbResult, type SubmissionQueryBuilder, type SubmissionsDb, type SubmissionTable,
 } from "../lib/site-submissions.server";
+import type { Email, SentEmail } from "../lib/email.server";
 
 // ── Fake Supabase client ────────────────────────────────────────────────
 // Implements only the chain the handlers use: from().select/insert/update()
@@ -146,8 +147,8 @@ const NOW = new Date("2026-11-28T12:00:00Z");
 const OWNER = "owner-1";
 const PROJECT = "proj-1";
 
-function seedProject(db: FakeDb, id = PROJECT, userId = OWNER) {
-  db.projects.push({ id, user_id: userId });
+function seedProject(db: FakeDb, id = PROJECT, userId = OWNER, over: Partial<Row> = {}) {
+  db.projects.push({ id, user_id: userId, name: "Northside Bike Works", ...over });
 }
 function seedSubmission(db: FakeDb, over: Partial<Row> = {}): Row {
   const row: Row = {
@@ -351,6 +352,201 @@ describe("submit handler", () => {
     const db = new FakeDb();
     const handle = createSubmitHandler({ db, now: () => NOW });
     expect((await handle(submitReq(null, "GET"))).status).toBe(405);
+  });
+});
+
+// ── Owner notification email (design doc §2B) ──────────────────────────
+
+describe("owner notification email", () => {
+  const sent: Email[] = [];
+  const queuedMailer = async (email: Email): Promise<SentEmail> => {
+    sent.push(email);
+    return { status: "queued" };
+  };
+  const fresh = () => {
+    sent.length = 0;
+    const db = new FakeDb();
+    seedProject(db, PROJECT, OWNER, { notify_email: "owner@example.com" });
+    return db;
+  };
+
+  it("emails the owner on submission: right to, subject, reply-to, body, idempotency key", async () => {
+    const db = fresh();
+    const handle = createSubmitHandler({ db, now: () => NOW, sendEmail: queuedMailer });
+    const res = await handle(submitReq(goodContact));
+    expect(res.status).toBe(201);
+    expect(sent).toHaveLength(1);
+    const email = sent[0]!;
+    expect(email.to).toBe("owner@example.com");
+    expect(email.subject).toBe("New contact message on Northside Bike Works");
+    expect(email.replyTo).toBe("ana@example.com");
+    expect(email.text).toContain("Ana Ruiz");
+    expect(email.text).toContain("ana@example.com");
+    expect(email.text).toContain("555-123-4567");
+    expect(email.text).toContain("Do you have Saturday slots?");
+    expect(email.text).toContain(`/inbox/${PROJECT}`);
+    expect(email.idempotencyKey).toBe(`submission-${db.submissions[0]!.id}`);
+  });
+
+  it("names a booking and its date and time in the email", async () => {
+    const db = fresh();
+    const handle = createSubmitHandler({ db, now: () => NOW, sendEmail: queuedMailer });
+    expect((await handle(submitReq(goodBooking))).status).toBe(201);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.subject).toBe("New booking request on Northside Bike Works");
+    expect(sent[0]!.text).toContain("2099-06-15");
+    expect(sent[0]!.text).toContain("14:30");
+  });
+
+  it("sends no email when notify_email is unset, and still returns 201", async () => {
+    sent.length = 0;
+    const db = new FakeDb();
+    seedProject(db);
+    const handle = createSubmitHandler({ db, now: () => NOW, sendEmail: queuedMailer });
+    const res = await handle(submitReq(goodContact));
+    expect(res.status).toBe(201);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("still returns 201 when the mailer reports not_available", async () => {
+    const db = fresh();
+    const unavailable = async (email: Email): Promise<SentEmail> => {
+      sent.push(email);
+      return { status: "not_available", message: "No email where this runs." };
+    };
+    const handle = createSubmitHandler({ db, now: () => NOW, sendEmail: unavailable });
+    const res = await handle(submitReq(goodContact));
+    expect(res.status).toBe(201);
+    expect(sent).toHaveLength(1);
+    expect(db.submissions).toHaveLength(1);
+  });
+
+  it("still returns 201 when the mailer throws", async () => {
+    const db = fresh();
+    const throwing = async (): Promise<SentEmail> => {
+      throw new Error("mailer exploded");
+    };
+    const handle = createSubmitHandler({ db, now: () => NOW, sendEmail: throwing });
+    const res = await handle(submitReq(goodContact));
+    expect(res.status).toBe(201);
+    expect(db.submissions).toHaveLength(1);
+  });
+
+  it("builds the notification email with a per-submission idempotency key", () => {
+    const email = buildOwnerNotificationEmail({
+      projectId: PROJECT, projectName: "Northside Bike Works", submissionId: "sub-9",
+      type: "contact", name: "Ana Ruiz", email: "ana@example.com", phone: null,
+      message: "Hello", bookingDate: null, bookingTime: null,
+      notifyEmail: "owner@example.com",
+      inboxUrl: (id) => `https://forgeai.foundable.app/inbox/${id}`,
+    });
+    expect(email.idempotencyKey).toBe("submission-sub-9");
+    expect(email.replyTo).toBe("ana@example.com");
+    expect(email.text).toContain("https://forgeai.foundable.app/inbox/proj-1");
+  });
+});
+
+// ── Turnstile spam protection (design doc §2B) ─────────────────────────
+
+describe("turnstile verification", () => {
+  const withSecret = (db: FakeDb, verify: (token: string) => Promise<boolean>) =>
+    createSubmitHandler({ db, now: () => NOW, turnstileSecret: "secret-1", verifyTurnstile: verify });
+
+  it("answers 400 when the secret is set and the token is missing", async () => {
+    const db = new FakeDb();
+    seedProject(db);
+    const handle = withSecret(db, async () => true);
+    const res = await handle(submitReq(goodContact));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ field: "turnstileToken" });
+    expect(db.submissions).toHaveLength(0);
+  });
+
+  it("answers 400 when verification fails, and stores nothing", async () => {
+    const db = new FakeDb();
+    seedProject(db);
+    const seen: string[] = [];
+    const handle = withSecret(db, async (t) => {
+      seen.push(t);
+      return false;
+    });
+    const res = await handle(submitReq({ ...goodContact, turnstileToken: "bad-token" }));
+    expect(res.status).toBe(400);
+    expect(seen).toEqual(["bad-token"]);
+    expect(db.submissions).toHaveLength(0);
+  });
+
+  it("accepts a verified token and passes it to the verifier", async () => {
+    const db = new FakeDb();
+    seedProject(db);
+    const seen: string[] = [];
+    const handle = withSecret(db, async (t) => {
+      seen.push(t);
+      return true;
+    });
+    const res = await handle(submitReq({ ...goodContact, turnstileToken: "good-token" }));
+    expect(res.status).toBe(201);
+    expect(seen).toEqual(["good-token"]);
+  });
+
+  it("skips verification entirely when the secret is unset — even with a token present", async () => {
+    const db = new FakeDb();
+    seedProject(db);
+    let calls = 0;
+    const handle = createSubmitHandler({
+      db, now: () => NOW,
+      verifyTurnstile: async () => {
+        calls++;
+        return false;
+      },
+    });
+    const res = await handle(submitReq({ ...goodContact, turnstileToken: "whatever" }));
+    expect(res.status).toBe(201);
+    expect(calls).toBe(0);
+  });
+
+  it("still enforces the honeypot with Turnstile configured and a valid token", async () => {
+    const db = new FakeDb();
+    seedProject(db);
+    const handle = withSecret(db, async () => true);
+    const res = await handle(
+      submitReq({ ...goodContact, website: "http://spam.example", turnstileToken: "good-token" }),
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ field: "website" });
+    expect(db.submissions).toHaveLength(0);
+  });
+});
+
+describe("verifyTurnstileToken", () => {
+  const fetchStub = (ok: boolean) =>
+    (async () =>
+      Response.json({ success: ok })) as unknown as typeof fetch;
+
+  it("returns true only when Cloudflare answers success", async () => {
+    expect(await verifyTurnstileToken("tok", "sec", fetchStub(true))).toBe(true);
+    expect(await verifyTurnstileToken("tok", "sec", fetchStub(false))).toBe(false);
+  });
+
+  it("returns false when the verify call throws", async () => {
+    const throwing = (async () => {
+      throw new Error("offline");
+    }) as unknown as typeof fetch;
+    expect(await verifyTurnstileToken("tok", "sec", throwing)).toBe(false);
+  });
+
+  it("posts the secret and token to the siteverify endpoint", async () => {
+    let seenUrl = "";
+    let seenBody = "";
+    const spy = (async (url: string, init: RequestInit) => {
+      seenUrl = url;
+      seenBody = String(init.body);
+      return Response.json({ success: true });
+    }) as unknown as typeof fetch;
+    expect(await verifyTurnstileToken("tok-1", "sec-1", spy)).toBe(true);
+    expect(seenUrl).toBe("https://challenges.cloudflare.com/turnstile/v0/siteverify");
+    expect(seenBody).toContain("secret=sec-1");
+    expect(seenBody).toContain("response=tok-1");
   });
 });
 

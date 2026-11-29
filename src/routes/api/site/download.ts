@@ -18,6 +18,9 @@ const respond = async (request: Request) => {
       }
       return data.user?.id ?? null;
     },
+    // Public site key only — the Turnstile secret never reaches the
+    // browser or the repo (it is read by the submit route, server-side).
+    turnstileSiteKey: process.env.TURNSTILE_SITE_KEY,
   };
   return createDownloadHandler(deps)(request);
 };

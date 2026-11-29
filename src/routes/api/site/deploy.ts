@@ -21,6 +21,9 @@ const respond = async (request: Request) => {
     // Server-side only: VERCEL_TOKEN comes from Foundable Secrets and
     // never reaches the browser or the repo.
     vercelToken: process.env.VERCEL_TOKEN,
+    // Public site key only — the Turnstile secret never reaches the
+    // browser or the repo (it is read by the submit route, server-side).
+    turnstileSiteKey: process.env.TURNSTILE_SITE_KEY,
   };
   return createDeployHandler(deps)(request);
 };

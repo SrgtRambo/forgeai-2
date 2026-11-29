@@ -19,6 +19,9 @@ export interface DownloadHandlerDeps {
    *  A photo that cannot be fetched is left out of the ZIP entirely —
    *  never a placeholder string. Defaults to a real fetch. */
   fetchPhoto?: (url: string) => Promise<Uint8Array | null>;
+  /** Public Cloudflare Turnstile site key (TURNSTILE_SITE_KEY). Absent →
+   *  the built forms carry no challenge widget. */
+  turnstileSiteKey?: string;
 }
 
 const json = (status: number, body: Record<string, unknown>) =>
@@ -59,6 +62,7 @@ export async function buildSiteFilesForPlan(
   plan: SitePlan,
   projectId: string,
   fetchPhoto: (url: string) => Promise<Uint8Array | null>,
+  options: { turnstileSiteKey?: string } = {},
 ): Promise<Record<string, string | Uint8Array | Buffer>> {
   const wanted = collectPlanImages(plan);
   const buffers = new Map<string, Uint8Array>();
@@ -79,7 +83,10 @@ export async function buildSiteFilesForPlan(
     credit: img.credit,
     _buffer: buffers.get(img.id),
   }));
-  const { files } = await buildSite(spec, buildImages, { siteKey: projectId });
+  const { files } = await buildSite(spec, buildImages, {
+    siteKey: projectId,
+    ...(options.turnstileSiteKey ? { turnstileSiteKey: options.turnstileSiteKey } : {}),
+  });
   return files;
 }
 
@@ -141,7 +148,9 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
     // Same build pipeline as the Vercel deploy (buildSiteFilesForPlan).
     let files: Record<string, string | Uint8Array | Buffer>;
     try {
-      files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto);
+      files = await buildSiteFilesForPlan(plan, projectId, fetchPhoto, {
+        turnstileSiteKey: deps.turnstileSiteKey,
+      });
     } catch {
       return json(503, { error: "The download could not be built right now. Try again shortly." });
     }

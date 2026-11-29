@@ -198,6 +198,19 @@ export function honeypotFieldHtml(id) {
   return `<div class="hp-field" aria-hidden="true"><label for="${id}-website">Leave this field blank</label><input type="text" id="${id}-website" name="website" tabindex="-1" autocomplete="off"></div>`;
 }
 
+// Cloudflare Turnstile widget for a form (design doc §2B). Rendered only
+// when a public site key is configured: the key is public by design (it
+// ships in the page), while the secret stays server-side. The hidden
+// turnstileToken field is what app.js fills from the widget's response
+// before POSTing; the Turnstile script tag ships in the page head
+// (see build.js). Without a key this returns "" and the form works
+// exactly as before — honeypot + hourly cap remain the protection.
+export function turnstileWidgetHtml(siteKey) {
+  if (!siteKey || !String(siteKey).trim()) return "";
+  const key = String(siteKey).trim().replace(/"/g, "&quot;");
+  return `<div class="cf-turnstile" data-sitekey="${key}"></div><input type="hidden" name="turnstileToken" value="">`;
+}
+
 // Values a form's data-form-type may carry — the submissions API only
 // accepts these two.
 export const FORM_TYPES = ["contact", "booking"];

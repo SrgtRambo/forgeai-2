@@ -5,7 +5,7 @@
 // localStorage and the success message is honest about that
 // (see cta-targets.js).
 
-import { honeypotFieldHtml, resolveSuccessMessage } from "../cta-targets.js";
+import { honeypotFieldHtml, resolveSuccessMessage, turnstileWidgetHtml } from "../cta-targets.js";
 
 const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
 const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
@@ -37,6 +37,7 @@ export const variants = {
               <form id="${id}-form" data-form-type="contact"${ctx.siteKey ? ` data-site-key="${esc(ctx.siteKey)}"` : ""} novalidate>
                 ${renderFields(form.fields, id)}
                 ${honeypotFieldHtml(id)}
+                ${turnstileWidgetHtml(ctx.turnstileSiteKey)}
                 <button type="submit" class="btn">${esc(form.submitLabel || "Send message")}</button>
                 <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
               </form>
@@ -81,6 +82,7 @@ export const variants = {
             <form id="${id}-form" data-form-type="contact"${ctx.siteKey ? ` data-site-key="${esc(ctx.siteKey)}"` : ""} novalidate>
               ${renderFields(form.fields, id)}
               ${honeypotFieldHtml(id)}
+                ${turnstileWidgetHtml(ctx.turnstileSiteKey)}
               <button type="submit" class="btn">${esc(form.submitLabel || "Send message")}</button>
               <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
             </form>

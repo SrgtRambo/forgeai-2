@@ -135,6 +135,13 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
     `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>`,
     `<link rel="stylesheet" href="css/site.css">`,
     fxEnabled(spec) ? `<link rel="stylesheet" href="css/fx.css">` : "",
+    // Turnstile challenge script, only when a public site key is
+    // configured and the forms deliver (a site key exists): it renders
+    // the .cf-turnstile widget in each form. The secret never leaves
+    // the server (see the submit route).
+    siteCtx.turnstileSiteKey && siteCtx.siteKey
+      ? `<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`
+      : "",
     spec.meta.businessName && baseUrl
       ? `<link rel="canonical" href="${esc(baseUrl)}/${slug}.html">`
       : "",
@@ -179,6 +186,10 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
         // Submissions wiring: the forms read this for data-site-key and
         // for choosing the delivered (vs honest local-only) success copy.
         siteKey: siteCtx.siteKey || "",
+        // Turnstile: the public site key renders the widget in the forms
+        // (see turnstileWidgetHtml) — only when the forms actually deliver
+        // (a site key exists). A local-only form never shows a challenge.
+        turnstileSiteKey: siteCtx.siteKey ? siteCtx.turnstileSiteKey || "" : "",
       };
       const rendered = variant.render(ctx);
       if (!rendered) return "";
@@ -215,7 +226,7 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
   // Submissions config: only when the site has a key — the inline script
   // runs before the deferred app.js, so the handler can read it.
   const forgeSiteScript = siteCtx.siteKey
-    ? `<script>window.FORGE_SITE = ${JSON.stringify({ siteKey: siteCtx.siteKey, submitUrl: siteCtx.submitUrl }).replace(/</g, "\\u003c")};</script>`
+    ? `<script>window.FORGE_SITE = ${JSON.stringify({ siteKey: siteCtx.siteKey, submitUrl: siteCtx.submitUrl, ...(siteCtx.turnstileSiteKey ? { turnstileSiteKey: siteCtx.turnstileSiteKey } : {}) }).replace(/</g, "\\u003c")};</script>`
     : "";
   const scripts = (forgeSiteScript ? forgeSiteScript + "\n" : "") + (fxEnabled(spec)
     ? `<script>window.FORGE_EFFECTS = ${JSON.stringify({ smooth: true, skew: spec.design.motion === "expressive" })};</script>\n<script defer src="js/vendor/gsap.min.js"></script>\n<script defer src="js/vendor/ScrollTrigger.min.js"></script>\n<script defer src="js/vendor/lenis.min.js"></script>\n<script defer src="js/fx.js"></script>\n<script defer src="js/app.js"></script>`
@@ -709,6 +720,10 @@ function buildJs(spec) {
       website: fields.website !== undefined && fields.website !== null ? String(fields.website) : ''
     };
     if (phone) payload.phone = phone;
+    // Turnstile: the hidden turnstileToken field carries the widget's
+    // response; without a configured widget the field is absent and
+    // the server skips the check (honeypot + hourly cap remain).
+    if (fields.turnstileToken) payload.turnstileToken = String(fields.turnstileToken);
     if (formType === 'booking') {
       var bookingDate = forgeFieldValue(fields, ['bookingDate', 'date']);
       var bookingTime = forgeFieldValue(fields, ['bookingTime', 'time']);
@@ -761,6 +776,18 @@ function buildJs(spec) {
         return;
       }
       const formType = form.getAttribute('data-form-type') || 'contact';
+      // Turnstile: when the site configured a challenge, fill the hidden
+      // token field from the widget's response just before sending, so
+      // the server can verify it. Without a configured widget this is
+      // a no-op and no token is sent.
+      if (forgeSite && forgeSite.turnstileSiteKey && window.turnstile) {
+        try {
+          var tsToken = window.turnstile.getResponse() || '';
+          var tsField = form.querySelector('input[name="turnstileToken"]');
+          if (tsField) tsField.value = tsToken;
+          data.turnstileToken = tsToken;
+        } catch (e) {}
+      }
       // The rendered success element carries the spec's copy, which for
       // local-only builds is the honest "saved on this device" text. A
       // real 201 means the submission WAS delivered, so the confirmation
@@ -796,6 +823,11 @@ function buildJs(spec) {
         if (response.status === 201) {
           if (successEl) { successEl.hidden = false; successEl.textContent = deliveredMessage; }
           form.reset();
+          // A used Turnstile token cannot be reused: reset the widget so
+          // a second submission gets a fresh challenge response.
+          if (forgeSite && forgeSite.turnstileSiteKey && window.turnstile) {
+            try { window.turnstile.reset(); } catch (e) {}
+          }
         } else {
           sendFailed();
         }
@@ -1167,11 +1199,13 @@ function checkForbiddenOutput(files) {
 }
 
 /** Build all site files from a spec.
- * options: { baseUrl, qaStatus, imageContents, siteKey, submitUrl }.
+ * options: { baseUrl, qaStatus, imageContents, siteKey, submitUrl, turnstileSiteKey }.
  * siteKey (options, else spec.meta.siteKey) wires the forms to the
  * Forge AI submissions API: the build emits window.FORGE_SITE and the
  * forms POST to submitUrl (default DEFAULT_SUBMIT_URL). With no key
- * the forms keep their honest local-only behaviour. */
+ * the forms keep their honest local-only behaviour. turnstileSiteKey
+ * (the public Cloudflare Turnstile site key) renders the challenge
+ * widget in the forms; without it the forms work exactly as before. */
 export async function buildSite(spec, images = [], options = {}) {
   const { baseUrl = "" } = options;
   const files = {};
@@ -1184,11 +1218,13 @@ export async function buildSite(spec, images = [], options = {}) {
   // forms stay local-only. The submit URL defaults to Forge AI's API.
   const siteKey = String(options.siteKey || spec.meta?.siteKey || "").trim();
   const submitUrl = options.submitUrl || DEFAULT_SUBMIT_URL;
+  const turnstileSiteKey = String(options.turnstileSiteKey || "").trim();
   const siteCtx = {
     contact: collectContact(spec),
     formEndpoint: spec.meta?.formEndpoint || "",
     siteKey,
     submitUrl,
+    turnstileSiteKey,
   };
 
   // Collect used section type/variant pairs for CSS deduplication.

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { InboxList } from "@/components/studio/inbox";
-import { getProject, getProjectDeployState, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
+import { getProject, getProjectDeployState, getProjectNotifyState, listInbox, markSubmissionRead, type InboxSubmission } from "@/lib/api";
 
 export const Route = createFileRoute("/_authenticated/inbox/$projectId")({
   head: () => ({
@@ -25,6 +25,8 @@ function InboxRoute() {
 export function InboxPage({ projectId }: { projectId: string }) {
   const [projectName, setProjectName] = useState<string | null>(null);
   const [liveUrl, setLiveUrl] = useState<string | null>(null);
+  const [notifyEmail, setNotifyEmail] = useState<string | null>(null);
+  const [notifyLoaded, setNotifyLoaded] = useState(false);
   const [submissions, setSubmissions] = useState<InboxSubmission[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [markError, setMarkError] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export function InboxPage({ projectId }: { projectId: string }) {
         // getProject goes through the browser client (RLS): a project that
         // is not yours comes back null, which is the friendly not-owner
         // error below — never a crash, and never another owner's name.
-        const [project, inbox, deployState] = await Promise.all([getProject(projectId), listInbox(projectId), getProjectDeployState(projectId)]);
+        const [project, inbox, deployState, notifyState] = await Promise.all([getProject(projectId), listInbox(projectId), getProjectDeployState(projectId), getProjectNotifyState(projectId)]);
         if (cancelled) return;
         if (!project) {
           setError("This project could not be found, or it belongs to someone else.");
@@ -44,6 +46,8 @@ export function InboxPage({ projectId }: { projectId: string }) {
         }
         setProjectName(project.name);
         setLiveUrl(deployState.liveUrl);
+        setNotifyEmail(notifyState.notifyEmail);
+        setNotifyLoaded(true);
         setSubmissions(inbox);
       } catch (e) {
         if (cancelled) return;
@@ -75,6 +79,13 @@ export function InboxPage({ projectId }: { projectId: string }) {
         <p className="mt-2 text-sm">
           Live site:{" "}
           <a href={liveUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-4">{liveUrl}</a>
+        </p>
+      )}
+      {notifyLoaded && (
+        <p className="mt-2 text-sm text-muted-foreground" role="status">
+          {notifyEmail
+            ? `Email notifications on — new submissions are emailed to ${notifyEmail}.`
+            : "Email notifications off — add a notification email in the website builder to get emailed about new submissions."}
         </p>
       )}
 

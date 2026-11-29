@@ -4,12 +4,21 @@ import type { SubmissionsDb } from "../../../lib/site-submissions.server";
 const respond = async (request: Request) => {
   const { createSubmitHandler } = await import("../../../lib/site-submissions.server");
   const { serverBackend } = await import("../../../lib/backend.server");
+  const { sendEmail } = await import("../../../lib/email.server");
   // The real client satisfies SubmissionsDb structurally (verified: the
   // direct assignment typechecks), but checking it inline blows TS's
   // instantiation-depth budget on Supabase's recursive generics, so the
   // boundary cast keeps typecheck stable. The fake in the tests proves the
   // shape the handlers actually use.
-  return createSubmitHandler({ db: serverBackend() as unknown as SubmissionsDb })(request);
+  // Owner notification (design doc §2B) uses Foundable's own mailer —
+  // never Resend — and is best-effort inside the handler: a failed
+  // email never fails the visitor's submission. TURNSTILE_SECRET_KEY
+  // is optional: unset means the Turnstile check is skipped entirely.
+  return createSubmitHandler({
+    db: serverBackend() as unknown as SubmissionsDb,
+    sendEmail,
+    turnstileSecret: process.env.TURNSTILE_SECRET_KEY,
+  })(request);
 };
 
 export const Route = createFileRoute("/api/site/submit")({

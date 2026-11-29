@@ -88,11 +88,12 @@ const projectRow = (overrides: Partial<Row> = {}): Row => ({
 const authenticate = async (token: string): Promise<string | null> =>
   token === "token-1" ? "user-1" : token === "token-2" ? "user-2" : null;
 
-const handlerWith = (projects: Row[], fetchPhoto?: (url: string) => Promise<Uint8Array | null>) =>
+const handlerWith = (projects: Row[], fetchPhoto?: (url: string) => Promise<Uint8Array | null>, extra: Record<string, unknown> = {}) =>
   createDownloadHandler({
     db: new FakeDb(projects),
     authenticate,
     fetchPhoto: fetchPhoto ?? (async () => FAKE_JPEG),
+    ...extra,
   });
 
 const get = (handler: (r: Request) => Promise<Response>, projectId: string, token?: string) =>
@@ -187,5 +188,26 @@ describe("GET /api/site/download", () => {
     expect(siteJson.images).toEqual([]);
     const index = await zip.file("index.html")!.async("string");
     expect(index).not.toContain("assets/images/");
+  });
+
+  it("renders the Turnstile widget in the ZIP only when TURNSTILE_SITE_KEY is configured", async () => {
+    const withKey = await get(
+      handlerWith([projectRow()], undefined, { turnstileSiteKey: "0x4AAAAAAAtest-key" }),
+      "proj-1",
+      "token-1",
+    );
+    expect(withKey.status).toBe(200);
+    const zipWith = await JSZip.loadAsync(await withKey.arrayBuffer());
+    const indexWith = await zipWith.file("index.html")!.async("string");
+    expect(indexWith).toContain("cf-turnstile");
+    expect(indexWith).toContain('data-sitekey="0x4AAAAAAAtest-key"');
+    expect(indexWith).toContain("challenges.cloudflare.com/turnstile");
+
+    const withoutKey = await get(handlerWith([projectRow()]), "proj-1", "token-1");
+    expect(withoutKey.status).toBe(200);
+    const zipWithout = await JSZip.loadAsync(await withoutKey.arrayBuffer());
+    const indexWithout = await zipWithout.file("index.html")!.async("string");
+    expect(indexWithout).not.toContain("cf-turnstile");
+    expect(indexWithout).not.toContain("challenges.cloudflare.com/turnstile");
   });
 });

@@ -15,7 +15,8 @@ import { SitePreview } from "@/components/site-preview";
 import { ProfilePrefill, prefillWebsite } from "@/components/studio/profile-prefill";
 import { savePreviewDraft } from "@/lib/preview-draft";
 import { backend } from "@/lib/backend";
-import { approveProject, deployProject, downloadProjectZip, getProjectDeployState, saveProject, updateProjectDraft } from "@/lib/api";
+import { approveProject, deployProject, downloadProjectZip, getProjectDeployState, getProjectNotifyState, saveProject, updateProjectDraft, updateProjectNotifyEmail } from "@/lib/api";
+import { isValidEmailAddress } from "@/lib/site-submissions";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import {
   COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, findClarifications, requestToMessage, sampleWebsiteRequest, type Clarification, type WebsiteRequest,
@@ -81,12 +82,21 @@ export function WebsiteBuilder(props: {
   const [deployStateLoaded, setDeployStateLoaded] = useState(false);
   const [approving, setApproving] = useState(false);
   const [deploying, setDeploying] = useState(false);
+  // Owner email notification (design doc §2B): the address the submit
+  // route mails on each new submission. Loaded with the saved project;
+  // blank means notifications are off.
+  const [notifyEmail, setNotifyEmail] = useState("");
+  const [notifyEmailSaved, setNotifyEmailSaved] = useState<string | null>(null);
+  const [notifyEmailError, setNotifyEmailError] = useState<string | null>(null);
+  const [savingNotifyEmail, setSavingNotifyEmail] = useState(false);
 
   useEffect(() => {
     if (!savedId) {
       setApproved(false);
       setLiveUrl(null);
       setDeployStateLoaded(true);
+      setNotifyEmail("");
+      setNotifyEmailSaved(null);
       return;
     }
     let cancelled = false;
@@ -101,6 +111,15 @@ export function WebsiteBuilder(props: {
       .catch(() => {
         if (cancelled) return;
         setDeployStateLoaded(true);
+      });
+    getProjectNotifyState(savedId)
+      .then((s) => {
+        if (cancelled) return;
+        setNotifyEmail(s.notifyEmail ?? "");
+        setNotifyEmailSaved(s.notifyEmail ?? null);
+      })
+      .catch(() => {
+        if (cancelled) return;
       });
     return () => {
       cancelled = true;
@@ -351,6 +370,29 @@ export function WebsiteBuilder(props: {
     }
   };
 
+  // Owner email notification (design doc §2B): save the address the
+  // submit route mails on each new submission. Blank clears it (off).
+  const saveNotifyEmail = async () => {
+    if (!savedId) return;
+    const trimmed = notifyEmail.trim();
+    if (trimmed && !isValidEmailAddress(trimmed)) {
+      setNotifyEmailError("Add a valid email address, or leave it blank to turn notifications off.");
+      return;
+    }
+    setNotifyEmailError(null);
+    setSavingNotifyEmail(true);
+    try {
+      await updateProjectNotifyEmail(savedId, trimmed || null);
+      setNotifyEmail(trimmed);
+      setNotifyEmailSaved(trimmed || null);
+      toast.success(trimmed ? "Notification email saved — new submissions will be emailed to you." : "Email notifications turned off.");
+    } catch (e) {
+      setNotifyEmailError("Could not save that email: " + (e instanceof Error ? e.message : "try again"));
+    } finally {
+      setSavingNotifyEmail(false);
+    }
+  };
+
   async function save() {
     if (!plan) return;
     setSaving(true);
@@ -481,6 +523,41 @@ export function WebsiteBuilder(props: {
               <a href={liveUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-4">{liveUrl}</a>
             </p>
             <p className="mt-1 text-xs text-muted-foreground">Forms on the live site send to your Forge AI inbox. Approve a new draft and deploy again to update it.</p>
+          </div>
+        )}
+
+        {savedId && (
+          <div className="mt-6 rounded-xl border border-border bg-card/60 p-4">
+            <h3 className="text-sm font-semibold">Form notifications</h3>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Get an email each time a visitor submits the contact or booking form on this site. The email
+              replies to the visitor and links to your inbox. Leave it blank to turn notifications off.
+            </p>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-start">
+              <div className="flex-1">
+                <Label htmlFor="notify-email" className="sr-only">Notification email</Label>
+                <Input
+                  id="notify-email"
+                  type="email"
+                  placeholder="you@example.com"
+                  value={notifyEmail}
+                  onChange={(e) => { setNotifyEmail(e.target.value); setNotifyEmailError(null); }}
+                  aria-label="Notification email"
+                />
+                {notifyEmailError && (
+                  <p className="mt-1 text-xs text-destructive" role="alert">{notifyEmailError}</p>
+                )}
+                {!notifyEmailError && notifyEmailSaved && (
+                  <p className="mt-1 text-xs text-muted-foreground" role="status">Notifications on — new submissions are emailed to {notifyEmailSaved}.</p>
+                )}
+                {!notifyEmailError && !notifyEmailSaved && (
+                  <p className="mt-1 text-xs text-muted-foreground">Notifications off.</p>
+                )}
+              </div>
+              <Button variant="outline" size="sm" onClick={() => void saveNotifyEmail()} disabled={savingNotifyEmail || notifyEmail.trim() === (notifyEmailSaved ?? "")}>
+                {savingNotifyEmail ? "Saving…" : "Save email"}
+              </Button>
+            </div>
           </div>
         )}
 
