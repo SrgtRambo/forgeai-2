@@ -71,6 +71,20 @@
       "when": 1795980081710,
       "tag": "0009_approve_exact_northside_project_row",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795991807511,
+      "tag": "0010_apply_analytics_migration_verbatim",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795991857562,
+      "tag": "0011_apply_calendar_cache_migration_verbatim",
+      "breakpoints": true
     }
   ]
 }
