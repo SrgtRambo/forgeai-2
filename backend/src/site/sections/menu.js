@@ -85,7 +85,7 @@ export const variants = {
       .menu-list { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:calc(var(--space-unit) * 1.5); }
       .menu-item { background:var(--bg); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 1); }
       .item-name { font-family:var(--font-display); font-size:clamp(1.1rem,1.25vw + 0.4rem,1.25rem); color:var(--ink); }
-      .item-price { font-family:var(--font-display); font-weight:700; color:var(--brand); }
+      .item-price { font-family:var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-variant-numeric:tabular-nums; font-weight:700; color:var(--brand); }
       .menu-item p { font-family:var(--font-body); margin:calc(var(--space-unit) * 0.5) 0 0; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); line-height:1.5; color:var(--muted); }
     `,
   },
@@ -137,7 +137,7 @@ export const variants = {
       @media (min-width:768px) { .showcase-panel { grid-template-columns:1.1fr 1fr; } }
       .showcase-image img { width:100%; height:100%; max-height:440px; object-fit:cover; border-radius:var(--radius); display:block; }
       .showcase-info h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.5); font-size:clamp(1.5rem,2vw + 0.75rem,2.25rem); color:var(--ink); }
-      .showcase-price { font-family:var(--font-display); font-weight:700; font-size:clamp(1.5rem,2.5vw + 0.5rem,2rem); color:var(--brand); margin:0 0 calc(var(--space-unit) * 1); }
+      .showcase-price { font-family:var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-variant-numeric:tabular-nums; font-weight:700; font-size:clamp(1.5rem,2.5vw + 0.5rem,2rem); color:var(--brand); margin:0 0 calc(var(--space-unit) * 1); }
       .showcase-info p { font-family:var(--font-body); font-size:clamp(1rem,1.25vw + 0.5rem,1.2rem); line-height:1.6; color:var(--ink); margin:0; }
     `,
   },

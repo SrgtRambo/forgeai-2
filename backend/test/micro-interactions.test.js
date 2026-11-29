@@ -2,7 +2,7 @@
 // reel) ship in every generated site — shared CSS/JS in the template,
 // wired into the components that use them, dormant where no component
 // exists yet. Values are the reel's, except the carousel spring
-// stiffness/damping, which were not legible in the reel (chosen: 300/30).
+// stiffness/damping, which follow the Cudic touch spring (320/32).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
@@ -77,10 +77,11 @@ test("micro-interactions: shared CSS block ships in every site.css", async () =>
   const css = files["css/site.css"];
   // 5. Accordion: interpolate-size on :root.
   assert.ok(css.includes("interpolate-size: numeric-only"), "interpolate-size on :root");
-  // 1. Modal entrance: scale from 0.97, 250ms, reel easing.
+  // 1. Modal entrance: springs from 22 px below, 380 ms, touch spring (Cudic).
   assert.ok(css.includes("@keyframes fx-modal-in"), "modal keyframes");
   assert.ok(css.includes("scale(0.97)"), "modal starts at 0.97");
-  assert.ok(css.includes("250ms cubic-bezier(0.32, 0.72, 0, 1)"), "modal timing/easing");
+  assert.ok(css.includes("translateY(22px) scale(0.97)"), "modal rises from 22 px below");
+  assert.ok(css.includes("380ms var(--spring-touch)"), "modal timing/easing");
   // 2. Button press: :active scale 0.97, 150ms ease-out.
   assert.ok(css.includes(".btn:active { transform: scale(0.97); }"), "button press");
   assert.ok(css.includes("transform 0.15s ease-out"), "button press timing");
@@ -88,12 +89,12 @@ test("micro-interactions: shared CSS block ships in every site.css", async () =>
   assert.ok(css.includes("@keyframes fx-shake"), "shake keyframes");
   assert.ok(css.includes("input.error, select.error, textarea.error"), "error selector");
   assert.ok(css.includes("animation: fx-shake 350ms ease"), "shake timing");
-  // 4. Directional step slides, 350ms, reel easing.
+  // 4. Directional step slides, 350ms, touch spring.
   assert.ok(css.includes("@keyframes fx-step-enter-next"), "step enter next");
   assert.ok(css.includes("@keyframes fx-step-enter-back"), "step enter back");
   assert.ok(css.includes("@keyframes fx-step-exit-next"), "step exit next");
   assert.ok(css.includes("@keyframes fx-step-exit-back"), "step exit back");
-  assert.ok(css.includes("350ms cubic-bezier(0.77, 0, 0.175, 1)"), "step timing/easing");
+  assert.ok(css.includes("350ms var(--spring-touch)"), "step timing/easing");
   // 6. Toasts/drawers: left:0 + transform only, hidden slides off 100vw.
   assert.ok(css.includes(".fx-toast { position: fixed; left: 0;"), "toast positioned left:0");
   assert.ok(css.includes("transform: translateX(100vw)"), "toast/drawer hidden state");
@@ -146,7 +147,7 @@ test("micro-interactions: carousel uses a velocity spring + rubber-banding, no f
   const fxCss = files["css/fx.css"];
   // 9. Velocity spring replaces the fixed 0.5s ease.
   assert.ok(fxJs.includes("springTo"), "spring driver");
-  assert.ok(fxJs.includes("-300 * (pos - target) - 30 * vel"), "spring stiffness 300 / damping 30");
+  assert.ok(fxJs.includes("-320 * (pos - target) - 32 * vel"), "spring stiffness 320 / damping 32 (Cudic touch spring)");
   assert.ok(!fxCss.includes("transition: transform 0.5s ease"), "fixed carousel transition removed");
   // 10. Rubber-banding: drag past an end moves at 35% and springs back.
   assert.ok(fxJs.includes("pointerdown"), "drag starts on pointerdown");

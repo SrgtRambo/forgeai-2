@@ -48,6 +48,13 @@ describe("generation quality gate", () => {
       expect(auditBuiltFiles(files)).toEqual([]);
       expect(combined.score).toBeGreaterThanOrEqual(brief.minimum);
       expect(failedIds(combined)).toEqual([]);
+      // Motion ships in the built site, not degraded to none: the kit
+      // files are in the file set and the CSS carries the Cudic springs.
+      expect(files["js/fx.js"]).toBeTruthy();
+      expect(String(files["js/fx.js"])).toContain("-320 * (pos - target) - 32 * vel");
+      expect(files["js/vendor/gsap.min.js"]).toBeTruthy();
+      expect(String(files["css/site.css"])).toContain("--spring-touch: cubic-bezier(0.22, 1.36, 0.36, 1)");
+      expect(String(files["css/site.css"])).toContain(".micro-label");
       // Per-brief scores, for the gate report (and the commit message).
       console.log(`[quality-gate] ${brief.id}: draft ${draft.score}, built ${combined.score} (min ${brief.minimum})`);
     });

@@ -7,6 +7,9 @@
 // Follows the same shape as src/lib/site-submissions.server.ts.
 import JSZip from "jszip";
 import { buildFxJs, buildSite, type BuildImage } from "../../backend/src/site/build.js";
+// Bundle the effects-kit text into the server (?raw) so production ZIPs
+// and deploys ship motion instead of degrading to none.
+import "./fx-kit-assets.server";
 import { cleanPlan, type SitePlan } from "./site-plan";
 import { collectPlanImages, planToSpec } from "./plan-to-spec";
 import { readStripeKey } from "./site-customer.server";
@@ -101,14 +104,14 @@ export async function buildSiteFilesForPlan(
 
 /**
  * The spec the renderer can actually build here. The effects kit
- * (fx-kit.js + vendored GSAP/Lenis) is read from disk by the renderer
- * at module load; under the bundled server runtime those files are not
- * next to the bundle, so the kit is absent — and a motion build would
- * then reference JS files the ZIP does not contain (verified: the HTML
- * keeps its <script src> tags while js/fx.js and the vendor files are
- * missing). When the kit did not load, motion degrades to none so the
- * ZIP stays self-consistent; where the kit is present (local dev and
- * tests, which run from the source tree) motion ships as converted.
+ * (fx-kit.js + vendored GSAP/Lenis) is bundled into the server via
+ * ?raw imports (fx-kit-assets.server.ts), so it is present in the
+ * bundled runtime too — motion ships in production ZIPs and deploys.
+ * This stays as the safety net: if the kit text ever did not load, a
+ * motion build would reference JS files the ZIP does not contain
+ * (verified: the HTML keeps its <script src> tags while js/fx.js and
+ * the vendor files are missing), so motion degrades to none and the
+ * ZIP stays self-consistent.
  */
 export function specForAvailableKit(
   spec: Record<string, unknown>,

@@ -8,9 +8,12 @@ import * as path from "node:path";
 import { variants as testimonialsVariants } from "../src/site/sections/testimonials.js";
 import { variants as processVariants } from "../src/site/sections/process.js";
 import { variants as navVariants } from "../src/site/sections/nav.js";
+import { variants as statsVariants } from "../src/site/sections/stats.js";
+import { variants as menuVariants } from "../src/site/sections/menu.js";
+import { variants as pricingVariants } from "../src/site/sections/pricing.js";
 import { isValidSection, sectionVariants } from "../src/site/catalog.js";
 import { buildSpecFromAnalysis } from "../src/site/build-spec-from-analysis.js";
-import { buildSite, buildFxCss, buildFxJs, fxEnabled } from "../src/site/build.js";
+import { buildSite, buildFxCss, buildFxJs, fxEnabled, setFxKitAssets } from "../src/site/build.js";
 
 const FIXTURE_DIR = path.join(process.cwd(), "test", "fixtures");
 
@@ -228,4 +231,49 @@ test("build-spec-from-analysis: carousel variant only when the analysis asks for
   const spec2 = buildSpecFromAnalysis(without);
   const t2 = spec2.pages[0].sections.find((s) => s.type === "testimonials");
   assert.equal(t2.variant, "cards");
+});
+
+test("setFxKitAssets: injected kit text overrides the disk read, empty never overrides", () => {
+  const original = buildFxJs({ design: { motion: "expressive" } });
+  assert.ok(original.length > 1000, "disk kit is present to start from");
+  setFxKitAssets({ js: "/* injected kit */" });
+  assert.equal(buildFxJs({ design: { motion: "expressive" } }), "/* injected kit */");
+  setFxKitAssets({ js: "" });
+  assert.equal(buildFxJs({ design: { motion: "expressive" } }), "/* injected kit */");
+  setFxKitAssets({ js: original });
+  assert.equal(buildFxJs({ design: { motion: "expressive" } }), original);
+});
+
+test("buildSite: Cudic springs and mono micro-labels in the built CSS", async () => {
+  const spec = fixtureSpec();
+  spec.design.motion = "subtle";
+  const { files } = await buildSite(spec, spec.images, { baseUrl: "https://example.com" });
+  const css = files["css/site.css"];
+  // Spring tokens (approximations of the 320/32 touch and 170/18 follow springs).
+  assert.ok(css.includes("--spring-touch: cubic-bezier(0.22, 1.36, 0.36, 1)"));
+  assert.ok(css.includes("--spring-follow: cubic-bezier(0.34, 1.3, 0.4, 1)"));
+  // The existing fade, retuned: reveals from 12 px at 400 ms on the touch
+  // spring, with no depth for ordinary content.
+  assert.ok(css.includes("translateY(12px)"));
+  assert.ok(css.includes("400ms var(--spring-touch)"));
+  assert.ok(!css.includes("rotateX(5deg)"), "reveal no longer tilts in 3D");
+  // Mono micro-label utilities.
+  assert.ok(css.includes(".micro-label"));
+  assert.ok(css.includes("letter-spacing: 0.12em"));
+  assert.ok(css.includes(".micro-figure"));
+  // The kit's carousel runs the true 320/32 spring integrator.
+  assert.ok(files["js/fx.js"].includes("-320 * (pos - target) - 32 * vel"));
+});
+
+test("sections: figures are mono — stats, menu prices, pricing", () => {
+  // Stat figures in mono with tabular numbers; labels are mono micro-labels.
+  for (const name of ["row", "band"]) {
+    assert.ok(statsVariants[name].css.includes(".stat-value { font-family:var(--font-mono,"));
+    assert.ok(statsVariants[name].css.includes("font-variant-numeric:tabular-nums"));
+    assert.ok(statsVariants[name].css.includes(".stat-label { font-family:var(--font-mono,"));
+    assert.ok(statsVariants[name].css.includes("letter-spacing:0.12em"));
+  }
+  assert.ok(menuVariants["two-column-list"].css.includes(".item-price { font-family:var(--font-mono,"));
+  assert.ok(menuVariants.showcase.css.includes(".showcase-price { font-family:var(--font-mono,"));
+  assert.ok(pricingVariants["three-tier"].css.includes("font-variant-numeric:tabular-nums"));
 });

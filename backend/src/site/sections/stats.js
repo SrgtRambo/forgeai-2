@@ -56,8 +56,8 @@ export const variants = {
       .stats h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 2); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); text-align:center; }
       .stats-row { display:flex; flex-wrap:wrap; justify-content:center; gap:calc(var(--space-unit) * 1.5); }
       .stat-item { text-align:center; min-width:120px; }
-      .stat-value { font-family:var(--font-display); font-weight:700; font-size:clamp(1.75rem,3vw + 0.5rem,2.5rem); color:var(--brand); }
-      .stat-label { font-family:var(--font-body); margin-top:calc(var(--space-unit) * 0.5); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); color:var(--muted); }
+      .stat-value { font-family:var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-variant-numeric:tabular-nums; font-weight:700; font-size:clamp(1.75rem,3vw + 0.5rem,2.5rem); color:var(--brand); }
+      .stat-label { font-family:var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); margin-top:calc(var(--space-unit) * 0.5); font-size:11px; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted); }
     `,
   },
   band: {
@@ -91,8 +91,8 @@ export const variants = {
       .stats.band h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 2); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:#ffffff; text-align:center; }
       .stats-band { display:flex; flex-wrap:wrap; justify-content:center; gap:calc(var(--space-unit) * 1.5); }
       .stat-item { text-align:center; min-width:120px; }
-      .stat-value { font-family:var(--font-display); font-weight:700; font-size:clamp(1.75rem,3vw + 0.5rem,2.5rem); color:#ffffff; }
-      .stat-label { font-family:var(--font-body); margin-top:calc(var(--space-unit) * 0.5); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); color:rgba(255,255,255,0.85); }
+      .stat-value { font-family:var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-variant-numeric:tabular-nums; font-weight:700; font-size:clamp(1.75rem,3vw + 0.5rem,2.5rem); color:#ffffff; }
+      .stat-label { font-family:var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); margin-top:calc(var(--space-unit) * 0.5); font-size:11px; letter-spacing:0.12em; text-transform:uppercase; color:rgba(255,255,255,0.85); }
     `,
   },
 };

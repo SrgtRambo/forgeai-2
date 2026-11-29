@@ -3,6 +3,7 @@
 // rendered site. No live database, no network.
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
+import { buildFxJs } from "../../backend/src/site/build.js";
 import { createDownloadHandler, specForAvailableKit } from "../lib/site-download.server";
 import type {
   DbResult,
@@ -163,6 +164,19 @@ describe("specForAvailableKit — effects kit missing in the bundled runtime", (
   it("leaves a motionless spec alone", () => {
     const none = { design: { motion: "none" } };
     expect(specForAvailableKit(none, "")).toBe(none);
+  });
+});
+
+describe("fx-kit assets bundled (?raw) — motion ships in production", () => {
+  it("buildFxJs returns the kit text in the bundled server", () => {
+    const js = buildFxJs({ design: { motion: "subtle" } });
+    expect(js).toContain("ForgeEffects");
+    // The carousel runs the true Cudic touch spring (320/32).
+    expect(js).toContain("-320 * (pos - target) - 32 * vel");
+  });
+  it("specForAvailableKit keeps motion when the bundled kit is present", () => {
+    const subtle = { design: { motion: "subtle" } };
+    expect(specForAvailableKit(subtle, buildFxJs(subtle))).toBe(subtle);
   });
 });
 

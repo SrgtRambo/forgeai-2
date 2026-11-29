@@ -154,9 +154,8 @@
   /*    Motion (hacks 9 + 10): no fixed-duration ease. Pointer drag   */
   /*    moves the track directly; past either end the drag moves at    */
   /*    35% (diminishing) and release springs back. On release the    */
-  /*    track settles on a velocity spring (stiffness 300, damping    */
-  /*    30, mass 1 — chosen for a snappy settle, NOT the reel's       */
-  /*    values, which were not legible), starting with the flick's    */
+  /*    track settles on a velocity spring — the Cudic touch spring   */
+  /*    (stiffness 320, damping 32, mass 1), starting with the flick's */
   /*    velocity. Buttons/dots/autoplay spring the same way. Drag     */
   /*    never wraps: at an end it springs back to that end slide.     */
   /*    Reduced motion: no drag, no spring — jumps are instant.       */
@@ -186,7 +185,7 @@
       function springStep(now) {
         var dt = Math.min((now - (lastTick || now)) / 1000, 0.05);
         lastTick = now;
-        var accel = -300 * (pos - target) - 30 * vel;
+        var accel = -320 * (pos - target) - 32 * vel;
         vel += accel * dt;
         pos += vel * dt;
         if (Math.abs(pos - target) < 0.5 && Math.abs(vel) < 5) {

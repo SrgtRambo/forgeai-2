@@ -30,6 +30,12 @@ export interface BuiltSite {
 export function fxEnabled(spec: unknown): boolean;
 export function buildFxCss(spec: unknown): string;
 export function buildFxJs(spec: unknown): string;
+/** Override the kit assets read from disk (see build.js). Empty strings never override. */
+export function setFxKitAssets(assets: {
+  css?: string;
+  js?: string;
+  vendor?: Record<string, string>;
+}): void;
 export function dedupeIds(html: string): string;
 export function buildSite(
   spec: Record<string, unknown>,

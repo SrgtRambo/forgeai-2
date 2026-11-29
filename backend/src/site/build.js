@@ -23,17 +23,37 @@ import {
 // once at module load; the kit ships only when the spec allows motion.
 // The vendor files are GSAP 3.15.1, ScrollTrigger 3.15.1 and Lenis 1.3.29
 // (MIT licensed), verified against the kit README's SRI hashes.
+//
+// Under the bundled server runtime (Nitro) these files are not on disk
+// next to the bundle, so the reads below return "" and production ZIPs
+// and deploys degrade motion to none (specForAvailableKit in
+// site-download.server.ts). The ?raw imports in
+// src/lib/fx-kit-assets.server.ts bundle the kit text into the server
+// and call setFxKitAssets at startup; the fs reads stay as the fallback
+// for local dev and plain-node runs (backend tests).
 const __dirname = dirname(fileURLToPath(import.meta.url));
 function readAsset(rel) {
   try { return readFileSync(join(__dirname, rel), "utf8"); } catch { return ""; }
 }
-const FX_KIT_CSS = readAsset("fx-kit.css");
-const FX_KIT_JS = readAsset("fx-kit.js");
-const FX_VENDOR = {
+let FX_KIT_CSS = readAsset("fx-kit.css");
+let FX_KIT_JS = readAsset("fx-kit.js");
+let FX_VENDOR = {
   "gsap.min.js": readAsset("vendor/gsap.min.js"),
   "ScrollTrigger.min.js": readAsset("vendor/ScrollTrigger.min.js"),
   "lenis.min.js": readAsset("vendor/lenis.min.js"),
 };
+
+/** Override the kit assets read from disk (see above). Empty strings
+ *  never override: a failed injection leaves the fs values in place. */
+export function setFxKitAssets(assets) {
+  if (typeof assets?.css === "string" && assets.css) FX_KIT_CSS = assets.css;
+  if (typeof assets?.js === "string" && assets.js) FX_KIT_JS = assets.js;
+  if (assets?.vendor) {
+    for (const [name, content] of Object.entries(assets.vendor)) {
+      if (typeof content === "string" && content && name in FX_VENDOR) FX_VENDOR[name] = content;
+    }
+  }
+}
 
 /** The effects kit ships when the spec allows motion; skew only for expressive. */
 export function fxEnabled(spec) { return !!spec.design?.motion && spec.design.motion !== "none"; }
@@ -371,38 +391,51 @@ function buildCss(spec, usedSections) {
   lines.push(".btn:hover { filter: brightness(1.08); transform: translateY(-1px); }");
   lines.push("/** Micro-interactions — the 10 niche animation hacks (reel: Charles Liu).");
   lines.push("    Shared by every generated site; the export template owns them, the");
-  lines.push("    generator never invents its own. Timings 150-350ms; entrances and");
-  lines.push("    slides use cubic-bezier(0.32,0.72,0,1), step/accordion transitions");
-  lines.push("    use cubic-bezier(0.77,0,0.175,1). prefers-reduced-motion disables");
+  lines.push("    generator never invents its own. Entrances and slides use the Cudic");
+  lines.push("    spring tokens below (one overshoot, then settle); step/accordion");
+  lines.push("    transitions use the same touch spring. prefers-reduced-motion disables");
   lines.push("    all of it via the global rule below. Hacks with no matching component");
   lines.push("    yet (modal, toast/drawer, theme switch, tooltip) ship as dormant");
   lines.push("    utilities — .fx-modal / .fx-toast / .fx-drawer / .fx-theme-switching");
   lines.push("    / [data-fx-tip] — ready for any section that emits them. */");
   lines.push(":root { interpolate-size: numeric-only; }");
-  // 1. Modal entrance: scale from 0.97, not 0. Dormant (no modal yet).
+  // Cudic springs (2026-11-28, brand sheet): CSS cannot run a real spring,
+  // so these are cubic-bezier approximations tuned to the same behaviour —
+  // one overshoot, then settle. Touch (stiffness 320 / damping 32) is
+  // near-critically damped; follow (170 / 18) is softer, for things the
+  // eye tracks rather than the hand. The carousel in fx-kit.js runs the
+  // true integrator at 320/32.
+  lines.push(":root { --spring-touch: cubic-bezier(0.22, 1.36, 0.36, 1); --spring-follow: cubic-bezier(0.34, 1.3, 0.4, 1); }");
+  // Mono micro-labels (Cudic): 11 px caps, +0.12em, uppercase, mute — the
+  // signature label. Figures are mono with tabular numbers so a column
+  // holds still as values change. --font-mono comes from the design when
+  // set, else the system mono stack.
+  lines.push(".micro-label { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: color-mix(in srgb, var(--ink) 60%, transparent); font-weight: 400; }");
+  lines.push(".micro-figure { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-variant-numeric: tabular-nums; }");
+  // 1. Modal entrance (Cudic: backdrop 260 ms, panel springs from 22 px below, 380 ms, one overshoot). Dormant (no modal yet).
   lines.push("@keyframes fx-fade-in { from { opacity: 0; } to { opacity: 1; } }");
-  lines.push("@keyframes fx-modal-in { from { opacity: 0; transform: scale(0.97); } to { opacity: 1; transform: scale(1); } }");
-  lines.push(".fx-modal { animation: fx-modal-in 250ms cubic-bezier(0.32, 0.72, 0, 1); }");
-  lines.push(".fx-modal-backdrop { animation: fx-fade-in 250ms cubic-bezier(0.32, 0.72, 0, 1); background: rgba(0, 0, 0, 0.5); }");
+  lines.push("@keyframes fx-modal-in { from { opacity: 0; transform: translateY(22px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }");
+  lines.push(".fx-modal { animation: fx-modal-in 380ms var(--spring-touch); }");
+  lines.push(".fx-modal-backdrop { animation: fx-fade-in 260ms ease-out; background: rgba(0, 0, 0, 0.5); }");
   // 2. Button press: scale to 0.97 while pressed.
   lines.push(".btn:active { transform: scale(0.97); }");
   // 3. Error shake: the form handler adds .error to the field on failed submit.
   lines.push("@keyframes fx-shake { 10%, 90% { transform: translateX(-1px); } 20%, 80% { transform: translateX(2px); } 30%, 50%, 70% { transform: translateX(-3px); } 40%, 60% { transform: translateX(3px); } }");
   lines.push("input.error, select.error, textarea.error { border-color: #b3261e; animation: fx-shake 350ms ease; }");
-  // 4. Directional step slides: enter from the direction of travel, exit the other way.
-  lines.push("@keyframes fx-step-enter-next { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: translateX(0); } }");
-  lines.push("@keyframes fx-step-enter-back { from { opacity: 0; transform: translateX(-24px); } to { opacity: 1; transform: translateX(0); } }");
-  lines.push("@keyframes fx-step-exit-next { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(-24px); } }");
-  lines.push("@keyframes fx-step-exit-back { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(24px); } }");
-  lines.push(".fx-step-enter-next { animation: fx-step-enter-next 350ms cubic-bezier(0.77, 0, 0.175, 1); }");
-  lines.push(".fx-step-enter-back { animation: fx-step-enter-back 350ms cubic-bezier(0.77, 0, 0.175, 1); }");
-  lines.push(".fx-step-exit-next { animation: fx-step-exit-next 350ms cubic-bezier(0.77, 0, 0.175, 1); }");
-  lines.push(".fx-step-exit-back { animation: fx-step-exit-back 350ms cubic-bezier(0.77, 0, 0.175, 1); }");
+  // 4. Directional step slides: enter from the direction of travel, exit the other way. (Cudic: enter 12 px, exit 8 px — the exit is a dismissal, not a second entrance.)
+  lines.push("@keyframes fx-step-enter-next { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: translateX(0); } }");
+  lines.push("@keyframes fx-step-enter-back { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: translateX(0); } }");
+  lines.push("@keyframes fx-step-exit-next { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(-8px); } }");
+  lines.push("@keyframes fx-step-exit-back { from { opacity: 1; transform: translateX(0); } to { opacity: 0; transform: translateX(8px); } }");
+  lines.push(".fx-step-enter-next { animation: fx-step-enter-next 350ms var(--spring-touch); }");
+  lines.push(".fx-step-enter-back { animation: fx-step-enter-back 350ms var(--spring-touch); }");
+  lines.push(".fx-step-exit-next { animation: fx-step-exit-next 350ms var(--spring-touch); }");
+  lines.push(".fx-step-exit-back { animation: fx-step-exit-back 350ms var(--spring-touch); }");
   // 5. Accordions: smooth height:auto via interpolate-size (the FAQ section owns the rest).
-  // 6. Toasts/drawers: positioned with left:0, animate transform only — never left/top.
-  lines.push(".fx-toast { position: fixed; left: 0; bottom: 1rem; z-index: 200; transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1); }");
+  // 6. Toasts/drawers: positioned with left:0, animate transform only — never left/top. (Cudic toast: lands in 380 ms; a second tap restarts the same toast instead of stacking — the toast JS owns the restart, the transition owns the land.)
+  lines.push(".fx-toast { position: fixed; left: 0; bottom: 1rem; z-index: 200; transition: transform 380ms var(--spring-touch); }");
   lines.push(".fx-toast.fx-hidden { transform: translateX(100vw); }");
-  lines.push(".fx-drawer { position: fixed; left: 0; top: 0; bottom: 0; z-index: 200; transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1); }");
+  lines.push(".fx-drawer { position: fixed; left: 0; top: 0; bottom: 0; z-index: 200; transition: transform 380ms var(--spring-touch); }");
   lines.push(".fx-drawer.fx-hidden { transform: translateX(100vw); }");
   // 7. Theme switch: add .fx-theme-switching to <html> while toggling so the whole UI changes instantly.
   lines.push(".fx-theme-switching, .fx-theme-switching * { transition: none !important; }");
@@ -432,17 +465,17 @@ function buildCss(spec, usedSections) {
   );
   if (spec.design.motion === "subtle") {
     lines.push("");
-    lines.push("/** Scroll reveal (motion: subtle; app.js adds .motion-ready only when motion is allowed) */");
-    lines.push("html.motion-ready main section { opacity: 0; transform: perspective(1400px) rotateX(5deg) translateY(22px); transform-origin: 50% 0; transition: opacity 0.7s ease, transform 0.7s ease; }");
+    lines.push("/** Scroll reveal (motion: subtle; app.js adds .motion-ready only when motion is allowed) — Cudic: content arrives from 12 px below at 400 ms and stops. Ordinary content gets no depth (no perspective, no scale); overlays may add it. */");
+    lines.push("html.motion-ready main section { opacity: 0; transform: translateY(12px); transition: opacity 400ms var(--spring-touch), transform 400ms var(--spring-touch); }");
     lines.push("html.motion-ready main section.revealed { opacity: 1; transform: none; }");
     lines.push("@media (prefers-reduced-motion: reduce) { html.motion-ready main section { opacity: 1; transform: none; } }");
     lines.push("html.motion-ready main section[data-motion=\"none\"] { opacity: 1; transform: none; }");
     lines.push("/* Kinetic headlines: word spans rise in when their section reveals */");
-    lines.push("html.motion-ready .hero h1 .w { display: inline-block; opacity: 0; transform: translateY(0.35em); transition: opacity 0.5s ease, transform 0.5s ease; }");
+    lines.push("html.motion-ready .hero h1 .w { display: inline-block; opacity: 0; transform: translateY(0.35em); transition: opacity 400ms var(--spring-touch), transform 400ms var(--spring-touch); }");
     lines.push("html.motion-ready main section.revealed h1 .w { opacity: 1; transform: none; }");
     lines.push("@media (prefers-reduced-motion: reduce) { html.motion-ready .hero h1 .w { opacity: 1; transform: none; } }");
-    lines.push("/* 3D tilt cards: app.js writes --rx/--ry/--mx/--my from the pointer; CSS does the rotation, the inner lift, and the spotlight. Fine pointers only. */");
-    lines.push("[data-tilt] { position: relative; transform-style: preserve-3d; transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform 0.5s ease; will-change: transform; }");
+    lines.push("/* 3D tilt cards: app.js writes --rx/--ry/--mx/--my from the pointer (max 8° either way); CSS does the rotation, the inner lift, and the spotlight. The settle uses the follow spring — things the eye tracks, not the hand. Fine pointers only. */");
+    lines.push("[data-tilt] { position: relative; transform-style: preserve-3d; transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform 400ms var(--spring-follow); will-change: transform; }");
     lines.push("[data-tilt].tilting { transition: transform 0.12s linear; }");
     lines.push("[data-tilt]::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--brand) 16%, transparent), transparent 58%); opacity: 0; transition: opacity 0.3s ease; pointer-events: none; }");
     lines.push("[data-tilt].tilting::before { opacity: 1; }");

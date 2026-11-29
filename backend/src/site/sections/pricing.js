@@ -103,7 +103,7 @@ export const variants = {
       .pricing-card { background:var(--surface); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 1.5); text-align:center; }
       .pricing-card.featured { border-color:var(--brand); box-shadow:0 0 20px rgba(0,0,0,0.08); }
       .pricing-card h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.75); font-size:clamp(1.25rem,1.5vw + 0.5rem,1.5rem); color:var(--ink); }
-      .price { font-family:var(--font-display); font-weight:700; font-size:clamp(1.75rem,3vw + 0.5rem,2.5rem); color:var(--brand); margin:0 0 calc(var(--space-unit) * 1); }
+      .price { font-family:var(--font-display); font-variant-numeric:tabular-nums; font-weight:700; font-size:clamp(1.75rem,3vw + 0.5rem,2.5rem); color:var(--brand); margin:0 0 calc(var(--space-unit) * 1); }
       .pricing-card p { font-family:var(--font-body); margin:0 0 calc(var(--space-unit) * 1); font-size:clamp(0.95rem,1.1vw + 0.4rem,1.1rem); line-height:1.5; color:var(--ink); }
       .plan-features { list-style:none; margin:0 0 calc(var(--space-unit) * 1.5); padding:0; text-align:left; }
       .plan-features li { font-family:var(--font-body); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); margin:0 0 calc(var(--space-unit) * 0.5); color:var(--ink); }
@@ -140,7 +140,7 @@ export const variants = {
       .pricing h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 2); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); text-align:center; }
       .single-pricing { background:var(--bg); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 2); text-align:center; max-width:520px; margin-left:auto; margin-right:auto; }
       .single-pricing h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.75); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); }
-      .price { font-family:var(--font-display); font-weight:700; font-size:clamp(2rem,4vw + 1rem,3rem); color:var(--brand); margin:0 0 calc(var(--space-unit) * 1); }
+      .price { font-family:var(--font-display); font-variant-numeric:tabular-nums; font-weight:700; font-size:clamp(2rem,4vw + 1rem,3rem); color:var(--brand); margin:0 0 calc(var(--space-unit) * 1); }
       .single-pricing p { font-family:var(--font-body); margin:0 0 calc(var(--space-unit) * 1); font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:var(--ink); }
       .plan-features { list-style:none; margin:0 0 calc(var(--space-unit) * 1.5); padding:0; text-align:left; display:inline-block; }
       .plan-features li { font-family:var(--font-body); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); margin:0 0 calc(var(--space-unit) * 0.5); color:var(--ink); }

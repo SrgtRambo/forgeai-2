@@ -74,7 +74,10 @@ test("built site: 3D engines and fold reveal ship with subtle motion", async () 
   assert.ok(files["js/app.js"].includes("hero-shader"));
   assert.ok(files["js/app.js"].includes("depth-stage"));
   assert.ok(files["js/app.js"].includes("[data-tilt]"));
-  assert.ok(files["css/site.css"].includes("rotateX(5deg)"));
+  // The fold reveal, retuned to Cudic: 12 px at 400 ms on the touch
+  // spring, no 3D tilt for ordinary content.
+  assert.ok(files["css/site.css"].includes("translateY(12px)"));
+  assert.ok(files["css/site.css"].includes("400ms var(--spring-touch)"));
   assert.ok(files["css/site.css"].includes("[data-tilt]"));
   assert.ok(files["index.html"].includes('class="hero-shader"'));
 });
@@ -84,7 +87,7 @@ test("built site: motion none keeps the tilt styles out", async () => {
   spec.design.motion = "none";
   const { files } = await buildSite(spec, [], {});
   assert.ok(!files["css/site.css"].includes("[data-tilt]"));
-  assert.ok(!files["css/site.css"].includes("rotateX(5deg)"));
+  assert.ok(!files["css/site.css"].includes("html.motion-ready main section"));
 });
 
 test("kinetic headline splitter survives the app.js template literal", async () => {
