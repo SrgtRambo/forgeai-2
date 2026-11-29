@@ -57,6 +57,20 @@
       "when": 1795920655028,
       "tag": "0007_apply_payments_new_table_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795980077780,
+      "tag": "0008_drop_forge_projects_stage_check",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795980081710,
+      "tag": "0009_approve_exact_northside_project_row",
+      "breakpoints": true
     }
   ]
 }
