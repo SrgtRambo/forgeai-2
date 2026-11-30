@@ -68,6 +68,16 @@ describe("searchCommons", () => {
     const f = (async () => Response.json(commonsResponse([trainBrake]))) as unknown as typeof fetch;
     expect(await searchCommons("bicycle repair brake adjustment", f)).toHaveLength(0);
   });
+  it("keeps a photo that shares two query words even without the anchor", async () => {
+    // "E-bike repair" shares "repair" and "e-bike" with the query, so
+    // it passes even though the title never says "bicycle".
+    const page = commonsPage({});
+    page.title = "File:E-bike repair.jpg";
+    const f = (async () => Response.json(commonsResponse([page]))) as unknown as typeof fetch;
+    const photos = await searchCommons("bicycle repair e-bike service", f);
+    expect(photos).toHaveLength(1);
+    expect(photos[0]!.title).toBe("E-bike repair");
+  });
   it("throws on 429 so the caller can record the status", async () => {
     const f = (async () => new Response("slow down", { status: 429 })) as unknown as typeof fetch;
     await expect(searchCommons("bicycle repair", f)).rejects.toThrow("commons 429");

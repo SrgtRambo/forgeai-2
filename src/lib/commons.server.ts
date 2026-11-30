@@ -7,7 +7,7 @@
 // attempt for a slot has failed. Licences are mapped onto the same
 // ALLOWED_LICENSES as Openverse (cc0 / pdm / by) — BY-SA is excluded,
 // since a share-alike duty on the generated site is not acceptable.
-import { ALLOWED_LICENSES, cleanImage, type PhotoImage } from "./site-images";
+import { ALLOWED_LICENSES, cleanImage, photoTitleMatches, type PhotoImage } from "./site-images";
 
 export const COMMONS_URL = "https://commons.wikimedia.org/w/api.php";
 const USER_AGENT = "ForgeAI/1.0 (website generator; commons image search)";
@@ -64,7 +64,6 @@ export async function searchCommons(query: string, f: Fetch = (i, o) => globalTh
     return []; // a malformed Commons response is no results, not a crash
   }
   const pages = Object.values(data.query?.pages ?? {}).sort((a, b) => (a.index || 0) - (b.index || 0));
-  const words = q.toLowerCase().split(/\s+/).filter((w) => w.length >= 4).map((w) => w.replace(/(ing|es|s)$/, ""));
   const photos: PhotoImage[] = [];
   for (const page of pages) {
     const info = page.imageinfo?.[0] as Record<string, unknown> | undefined;
@@ -73,13 +72,10 @@ export async function searchCommons(query: string, f: Fetch = (i, o) => globalTh
     const mapped = commonsLicense(String(meta.LicenseShortName?.value ?? ""));
     if (!mapped || !(ALLOWED_LICENSES as readonly string[]).includes(mapped.license)) continue;
     const title = cleanTitle(String(page.title ?? ""));
-    // Relevance: the file title must contain the query's anchor word
-    // (the industry, e.g. "bicycle") — an any-word match is too loose
-    // on Commons, where "Brake Adjustment" otherwise matches railroad
-    // brakes and "repair" matches a tin can.
-    const hay = title.toLowerCase();
-    const anchor = words[0];
-    if (anchor && anchor.length >= 3 && !hay.includes(anchor)) continue;
+    // Relevance: same rule as Openverse (photoTitleMatches) — the
+    // title must contain the anchor word or two query words, so
+    // "Brake Adjustment" cannot match railroad brakes.
+    if (!photoTitleMatches(title, q)) continue;
     const img = cleanImage({
       kind: "photo", source: "commons",
       url: info.url, thumbUrl: info.thumburl ?? info.url, alt: q, title,

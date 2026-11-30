@@ -14,7 +14,7 @@
 // When every Openverse attempt for a slot fails, the finder falls back
 // to Wikimedia Commons (src/lib/commons.server.ts) — a different host
 // with its own quota — before giving up on the slot.
-import { ALLOWED_LICENSES, cleanImage, type PhotoImage } from "./site-images";
+import { ALLOWED_LICENSES, cleanImage, photoTitleMatches, type PhotoImage } from "./site-images";
 import { searchCommons } from "./commons.server";
 
 export const OPENVERSE_URL = "https://api.openverse.org/v1/images/";
@@ -33,11 +33,12 @@ export function toPhoto(r: Record<string, unknown>, alt: string): PhotoImage | n
   const license = String(r.license ?? "").toLowerCase();
   if (!(ALLOWED_LICENSES as readonly string[]).includes(license)) return null;
   if (r.mature === true) return null;
-  // Relevance: the title or a tag must share a meaningful word with the query.
-  const words = alt.toLowerCase().split(/\s+/).filter((w) => w.length >= 4).map((w) => w.replace(/(ing|es|s)$/, ""));
+  // Relevance: the title or a tag must name the business — see
+  // photoTitleMatches in site-images.ts. A single generic word is not
+  // enough: "close-up" matches a beetle, "logo" an audiology logo.
   const tags = Array.isArray(r.tags) ? r.tags.map((t) => String((t as { name?: unknown })?.name ?? "")) : [];
-  const hay = `${String(r.title ?? "")} ${tags.join(" ")}`.toLowerCase();
-  if (words.length && !words.some((w) => w.length >= 3 && hay.includes(w))) return null;
+  const hay = `${String(r.title ?? "")} ${tags.join(" ")}`;
+  if (!photoTitleMatches(hay, alt)) return null;
   const img = cleanImage({
     kind: "photo", source: "openverse", url: r.url, thumbUrl: r.thumbnail ?? r.url, alt, title: r.title,
     creator: r.creator, creatorUrl: r.creator_url, license, licenseVersion: r.license_version,

@@ -25,6 +25,18 @@ describe("openverse", () => {
     expect(toPhoto({ ...raw, title: "Car", tags: [] }, "bicycle repair")).toBeNull();
     expect(toPhoto({ ...raw, creator: "" }, "bicycle repair")).toBeNull();
   });
+  it("rejects a photo that shares only one generic word with the query", () => {
+    // Live failures (2026-11-29): "close-up" matched a beetle and
+    // "logo" matched an audiology logo on a bike shop's gallery.
+    const beetle = { ...raw, title: "Close-up view of a bioluminescent beetle Elateroidea", tags: [{ name: "insect" }] };
+    expect(toPhoto(beetle, "Bicycle repair close-up")).toBeNull();
+    const logo = { ...raw, title: "Logo of the professional association International Society of Audiology", tags: [] };
+    expect(toPhoto(logo, "Bicycle repair repair stand logo")).toBeNull();
+    // But two distinct query words still pass without the anchor word:
+    // "E-bike repair stand" shares "repair" and "e-bike" with the query.
+    const ebike = { ...raw, title: "E-bike repair stand", tags: [] };
+    expect(toPhoto(ebike, "Bicycle repair e-bike service")?.creator).toBe("Ann");
+  });
   it("is bounded, cached and checks that images load", async () => {
     resetOpenverseCache();
     let searches = 0;

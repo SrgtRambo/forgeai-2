@@ -22,6 +22,29 @@ export const ART_MOTIFS = ["wheel", "waves", "grid", "rings", "peaks"] as const;
 export interface ArtImage { kind: "art"; motif: (typeof ART_MOTIFS)[number]; seed: number }
 export type PlanImage = PhotoImage | ArtImage;
 
+/**
+ * Relevance: a candidate photo's title (and tags, for Openverse) must
+ * name the business, not just share a generic word with the query.
+ * Accept when the haystack contains the query's anchor word — the
+ * first meaningful word, which is the industry, since attachImages
+ * qualifies queries with it — or at least two distinct meaningful
+ * query words. A single generic word ("close-up", "logo", "mechanic")
+ * is how a bike shop ends up showing a beetle or an audiology logo.
+ */
+export function photoTitleMatches(haystack: string, query: string): boolean {
+  const words = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((w) => w.length >= 4)
+    .map((w) => w.replace(/(ing|es|s)$/, ""));
+  if (!words.length) return true;
+  const hay = haystack.toLowerCase();
+  const anchor = words[0]!;
+  if (anchor.length >= 3 && hay.includes(anchor)) return true;
+  const hits = words.filter((w) => w.length >= 3 && hay.includes(w));
+  return hits.length >= 2;
+}
+
 const httpsUrl = (v: unknown, max = 600): string | null => {
   if (typeof v !== "string" || v.length > max) return null;
   try { const u = new URL(v); return u.protocol === "https:" ? u.toString() : null; } catch { return null; }
