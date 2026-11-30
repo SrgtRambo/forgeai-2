@@ -30,7 +30,17 @@ export type PlanImage = PhotoImage | ArtImage;
  * qualifies queries with it — or at least two distinct meaningful
  * query words. A single generic word ("close-up", "logo", "mechanic")
  * is how a bike shop ends up showing a beetle or an audiology logo.
+ * Words in GENERIC_WORDS say nothing about the business, so they
+ * never count toward the two-word match: "close-up" + "view" is what
+ * let the beetle through for a bike shop's "Wheel trueing" item
+ * (live 2026-11-29) — the title is "Close-up view of a
+ * bioluminescent beetle Elateroidea", and both words are generic.
  */
+const GENERIC_WORDS = new Set([
+  "close-up", "closeup", "view", "photo", "image", "picture", "shot",
+  "scene", "detail", "background", "isolated", "portrait", "landscape",
+  "man", "woman", "person", "people", "hand",
+]);
 export function photoTitleMatches(haystack: string, query: string): boolean {
   const words = query
     .toLowerCase()
@@ -41,7 +51,7 @@ export function photoTitleMatches(haystack: string, query: string): boolean {
   const hay = haystack.toLowerCase();
   const anchor = words[0]!;
   if (anchor.length >= 3 && hay.includes(anchor)) return true;
-  const hits = words.filter((w) => w.length >= 3 && hay.includes(w));
+  const hits = words.filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w) && hay.includes(w));
   return hits.length >= 2;
 }
 

@@ -36,6 +36,12 @@ describe("openverse", () => {
     // "E-bike repair stand" shares "repair" and "e-bike" with the query.
     const ebike = { ...raw, title: "E-bike repair stand", tags: [] };
     expect(toPhoto(ebike, "Bicycle repair e-bike service")?.creator).toBe("Ann");
+    // Generic words never count toward the two-word match: "close-up"
+    // + "view" is what let the beetle through for "Wheel trueing" —
+    // the title is "Close-up view of a bioluminescent beetle
+    // Elateroidea" and both words are generic, so this is 0 hits.
+    const beetleView = { ...raw, title: "Close-up view of a bioluminescent beetle Elateroidea", tags: [] };
+    expect(toPhoto(beetleView, "Bicycle repair close-up view of a wheel")).toBeNull();
   });
   it("versions cache keys so a photo cached under an old relevance rule is never served", () => {
     // A cache hit returns stored photos without re-filtering, so the
@@ -44,7 +50,7 @@ describe("openverse", () => {
     // an entry written under any older version (or before versioning)
     // is invisible to the current code.
     expect(openverseCacheKey("bicycle repair")).not.toBe("bicycle repair");
-    expect(openverseCacheKey("bicycle repair")).toMatch(/^2:/);
+    expect(openverseCacheKey("bicycle repair")).toMatch(/^3:/);
   });
   it("is bounded, cached and checks that images load", async () => {
     resetOpenverseCache();

@@ -27,8 +27,11 @@ const CACHE_MAX = 200;
 // re-filtering — a stale entry keeps serving a photo the current rule
 // rejects. (Live 2026-11-29: the beetle, cached under the old any-word
 // rule for the "Wheel trueing" query, kept coming back after the strict
-// rule shipped, because the same query hit the same isolate's cache.)
-const CACHE_VERSION = 2;
+// rule shipped, because the same query hit the same isolate's cache.
+// Bumped to 3 when generic words stopped counting toward the two-word
+// match — a v2 entry can still hold the beetle, cached under a query
+// like "close-up view of a wheel".)
+const CACHE_VERSION = 3;
 const cache = new Map<string, { at: number; photos: PhotoImage[] }>();
 
 /** Cache keys carry the rule version (see CACHE_VERSION): entries
