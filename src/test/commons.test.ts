@@ -98,6 +98,26 @@ describe("commons fallback in the finder", () => {
     expect(photo?.creator).toBe("Jane Doe");
     expect(finder.lastStatus()).toContain("commons");
   });
+  it("tries the shorter Commons prefix when the full query finds nothing", async () => {
+    // Live failure (2026-11-29): with Openverse 429ing, every slot
+    // fell to Commons, the full query found nothing, and the fallback
+    // skipped straight to the first word — whose one usable photo the
+    // hero had already taken. The middle rung ("Bicycle repair") is
+    // where the repair-station photos live.
+    resetOpenverseCache();
+    const f = (async (u: string) => {
+      if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+      if (u.includes("commons.wikimedia.org")) {
+        const gs = new URL(u).searchParams.get("gsrsearch") ?? "";
+        return Response.json(commonsResponse(gs.startsWith("Bicycle repair Wheel") ? [] : [commonsPage()]));
+      }
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    const photo = await finder.find("Bicycle repair Wheel trueing");
+    expect(photo?.source).toBe("commons");
+    expect(photo?.title).toBe("Bicycle repair shop");
+  });
   it("reports Commons in lastStatus when both sources fail", async () => {
     resetOpenverseCache();
     const f = (async (u: string) => {
