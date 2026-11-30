@@ -22,7 +22,18 @@ export const MAX_LOOKUPS = 6;
 const MIN_GAP_MS = 400;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const CACHE_MAX = 200;
+// Bump when the relevance rule in toPhoto changes: a cache hit returns
+// the photos stored under the rule live when they were cached, without
+// re-filtering — a stale entry keeps serving a photo the current rule
+// rejects. (Live 2026-11-29: the beetle, cached under the old any-word
+// rule for the "Wheel trueing" query, kept coming back after the strict
+// rule shipped, because the same query hit the same isolate's cache.)
+const CACHE_VERSION = 2;
 const cache = new Map<string, { at: number; photos: PhotoImage[] }>();
+
+/** Cache keys carry the rule version (see CACHE_VERSION): entries
+ *  written under an older version are never read back. */
+export const openverseCacheKey = (attempt: string) => `${CACHE_VERSION}:${attempt}`;
 let lastCall = 0;
 export const resetOpenverseCache = () => { cache.clear(); lastCall = 0; };
 
@@ -144,7 +155,7 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
       const attempts = [...new Set([q, words.slice(0, 2).join(" "), words[0]!])].filter(Boolean);
       let charged = false;
       for (const attempt of attempts) {
-        let hit = cache.get(attempt);
+        let hit = cache.get(openverseCacheKey(attempt));
         if (!hit || Date.now() - hit.at > CACHE_TTL_MS) {
           if (lookups >= MAX_LOOKUPS) {
             status = "lookup budget exhausted";
@@ -170,7 +181,7 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
           const photos = (data.results ?? []).flatMap((r) => { const p = toPhoto(r, attempt); return p ? [p] : []; });
           if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
           hit = { at: Date.now(), photos };
-          cache.set(attempt, hit);
+          cache.set(openverseCacheKey(attempt), hit);
         }
         if (hit.photos.length === 0) {
           status = `0 usable results for '${attempt}'`;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findContradictions, reconcile } from "../lib/website-request";
-import { toPhoto, photoFinder, resetOpenverseCache } from "../lib/openverse.server";
+import { toPhoto, photoFinder, resetOpenverseCache, openverseCacheKey } from "../lib/openverse.server";
 import { attachImages } from "../lib/forge-generate.server";
 import { countMismatch, photoRequirementIssue } from "../lib/site-validate";
 import { cleanImage } from "../lib/site-images";
@@ -36,6 +36,15 @@ describe("openverse", () => {
     // "E-bike repair stand" shares "repair" and "e-bike" with the query.
     const ebike = { ...raw, title: "E-bike repair stand", tags: [] };
     expect(toPhoto(ebike, "Bicycle repair e-bike service")?.creator).toBe("Ann");
+  });
+  it("versions cache keys so a photo cached under an old relevance rule is never served", () => {
+    // A cache hit returns stored photos without re-filtering, so the
+    // beetle — cached under the old any-word rule — kept coming back
+    // after the strict rule shipped. Keys carry the rule version, so
+    // an entry written under any older version (or before versioning)
+    // is invisible to the current code.
+    expect(openverseCacheKey("bicycle repair")).not.toBe("bicycle repair");
+    expect(openverseCacheKey("bicycle repair")).toMatch(/^2:/);
   });
   it("is bounded, cached and checks that images load", async () => {
     resetOpenverseCache();
