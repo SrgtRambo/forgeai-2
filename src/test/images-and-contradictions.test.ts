@@ -84,6 +84,64 @@ describe("openverse", () => {
     const finder = photoFinder(f);
     expect((await finder.find("bicycle repair"))?.url).toBe(raw.url);
   });
+  it("sends a bearer token on searches when Openverse credentials are set, fetched once", async () => {
+    // The registered key (100/min, 25,000/day) replaces the anonymous
+    // quota (20/min, 200/day shared by the whole egress) that kept
+    // 429ing generations. The token is fetched once per isolate and
+    // cached; searches carry it, thumbnail loads do not (they go to
+    // the image hosts, not the API).
+    resetOpenverseCache();
+    process.env.OPENVERSE_CLIENT_ID = "id-1";
+    process.env.OPENVERSE_CLIENT_SECRET = "secret-1";
+    let tokenFetches = 0;
+    const searchAuths: Array<string | undefined> = [];
+    const f = (async (u: string, init?: { headers?: Record<string, string> }) => {
+      if (u.includes("auth_tokens/token")) {
+        tokenFetches += 1;
+        return Response.json({ access_token: "tok-1", expires_in: 86400 });
+      }
+      if (u.includes("api.openverse.org")) {
+        searchAuths.push(init?.headers?.authorization);
+        return Response.json({ results: [raw] });
+      }
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    try {
+      const finder = photoFinder(f);
+      expect((await finder.find("bicycle repair"))?.url).toBe(raw.url);
+      await finder.find("bicycle repair shop");
+      expect(tokenFetches).toBe(1);
+      expect(searchAuths.length).toBeGreaterThanOrEqual(2);
+      expect(searchAuths.every((a) => a === "Bearer tok-1")).toBe(true);
+    } finally {
+      delete process.env.OPENVERSE_CLIENT_ID;
+      delete process.env.OPENVERSE_CLIENT_SECRET;
+      resetOpenverseCache();
+    }
+  });
+  it("falls back to anonymous search when the token fetch fails", async () => {
+    resetOpenverseCache();
+    process.env.OPENVERSE_CLIENT_ID = "id-1";
+    process.env.OPENVERSE_CLIENT_SECRET = "secret-1";
+    const searchAuths: Array<string | undefined> = [];
+    const f = (async (u: string, init?: { headers?: Record<string, string> }) => {
+      if (u.includes("auth_tokens/token")) return new Response("no", { status: 500 });
+      if (u.includes("api.openverse.org")) {
+        searchAuths.push(init?.headers?.authorization);
+        return Response.json({ results: [raw] });
+      }
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    try {
+      const finder = photoFinder(f);
+      expect((await finder.find("bicycle repair"))?.url).toBe(raw.url);
+      expect(searchAuths).toEqual([undefined]);
+    } finally {
+      delete process.env.OPENVERSE_CLIENT_ID;
+      delete process.env.OPENVERSE_CLIENT_SECRET;
+      resetOpenverseCache();
+    }
+  });
   it("falls back to a shorter prefix when every candidate of the longer query fails to load", async () => {
     resetOpenverseCache();
     const good = { ...raw, url: "https://x.test/good.jpg", thumbnail: "https://x.test/t-good.jpg" };

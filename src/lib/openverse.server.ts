@@ -1,4 +1,4 @@
-// Openverse photo lookup (anonymous API, no key). Bounded and cached:
+// Openverse photo lookup. Bounded and cached:
 // at most MAX_LOOKUPS photo slots per generation, one in-flight at a
 // time, an isolate-wide minimum gap between calls, and a cache of
 // results by query. Only licences that allow commercial use and
@@ -14,10 +14,18 @@
 // When every Openverse attempt for a slot fails, the finder falls back
 // to Wikimedia Commons (src/lib/commons.server.ts) — a different host
 // with its own quota — before giving up on the slot.
+// Registered key: with OPENVERSE_CLIENT_ID / OPENVERSE_CLIENT_SECRET
+// in Foundable Secrets, searches authenticate (100/min, 25,000/day)
+// instead of the anonymous quota (20/min, 200/day shared by the whole
+// egress) that kept 429ing generations. The bearer token is fetched
+// once per isolate and cached until shortly before expiry; any failure
+// falls back to anonymous, so a missing or broken key never breaks
+// generation.
 import { ALLOWED_LICENSES, cleanImage, photoTitleMatches, type PhotoImage } from "./site-images";
 import { searchCommons } from "./commons.server";
 
 export const OPENVERSE_URL = "https://api.openverse.org/v1/images/";
+const OPENVERSE_TOKEN_URL = "https://api.openverse.org/v1/auth_tokens/token/";
 export const MAX_LOOKUPS = 6;
 const MIN_GAP_MS = 400;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -38,7 +46,43 @@ const cache = new Map<string, { at: number; photos: PhotoImage[] }>();
  *  written under an older version are never read back. */
 export const openverseCacheKey = (attempt: string) => `${CACHE_VERSION}:${attempt}`;
 let lastCall = 0;
-export const resetOpenverseCache = () => { cache.clear(); lastCall = 0; };
+/** Cached bearer token, refreshed shortly before expiry; null while
+ *  no token has been fetched (or the last fetch failed). */
+let tokenCache: { token: string; expiresAt: number } | null = null;
+let tokenInflight: Promise<string | null> | null = null;
+export const resetOpenverseCache = () => { cache.clear(); lastCall = 0; tokenCache = null; tokenInflight = null; };
+
+/** A bearer token for the registered Openverse key, or null for
+ *  anonymous access. One in-flight fetch is shared; the token is
+ *  cached until 5 minutes before expiry. Never throws. */
+async function openverseToken(f: Fetch): Promise<string | null> {
+  const id = process.env.OPENVERSE_CLIENT_ID;
+  const secret = process.env.OPENVERSE_CLIENT_SECRET;
+  if (!id || !secret) return null;
+  if (tokenCache && Date.now() < tokenCache.expiresAt) return tokenCache.token;
+  if (tokenInflight) return tokenInflight;
+  tokenInflight = (async () => {
+    try {
+      const res = await f(OPENVERSE_TOKEN_URL, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "ForgeAI-Studio/1.0" },
+        body: new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: secret }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { access_token?: unknown; expires_in?: unknown };
+      if (typeof data.access_token !== "string" || !data.access_token) return null;
+      const ttl = Math.max(60, (typeof data.expires_in === "number" ? data.expires_in : 86400) - 300) * 1000;
+      tokenCache = { token: data.access_token, expiresAt: Date.now() + ttl };
+      return tokenCache.token;
+    } catch {
+      return null;
+    } finally {
+      tokenInflight = null;
+    }
+  })();
+  return tokenInflight;
+}
 
 type Fetch = typeof fetch;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -91,16 +135,24 @@ function retryAfterMs(header: string | null): number {
 }
 
 /** One Openverse search, retried once on 429 (honouring Retry-After, capped
- *  at 10s) and once on 5xx / network errors. Never throws. */
+ *  at 10s) and once on 5xx / network errors. Never throws. A token, when
+ *  given, is sent as a Bearer header — the search endpoint is the
+ *  rate-limited one; thumbnail loads go to the image hosts, not the API,
+ *  so they never carry the token. */
 async function searchWithRetry(
   url: string,
   f: Fetch,
+  token: string | null = null,
 ): Promise<{ res: Response | null; status: string }> {
   let last = "search error";
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await f(url, {
-        headers: { accept: "application/json", "user-agent": "ForgeAI-Studio/1.0" },
+        headers: {
+          accept: "application/json",
+          "user-agent": "ForgeAI-Studio/1.0",
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
         signal: AbortSignal.timeout(8000),
       });
       if (res.status === 429) {
@@ -172,7 +224,8 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
           if (wait > 0) await sleep(wait);
           lastCall = Date.now();
           const params = new URLSearchParams({ q: attempt, license_type: "commercial,modification", category: "photograph", mature: "false", page_size: "6" });
-          const { res, status: searchStatus } = await searchWithRetry(`${OPENVERSE_URL}?${params}`, f);
+          const token = await openverseToken(f);
+          const { res, status: searchStatus } = await searchWithRetry(`${OPENVERSE_URL}?${params}`, f, token);
           if (!res || !res.ok) {
             status = `${searchStatus} for '${attempt}'`;
             continue;
