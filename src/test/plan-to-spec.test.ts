@@ -8,7 +8,7 @@ import { validateSpec } from "../../backend/src/site/spec.js";
 import { auditBuiltFiles } from "../../backend/src/site/cta-targets.js";
 import { buildSite } from "../../backend/src/site/build.js";
 import { cleanPlan } from "../lib/site-plan";
-import { planToSpec } from "../lib/plan-to-spec";
+import { collectPlanImages, planToSpec } from "../lib/plan-to-spec";
 import { northsidePlan } from "./northside-plan-fixture";
 
 const PROJECT_ID = "00000000-0000-4000-8000-000000000001";
@@ -33,6 +33,24 @@ describe("planToSpec — Northside Bike Works plan", () => {
     expect(result.ok).toBe(true);
   });
 
+  it("collects the thumbnail URL for each photo, not the full original", () => {
+    // Live 2026-11-29: the first redeploy with real photos failed with
+    // "Request body too large. Limit: 10mb" — the deploy POSTs every
+    // file base64-encoded in one JSON body to Vercel, and the downloader
+    // was fetching full-resolution originals (several MB each). The
+    // thumbnail is what the site displays, so that is what gets fetched.
+    const plan = northsidePlan();
+    const hero = plan.pages[0]!.sections.find((s) => s.type === "hero")!;
+    const photo = hero.image as { kind: string; url: string; thumbUrl: string };
+    photo.url = "https://live.staticflickr.com/full-original-8mb.jpg";
+    photo.thumbUrl = "https://live.staticflickr.com/thumb-600px.jpg";
+    const wanted = collectPlanImages(plan);
+    expect(wanted).toHaveLength(4);
+    const heroImg = wanted.find((img) => img.slot === "home-hero");
+    expect(heroImg?.url).toBe("https://live.staticflickr.com/thumb-600px.jpg");
+    expect(wanted.some((img) => img.url.includes("full-original"))).toBe(false);
+  });
+
   it("carries the project id as the site key and the facts as contact details", () => {
     const { spec } = planToSpec(northsidePlan(), PROJECT_ID);
     const meta = spec.meta as Record<string, unknown>;
@@ -45,8 +63,7 @@ describe("planToSpec — Northside Bike Works plan", () => {
     expect(contact.phone).toContain("555");
   });
 
-  it("emits a booking section plus the contact form for the bookings goal", () => {
-    const { spec } = planToSpec(northsidePlan(), PROJECT_ID);
+  it("emits a booking section plus the contact form for the bookings goal", () => {    const { spec } = planToSpec(northsidePlan(), PROJECT_ID);
     const pages = spec.pages as Array<{ slug: string; sections: Array<{ type: string }> }>;
     const home = pages.find((p) => p.slug === "index")!;
     const contactPage = pages.find((p) => p.slug === "contact")!;

@@ -193,7 +193,15 @@ function collectImages(plan: SitePlan): {
       : `${pageKey}-${section.type}`;
     list.push({
       id,
-      url: photo.url,
+      // The thumbnail, not the full original: this URL is what the
+      // deploy/ZIP downloader fetches, and the deploy POSTs every file
+      // base64-encoded in a single JSON body to Vercel, which caps the
+      // request at 10 MB. Full originals (several MB each) blew that
+      // limit the moment photos actually downloaded — "Request body too
+      // large" on the first redeploy with real photos (live 2026-11-29).
+      // The thumbnail is what the site displays anyway (Openverse
+      // ~600px, Commons 1600px), so the built site matches the preview.
+      url: photo.thumbUrl,
       slot,
       alt: photo.alt || item?.title || section.title || plan.businessName,
       credit: {
