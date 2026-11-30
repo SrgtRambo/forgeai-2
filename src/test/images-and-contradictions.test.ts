@@ -220,6 +220,26 @@ describe("gallery and counts", () => {
     await attachImages(plan2, { industry: "Bicycle repair", name: "N" }, tracking);
     expect(seen[0]).toBe("bicycle mechanic truing a wheel");
   });
+  it("searches for one hero photo and reuses it on the other pages", async () => {
+    // Live failure (2026-11-29): every page opens with a hero, so a
+    // 4-page draft burned 4 of the 6 photo lookups on the same business
+    // before the gallery got a turn — the last regen died with the
+    // budget exhausted and no gallery photo. One business, one hero photo.
+    const home = sec("hero", "Same-day repairs", 0);
+    const about = sec("hero", "About the shop", 0);
+    const gallery = sec("gallery", "Gallery", 3);
+    const plan = { pages: [{ key: "home", label: "Home", sections: [home, gallery] }, { key: "about", label: "About", sections: [about] }], sections: [home, gallery, about] } as unknown as SitePlan;
+    const seen: string[] = [];
+    const tracking = { used: () => seen.length, lastStatus: () => "ok", find: async (q: string) => { seen.push(q); return stubPhoto(`https://x.test/h-${seen.length}.jpg`); } };
+    const out = await attachImages(plan, { industry: "Bicycle repair", name: "N" }, tracking);
+    const heroes = out.sections.filter((s) => s.type === "hero");
+    expect(heroes).toHaveLength(2);
+    expect(heroes[0]!.image?.kind).toBe("photo");
+    expect(heroes[1]!.image).toBe(heroes[0]!.image);
+    // One hero search + three gallery searches; without the reuse the
+    // second hero would cost a fifth lookup.
+    expect(seen).toHaveLength(4);
+  });
   it("qualifies a model-written image query with the industry so the photo search names the business", async () => {
     // A model query like "close-up of gears" must not reach the photo
     // libraries as-is: the Commons fallback's anchor rule would match

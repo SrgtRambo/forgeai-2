@@ -186,12 +186,18 @@ export async function attachImages(
   // 1. Hero photo first: one lookup, industry fallback when the model
   //    omitted the query. A hero without a photo stays photo-less here;
   //    the fail-closed check below reports that, it is never papered over.
+  //    Only the first hero searches: every page opens with a hero, and
+  //    searching once per page burns the 6-slot budget on the same
+  //    business (4 pages + a gallery = 7 finds). The other pages reuse
+  //    the home hero's photo — one business, one hero photo.
+  let heroPhoto: PhotoImage | null = null;
   for (const page of pages) {
     for (const s of page.sections) {
       if (s.type !== "hero") continue;
       s.image = null;
+      if (heroPhoto) { s.image = heroPhoto; continue; }
       const photo = await findPhoto(s.imageQuery ? qualifyQuery(s.imageQuery) : req.industry);
-      if (photo) s.image = photo;
+      if (photo) { s.image = photo; heroPhoto = photo; }
     }
   }
 

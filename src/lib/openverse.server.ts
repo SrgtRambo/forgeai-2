@@ -158,7 +158,10 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
         let hit = cache.get(openverseCacheKey(attempt));
         if (!hit || Date.now() - hit.at > CACHE_TTL_MS) {
           if (lookups >= MAX_LOOKUPS) {
-            status = "lookup budget exhausted";
+            // Keep the more informative failure from the previous slot
+            // when there is one: "budget exhausted" alone hides whether
+            // the sources 429'd, returned nothing, or failed to load.
+            if (status === "ok" || status === "ok (commons)" || status === "no lookup yet") status = "lookup budget exhausted";
             return null;
           }
           if (!charged) { lookups += 1; charged = true; }
