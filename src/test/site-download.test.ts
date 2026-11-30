@@ -5,7 +5,7 @@ import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { buildFxJs } from "../../backend/src/site/build.js";
 import { fakeTestKey } from "./fake-stripe-key";
-import { createDownloadHandler, specForAvailableKit } from "../lib/site-download.server";
+import { createDownloadHandler, defaultFetchPhoto, specForAvailableKit } from "../lib/site-download.server";
 import type {
   DbResult,
   SubmissionQueryBuilder,
@@ -178,6 +178,37 @@ describe("fx-kit assets bundled (?raw) — motion ships in production", () => {
   it("specForAvailableKit keeps motion when the bundled kit is present", () => {
     const subtle = { design: { motion: "subtle" } };
     expect(specForAvailableKit(subtle, buildFxJs(subtle))).toBe(subtle);
+  });
+});
+
+describe("defaultFetchPhoto — the deploy/download photo downloader", () => {
+  it("sends a User-Agent, so the photo libraries do not 403 it", async () => {
+    // Live 2026-11-29: the deployed Northside site shipped with zero
+    // images even though the Studio preview showed them — the finder
+    // load-checks candidates WITH a User-Agent, but this downloader
+    // fetched bare, so every download 403'd and every photo was
+    // silently dropped from the spec.
+    const seen: Array<Record<string, unknown>> = [];
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: { headers?: Record<string, string> }) => {
+      seen.push(init?.headers ?? {});
+      return new Response("fake-bytes", { status: 200 });
+    }) as unknown as typeof fetch;
+    try {
+      const bytes = await defaultFetchPhoto("https://upload.wikimedia.org/x.jpg");
+      expect(bytes).not.toBeNull();
+      expect(new TextDecoder().decode(bytes!)).toBe("fake-bytes");
+      expect(seen[0]?.["User-Agent"]).toBe("ForgeAI-Studio/1.0");
+    } finally {
+      globalThis.fetch = orig;
+    }
+    // A failed download still returns null (photo dropped, not faked).
+    globalThis.fetch = (async () => new Response("no", { status: 404 })) as unknown as typeof fetch;
+    try {
+      expect(await defaultFetchPhoto("https://upload.wikimedia.org/x.jpg")).toBeNull();
+    } finally {
+      globalThis.fetch = orig;
+    }
   });
 });
 

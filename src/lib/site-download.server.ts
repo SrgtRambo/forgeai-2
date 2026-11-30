@@ -52,7 +52,17 @@ const zipName = (name: string): string =>
 
 async function defaultFetchPhoto(url: string): Promise<Uint8Array | null> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+    // A User-Agent is required: the photo libraries 403 bare requests
+    // (verified live 2026-11-29 — Openverse's thumbnail endpoint 403s
+    // a fetch with no UA). The generation finder load-checks each
+    // candidate WITH this header, so a photo that passes generation
+    // must also download here; without it the deploy silently dropped
+    // every photo and the live site shipped with zero images, even
+    // though the Studio preview showed them all.
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(10_000),
+      headers: { "User-Agent": "ForgeAI-Studio/1.0" },
+    });
     if (!res.ok) return null;
     return new Uint8Array(await res.arrayBuffer());
   } catch {
