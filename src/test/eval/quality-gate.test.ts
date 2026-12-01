@@ -53,6 +53,20 @@ describe("generation quality gate", () => {
       expect(files["js/fx.js"]).toBeTruthy();
       expect(String(files["js/fx.js"])).toContain("-320 * (pos - target) - 32 * vel");
       expect(files["js/vendor/gsap.min.js"]).toBeTruthy();
+      // The whole kit, on every brief — css + js + all three vendors
+      // in the file set, and the home page links and loads them. This
+      // is the "every site, every time" guarantee (2026-12-01): a
+      // build that drops any of these fails the gate instead of
+      // shipping a motionless site.
+      expect("css/fx.css" in files).toBe(true);
+      expect(files["js/vendor/ScrollTrigger.min.js"]).toBeTruthy();
+      expect(files["js/vendor/lenis.min.js"]).toBeTruthy();
+      const indexHtml = String(files["index.html"]);
+      expect(indexHtml).toContain('<link rel="stylesheet" href="css/fx.css">');
+      expect(indexHtml).toContain('<script defer src="js/vendor/gsap.min.js"></script>');
+      expect(indexHtml).toContain('<script defer src="js/vendor/ScrollTrigger.min.js"></script>');
+      expect(indexHtml).toContain('<script defer src="js/vendor/lenis.min.js"></script>');
+      expect(indexHtml).toContain('<script defer src="js/fx.js"></script>');
       expect(String(files["css/site.css"])).toContain("--spring-touch: cubic-bezier(0.22, 1.36, 0.36, 1)");
       expect(String(files["css/site.css"])).toContain(".micro-label");
       // Mobile nav by construction, on every brief: the hamburger toggle

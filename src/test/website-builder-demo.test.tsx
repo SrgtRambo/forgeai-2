@@ -212,7 +212,7 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
     }));
   });
 
-  it("shows the edit chat in the workspace and marks the draft unsaved when an edit lands", async () => {
+  it("shows the edit chat in the workspace and saves the edit to the draft automatically", async () => {
     const request: WebsiteRequest = {
       ...emptyRequest(),
       name: "Northside Bike Works",
@@ -242,7 +242,8 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
       plan: edited!, changed: ["Updated the hero section on Home"], fixes: [],
       score: { score: 98, checks: [] }, provider: "openrouter", model: "deepseek/deepseek-v3.2",
     });
-    const { setPlan } = renderBuilder({ request, plan, savedId: "saved-project", initialStep: 4 });
+    vi.mocked(updateProjectDraft).mockResolvedValue({ id: "saved-project" } as never);
+    const { setPlan, onSaved } = renderBuilder({ request, plan, savedId: "saved-project", initialStep: 4 });
 
     expect(screen.getByText("Ask ForgeAI to edit")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Ask for an edit"), { target: { value: "Shorten the hero headline." } });
@@ -251,8 +252,15 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
     await waitFor(() => expect(editDraft).toHaveBeenCalledWith("saved-project", "Shorten the hero headline.", []));
     expect(setPlan).toHaveBeenCalledWith(edited);
     expect(screen.getByText("Updated the hero section on Home")).toBeInTheDocument();
-    // An edit is an unsaved change: the draft needs saving (which clears
-    // the approval) before it can deploy again.
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument();
+    // Engrained (2026-12-01): the edit is saved to the stored draft
+    // the moment it lands — no separate save step, and the draft is
+    // not left unsaved if the tab closes. Saving clears the approval,
+    // as any draft change does.
+    await waitFor(() => expect(updateProjectDraft).toHaveBeenCalledTimes(1));
+    expect(updateProjectDraft).toHaveBeenCalledWith("saved-project", expect.objectContaining({
+      plan: expect.objectContaining({ businessName: "Northside Bike Works" }),
+    }));
+    expect(onSaved).toHaveBeenCalledWith("saved-project");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument());
   });
 });

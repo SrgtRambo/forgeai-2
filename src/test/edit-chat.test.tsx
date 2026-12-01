@@ -41,6 +41,7 @@ async function send(text: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   mockedEditDraft.mockResolvedValue(okResult());
 });
 
@@ -122,5 +123,38 @@ describe("EditChat", () => {
     fireEvent.change(screen.getByLabelText("Ask for an edit"), { target: { value: "   " } });
     expect(screen.getByRole("button", { name: "Send edit request" })).toBeDisabled();
     expect(mockedEditDraft).not.toHaveBeenCalled();
+  });
+
+  it("keeps the conversation with the project, so a reload reopens the same chat", async () => {
+    // 2026-12-01: history used to live only in component state, so a
+    // reload started a blank chat and follow-ups lost their context.
+    const first = renderChat();
+    await send("Shorten the hero headline.");
+    await waitFor(() => expect(mockedEditDraft).toHaveBeenCalledTimes(1));
+    // Wait for the reply to land before reading storage: the persist
+    // effect runs after the assistant message renders.
+    await waitFor(() => expect(screen.getByText("Updated the hero section on Home")).toBeInTheDocument());
+
+    const stored = JSON.parse(localStorage.getItem("forge-edit-chat:p1") ?? "[]") as Array<{ role: string; content: string }>;
+    expect(stored.map((m) => m.content)).toEqual(["Shorten the hero headline.", "Updated the hero section on Home"]);
+
+    // A fresh mount for the same project restores the turns and sends
+    // them as history on the next edit.
+    first.unmount();
+    renderChat();
+    expect(screen.getByText("Shorten the hero headline.")).toBeInTheDocument();
+    expect(screen.getByText("Updated the hero section on Home")).toBeInTheDocument();
+    await send("Shorter still.");
+    await waitFor(() => expect(mockedEditDraft).toHaveBeenCalledTimes(2));
+    expect(mockedEditDraft).toHaveBeenNthCalledWith(2, "p1", "Shorter still.", [
+      { role: "user", content: "Shorten the hero headline." },
+      { role: "assistant", content: "Updated the hero section on Home" },
+    ]);
+  });
+
+  it("starts a fresh chat for a different project", () => {
+    localStorage.setItem("forge-edit-chat:p1", JSON.stringify([{ role: "user", content: "Shorten the hero headline." }]));
+    renderChat({ projectId: "p2" });
+    expect(screen.queryByText("Shorten the hero headline.")).not.toBeInTheDocument();
   });
 });

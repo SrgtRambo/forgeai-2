@@ -1,10 +1,11 @@
 // The Studio edit chat: the person generating the site asks for a change
 // ("shorten the hero headline", "add a pricing section") and the AI edits
 // the saved draft as a targeted patch. The new plan goes straight into the
-// preview; nothing is saved here — the Studio's save() does that, and
-// saving clears the approval, so an edited draft needs approving again.
-// History lives in component state for the session (v1): a reload starts
-// a fresh chat, the draft itself is unaffected.
+// preview and the Studio saves it to the stored draft immediately, so a
+// chat edit is engrained — no separate save step, and nothing is lost if
+// the tab closes. Saving clears the approval, so an edited draft needs
+// approving again. The conversation itself persists with the project in
+// localStorage, so a reload reopens the same chat instead of a blank one.
 import { useEffect, useRef, useState } from "react";
 import { Check, Loader2, Send, Sparkles } from "lucide-react";
 
@@ -12,6 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { editDraft, type EditChatMessage } from "@/lib/api";
 import type { SitePlan } from "@/lib/site-plan";
+
+const storageKey = (projectId: string) => `forge-edit-chat:${projectId}`;
+const MAX_STORED_MESSAGES = 30;
 
 interface DisplayMessage extends EditChatMessage {
   changed?: string[];
@@ -30,6 +34,38 @@ export function EditChat(props: {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  // The stored conversation has loaded for this project; the persist
+  // effect must not run before that, or it would overwrite the stored
+  // turns with the initial empty list.
+  const loadedRef = useRef(false);
+
+  // Reopen the stored conversation when the project changes.
+  useEffect(() => {
+    loadedRef.current = false;
+    if (!projectId) {
+      setMessages([]);
+      loadedRef.current = true;
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(storageKey(projectId));
+      const stored = raw ? (JSON.parse(raw) as DisplayMessage[]) : [];
+      setMessages(Array.isArray(stored) ? stored.slice(-MAX_STORED_MESSAGES) : []);
+    } catch {
+      setMessages([]);
+    }
+    loadedRef.current = true;
+  }, [projectId]);
+
+  // Keep the stored conversation current as the chat grows.
+  useEffect(() => {
+    if (!projectId || !loadedRef.current) return;
+    try {
+      localStorage.setItem(storageKey(projectId), JSON.stringify(messages.slice(-MAX_STORED_MESSAGES)));
+    } catch {
+      // Storage full or unavailable — the chat still works in memory.
+    }
+  }, [messages, projectId]);
 
   useEffect(() => {
     const list = listRef.current;
@@ -39,7 +75,7 @@ export function EditChat(props: {
   const busy = disabled || sending;
   const hint = !projectId
     ? "Save the draft first — edits need a saved project."
-    : "Describe a change. It shows in the preview right away; save to keep it.";
+    : "Describe a change. It shows in the preview right away and saves to the draft automatically.";
 
   const send = async () => {
     const text = input.trim();

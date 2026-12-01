@@ -72,7 +72,9 @@ export function defaultSiteDesign(request: WebsiteRequest | null): SiteDesignPla
     spacing: request?.density === "compact" ? "compact" : request?.density === "spacious" ? "airy" : "balanced",
     palette: style === "warm" ? "warm" : style === "bold" ? "dark" : style === "muted" ? "muted" : "light",
     imagery: portfolio ? "portfolio" : request?.industry ? "workspace" : "none",
-    motion: style === "muted" ? "none" : "subtle",
+    // Motion is always on: a "muted" style used to default to "none",
+    // which shipped motionless sites (2026-12-01).
+    motion: "subtle",
   };
 }
 

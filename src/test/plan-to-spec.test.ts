@@ -231,6 +231,25 @@ describe("planToSpec — style to preset mapping", () => {
     expect(paletteOf(withStyleAndIndustry("muted", "Bicycle repair")).bg).toBe("#ece9e2");
   });
 
+  it("motion 'none' never reaches a spec — it falls back to subtle", () => {
+    // 2026-12-01: a "muted" style defaulted to motion "none" and the
+    // prompt offered "none" for formal businesses, so those sites
+    // shipped with no transitions at all. Every site gets motion now.
+    const none = cleanPlan({
+      ...northsidePlan(),
+      design: { ...northsidePlan().design, motion: "none" },
+    })!;
+    expect((planToSpec(none, PROJECT_ID).spec.design as { motion: string }).motion).toBe("subtle");
+    // An "expressive" plan normalizes to the same "subtle" spec —
+    // the spec only carries subtle, the plan keeps the distinction
+    // for the preview.
+    const expressive = cleanPlan({
+      ...northsidePlan(),
+      design: { ...northsidePlan().design, motion: "expressive" },
+    })!;
+    expect((planToSpec(expressive, PROJECT_ID).spec.design as { motion: string }).motion).toBe("subtle");
+  });
+
   it("a hero with a photo uses the split-image variant; without one it stays centered", () => {
     const pages = planToSpec(northsidePlan(), PROJECT_ID).spec.pages as Array<{
       slug: string;

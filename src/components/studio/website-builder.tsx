@@ -644,11 +644,15 @@ export function WebsiteBuilder(props: {
     }
   };
 
-  async function save() {
-    if (!plan) return;
+  async function save(nextPlan = plan) {
+    // nextPlan lets a caller save a plan that is not yet in state —
+    // the edit chat applies a patch and saves it in the same breath,
+    // so the edit is engrained in the stored draft immediately.
+    const target = nextPlan ?? plan;
+    if (!target) return;
     setSaving(true);
     try {
-      const input = { name: r.name.trim() || plan.businessName, brief: r.description.trim(), plan: { ...plan, request: r } };
+      const input = { name: r.name.trim() || target.businessName, brief: r.description.trim(), plan: { ...target, request: r } };
       const saved = savedId ? await updateProjectDraft(savedId, input) : await saveProject(input);
       setDirty(false);
       // A saved change is a new draft: the old approval does not carry
@@ -1030,10 +1034,15 @@ export function WebsiteBuilder(props: {
           <aside className="space-y-4">
             <EditChat
               projectId={savedId}
-              disabled={busy}
+              disabled={busy || saving}
               onEditApplied={(next) => {
+                // Engrained (2026-12-01): a chat edit is saved to the
+                // stored draft the moment it is applied — no separate
+                // save step, and nothing is lost if the tab closes.
+                // Saving clears the approval, as any draft change does.
                 setPlan(next);
                 setDirty(true);
+                void save(next);
               }}
             />
             <div className="rounded-xl border border-border bg-card/70 p-4">

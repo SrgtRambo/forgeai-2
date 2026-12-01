@@ -1,10 +1,15 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { FX_KIT_ASSETS } from "../lib/fx-kit-assets.server";
-import { buildFxCss, buildFxJs, setFxKitAssets } from "../../backend/src/site/build.js";
+import { assertFxKitAvailable, buildFxCss, buildFxJs, setFxKitAssets } from "../../backend/src/site/build.js";
 import { specForAvailableKit } from "../lib/site-download.server";
 
 describe("effects-kit assets", () => {
+  it("assertFxKitAvailable passes with the bundled kit — a missing kit is a failed build, not a motionless site", () => {
+    // 2026-12-01: every build (ZIP, deploy, preview, jobs) runs this
+    // guard; a kit that failed to load throws instead of shipping.
+    expect(() => assertFxKitAvailable()).not.toThrow();
+  });
   it("bundles the kit text so production builds ship motion", () => {
     // Regression (live 2026-12-01): the kit was imported only for its
     // side effect and the bundler dropped it (package.json

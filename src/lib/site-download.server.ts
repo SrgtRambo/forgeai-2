@@ -130,19 +130,23 @@ export async function buildSiteFilesForPlan(
  * (fx-kit.js + vendored GSAP/Lenis) is bundled into the server via
  * ?raw imports (fx-kit-assets.server.ts), so it is present in the
  * bundled runtime too — motion ships in production ZIPs and deploys.
- * This stays as the safety net: if the kit text ever did not load, a
- * motion build would reference JS files the ZIP does not contain
- * (verified: the HTML keeps its <script src> tags while js/fx.js and
- * the vendor files are missing), so motion degrades to none and the
- * ZIP stays self-consistent.
+ * There is no silent degradation any more (2026-12-01): a missing
+ * kit used to degrade motion to "none" and ship a motionless site,
+ * which is exactly how both live sites ended up with no effects at
+ * all. Now a missing kit throws here, and buildSite's own
+ * assertFxKitAvailable throws on every other build path, so a
+ * kit-less build can never ship.
  */
 export function specForAvailableKit(
   spec: Record<string, unknown>,
   fxKitJs: string,
 ): Record<string, unknown> {
-  const design = spec.design as Record<string, unknown> | undefined;
-  if (!design || design.motion === "none" || fxKitJs) return spec;
-  return { ...spec, design: { ...design, motion: "none" } };
+  if (!fxKitJs) {
+    throw new Error(
+      "Effects kit is missing from the bundled runtime — refusing to build a site without transitions.",
+    );
+  }
+  return spec;
 }
 
 export function createDownloadHandler(deps: DownloadHandlerDeps) {

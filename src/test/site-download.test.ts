@@ -154,17 +154,19 @@ const get = (handler: (r: Request) => Promise<Response>, projectId: string, toke
 
 describe("specForAvailableKit — effects kit missing in the bundled runtime", () => {
   const subtle = { design: { motion: "subtle" } };
-  it("degrades motion to none when the kit did not load", () => {
-    const out = specForAvailableKit(subtle, "") as { design: { motion: string } };
-    expect(out.design.motion).toBe("none");
+  it("refuses to build when the kit did not load instead of degrading to motionless", () => {
+    // 2026-12-01: the old behaviour degraded motion to "none" and
+    // shipped a motionless site — that is how both live sites ended
+    // up with no effects at all. A missing kit is a failed build.
+    expect(() => specForAvailableKit(subtle, "")).toThrow(/without transitions/);
     expect(subtle.design.motion).toBe("subtle");
   });
   it("keeps motion when the kit loaded", () => {
     expect(specForAvailableKit(subtle, "/* fx kit */")).toBe(subtle);
   });
-  it("leaves a motionless spec alone", () => {
+  it("keeps a spec even when its motion says none — plan-to-spec never emits none now", () => {
     const none = { design: { motion: "none" } };
-    expect(specForAvailableKit(none, "")).toBe(none);
+    expect(specForAvailableKit(none, "/* fx kit */")).toBe(none);
   });
 });
 

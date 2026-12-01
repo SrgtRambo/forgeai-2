@@ -28,6 +28,7 @@ export interface BuiltSite {
   imageCredits: BuildImage[];
 }
 export function fxEnabled(spec: unknown): boolean;
+export function assertFxKitAvailable(): void;
 export function buildFxCss(spec: unknown): string;
 export function buildFxJs(spec: unknown): string;
 /** Override the kit assets read from disk (see build.js). Empty strings never override. */

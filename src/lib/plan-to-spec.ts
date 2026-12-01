@@ -149,9 +149,14 @@ function resolveDesign(plan: SitePlan, businessType: string): SpecDesign {
             : null;
   const base = byStyle ?? defaultPresetFor({ businessType });
   const design = presetDesign(base);
-  // The plan's own density and motion win over the preset.
+  // The plan's own density and motion win over the preset. Motion is
+  // never "none": every site ships transitions, so a stale or model
+  // written "none" falls back to "subtle" instead of shipping a
+  // motionless site (2026-12-01). The spec only carries "subtle" —
+  // the plan keeps "expressive" for the preview, the spec normalizes
+  // it here, as before.
   design.density = plan.density === "compact" ? "compact" : "airy";
-  design.motion = plan.design.motion === "none" ? "none" : "subtle";
+  design.motion = "subtle";
   // The plan's accent colours the preset. The accent role is never
   // contrast-checked; the brand role is, so a light accent on a light
   // ground keeps the preset brand instead of failing validation.

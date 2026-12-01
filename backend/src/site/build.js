@@ -73,8 +73,31 @@ export function setFxKitAssets(assets) {
   }
 }
 
-/** The effects kit ships when the spec allows motion; skew only for expressive. */
-export function fxEnabled(spec) { return !!spec.design?.motion && spec.design.motion !== "none"; }
+/** The effects kit ships on every site, every time (2026-12-01): there
+ *  is no motionless build any more. The kit files, the fx.css link and
+ *  the fx.js + vendor script tags are unconditional; the spec's motion
+ *  ("subtle" / "expressive") only chooses which effects run. */
+export function fxEnabled(_spec) { return true; }
+/** Fail loudly when the kit did not load instead of shipping a site
+ *  whose HTML references js/fx.js and vendor files that are not
+ *  there. Called at the top of buildSite, so every build path (ZIP,
+ *  deploy, preview, jobs) refuses a kit-less build rather than
+ *  silently producing a motionless site — the exact failure live
+ *  2026-12-01, when the kit was tree-shaken out of the bundle and
+ *  both live sites shipped with no effects at all. */
+export function assertFxKitAvailable() {
+  const missing = [];
+  if (!FX_KIT_CSS) missing.push("css/fx.css");
+  if (!FX_KIT_JS) missing.push("js/fx.js");
+  for (const [name, content] of Object.entries(FX_VENDOR)) {
+    if (!content) missing.push(`js/vendor/${name}`);
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `Effects kit is missing from the bundled runtime (${missing.join(", ")}) — refusing to build a site without transitions.`,
+    );
+  }
+}
 export function buildFxCss(spec) {
   if (!fxEnabled(spec) || !FX_KIT_CSS) return "";
   const brand = spec.design?.palette?.brand;
@@ -1697,6 +1720,10 @@ function resolveAnalytics(raw) {
  * else spec.meta.analytics) bakes the gtag.js snippet + the Search
  * Console verification meta into <head>; unset means no GA code. */
 export async function buildSite(spec, images = [], options = {}) {
+  // Transitions on every site, every time: refuse a build whose kit
+  // did not load rather than shipping a motionless site (see
+  // assertFxKitAvailable above).
+  assertFxKitAvailable();
   const { baseUrl = "" } = options;
   const files = {};
   const usedSections = [];
