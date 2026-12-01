@@ -10,8 +10,12 @@ const request = { ...emptyRequest(), name: "Northside Bike Works", industry: "Bi
   audience: "Commuters", pages: ["services", "contact"], features: ["contact-form"] };
 const plan = { businessName: "Northside Bike Works", tagline: "Ride in, ride home", accent: "teal", seo: { title: "Northside Bike Works", description: "Same-day bike repairs for commuters." }, pages: [
   { key: "home", label: "Home", sections: [{ type: "hero", title: "Back on the road by five", body: "Drop your bike before work.", items: [], cta: "Book a repair" }, { type: "about", title: "Built for commuters", body: "We fix what gets you to work.", items: [], cta: null }] },
-  { key: "services", label: "Services", sections: [{ type: "services", title: "Repairs", body: "Common commuter fixes.", items: [{ title: "Tune-up", text: "Gears and brakes.", price: "$45" }], cta: null }] },
-  { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Get in touch", body: "Send us a message. Call 555-123-4567.", items: [], cta: null }] }] };
+  // Inner pages carry supporting sections too (2026-12-01): a
+  // one-section page fails the pages-filled gate. Testimonials and
+  // hours would be stripped by checkPlan here (no quotes or hours in
+  // the brief), so the supports are a process list and an FAQ.
+  { key: "services", label: "Services", sections: [{ type: "services", title: "Repairs", body: "Common commuter fixes.", items: [{ title: "Tune-up", text: "Gears and brakes.", price: "$45" }], cta: null }, { type: "process", title: "How it works", body: "", items: [{ title: "Drop it off", text: "Bring the bike in before work." }, { title: "We fix it", text: "Same-day repairs while you wait." }, { title: "Ride home", text: "Pick it up on your way back." }], cta: null }] },
+  { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Get in touch", body: "Send us a message. Call 555-123-4567.", items: [], cta: null }, { type: "faq", title: "Good to know", body: "", items: [{ title: "Do I need to book?", text: "No — walk-ins are welcome for a quick look." }, { title: "How long does a repair take?", text: "Most repairs are done the same day." }], cta: null }] }] };
 const answer = (p: unknown = plan) => Response.json({ choices: [{ message: { content: JSON.stringify(p) } }] });
 const req = (auth = "Bearer t", body: unknown = { request }) => new Request("http://x/api", { method: "POST", headers: auth ? { authorization: auth } : {}, body: JSON.stringify(body) });
 const listing = (over: Record<string, unknown> = {}, id = KILO_MODEL) => ({ data: [{ id, pricing: { prompt: "0", completion: "0" }, supported_parameters: ["max_tokens", "response_format"], architecture: { output_modalities: ["text"] }, ...over }] });

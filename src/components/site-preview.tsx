@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Menu, X } from "lucide-react";
+import { ChevronDown, Menu, X } from "lucide-react";
 import { composeSections, type SiteDesignPlan, type SiteComposition } from "@/lib/site-design";
 import { DARK_FITS_BUSINESS, inferBusinessType } from "@/lib/plan-to-spec";
 import { creditLine, type ArtImage } from "@/lib/site-images";
@@ -224,16 +224,7 @@ function Items({ s, c, l, composition, design, palette }: {
     );
   }
   if (s.type === "faq") {
-    return (
-      <dl className="mt-6 max-w-2xl space-y-5">
-        {s.items.map((i, n) => (
-          <div key={n}>
-            <dt className="font-semibold">{i.title}</dt>
-            {i.text && <dd className="mt-1 text-sm text-slate-600">{i.text}</dd>}
-          </div>
-        ))}
-      </dl>
-    );
+    return <FaqItems s={s} l={l} palette={palette} />;
   }
   return (
     <ul className="mt-6 grid gap-4 @md:grid-cols-2 @4xl:grid-cols-3">
@@ -245,6 +236,41 @@ function Items({ s, c, l, composition, design, palette }: {
         </li>
       ))}
     </ul>
+  );
+}
+
+function FaqItems({ s, l, palette }: { s: PlanSection; l: L; palette: SitePalette }) {
+  // The preview FAQ is a working accordion, like the built site
+  // (2026-12-01): tap a question and its answer opens. It used to
+  // render every answer at once with nothing to tap, so the draft
+  // review never showed the accordion at all.
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const toggle = (n: number) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(n)) next.delete(n);
+      else next.add(n);
+      return next;
+    });
+  return (
+    <div className="mt-6 max-w-2xl space-y-3">
+      {s.items.map((i, n) => (
+        <div key={n} className={`overflow-hidden ${l.card} ${l.radius}`}>
+          <button
+            type="button"
+            aria-expanded={open.has(n)}
+            onClick={() => toggle(n)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left font-semibold"
+          >
+            {i.title}
+            <ChevronDown className={`size-4 shrink-0 transition-transform ${open.has(n) ? "rotate-180" : ""}`} aria-hidden />
+          </button>
+          {open.has(n) && i.text && (
+            <p style={{ color: palette.muted }} className="px-4 pb-4 text-sm leading-relaxed">{i.text}</p>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 

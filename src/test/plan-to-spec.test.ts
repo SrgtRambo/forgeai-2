@@ -115,6 +115,37 @@ describe("planToSpec — Northside Bike Works plan", () => {
     expect(auditBuiltFiles(files)).toEqual([]);
   });
 
+  it("closes every page with a call-to-action band, reusing the home CTA", () => {
+    // 2026-12-01: inner pages used to end after their one section and
+    // read as stubs next to the full home page. Every page now ends
+    // with the CTA band; a page that already has one keeps its own.
+    const { spec } = planToSpec(northsidePlan(), PROJECT_ID);
+    const pages = spec.pages as Array<{ slug: string; sections: Array<{ type: string }> }>;
+    const home = pages.find((p) => p.slug === "index")!;
+    expect(home.sections.filter((s) => s.type === "cta")).toHaveLength(1);
+    for (const slug of ["about", "services", "contact"]) {
+      const page = pages.find((p) => p.slug === slug)!;
+      expect(page.sections.filter((s) => s.type === "cta")).toHaveLength(1);
+      // Second-to-last: the footer closes the page.
+      expect(page.sections.at(-2)?.type).toBe("cta");
+    }
+  });
+
+  it("closes every page with a call-to-action band even when the plan has no CTA at all", () => {
+    const noCta = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.filter((s) => s.type !== "cta"),
+      })),
+    })!;
+    const { spec } = planToSpec(noCta, PROJECT_ID);
+    const pages = spec.pages as Array<{ slug: string; sections: Array<{ type: string }> }>;
+    for (const page of pages) {
+      expect(page.sections.filter((s) => s.type === "cta")).toHaveLength(1);
+    }
+  });
+
   it("breaks sections apart and keeps figures inside the viewport", async () => {
     const { files } = await buildConverted();
     const css = String(files["css/site.css"]);

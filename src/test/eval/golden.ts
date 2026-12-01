@@ -87,12 +87,23 @@ export function buildGoldenPlan(req: WebsiteRequest, c: GoldenContent): SitePlan
     },
     {
       key: "services", label: "Services",
-      sections: [sec("services", c.servicesPageTitle, c.servicesPageBody, c.servicesPageItems.map((s) => item(s.title, s.text, s.price ?? null)))],
+      sections: [
+        sec("services", c.servicesPageTitle, c.servicesPageBody, c.servicesPageItems.map((s) => item(s.title, s.text, s.price ?? null))),
+        // Inner pages carry supporting sections too (2026-12-01): a
+        // one-section services page reads as a stub next to Home.
+        sec("testimonials", "What customers say", "", c.testimonials.map((t) => item(t.name, t.text))),
+      ],
     },
-    ...(c.menu ? [{ key: "menu", label: "Menu", sections: [sec("menu", c.menu.title, c.menu.body, c.menu.items.map((m) => item(m.title, m.text, m.price ?? null)))] }] : []),
+    ...(c.menu ? [{ key: "menu", label: "Menu", sections: [
+      sec("menu", c.menu.title, c.menu.body, c.menu.items.map((m) => item(m.title, m.text, m.price ?? null))),
+      sec("testimonials", "What customers say", "", c.testimonials.map((t) => item(t.name, t.text))),
+    ] }] : []),
     {
       key: "contact", label: "Contact",
-      sections: [sec("contact", c.contactTitle, c.contactBody)],
+      sections: [
+        sec("contact", c.contactTitle, c.contactBody),
+        sec("hours", "Opening hours", "", c.hours.map((h) => item(h.title, h.text))),
+      ],
     },
   ];
   const plan = cleanPlan({

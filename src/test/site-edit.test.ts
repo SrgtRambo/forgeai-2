@@ -8,6 +8,7 @@ import {
   type PlanEditOp,
 } from "../lib/site-edit";
 import type { PlanSection } from "../lib/site-plan";
+import { cleanPlan } from "../lib/site-plan";
 import { northsidePlan } from "./northside-plan-fixture";
 
 const heroSection: PlanSection = {
@@ -100,8 +101,8 @@ describe("applyPlanEdit on the real Northside plan", () => {
     expect(summarizeChanges(before, inserted!)).toEqual(["Added a faq section to About"]);
 
     const appended = applyPlanEdit(before, { op: "add-section", pageKey: "contact", sectionIndex: null, section: faq });
-    expect(appended!.pages[3]!.sections).toHaveLength(2);
-    expect(appended!.pages[3]!.sections[1]!.type).toBe("faq");
+    expect(appended!.pages[3]!.sections).toHaveLength(3);
+    expect(appended!.pages[3]!.sections[2]!.type).toBe("faq");
   });
 
   it("removes one section and nothing else", () => {
@@ -153,7 +154,12 @@ describe("isEditInScope — the guard", () => {
   });
 
   it("rejects a remove that deletes a whole page (last section of a one-section page)", () => {
-    const before = northsidePlan();
+    // The fixture's inner pages each carry two sections since
+    // 2026-12-01, so the one-section page is built inline here.
+    const before = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => (p.key === "contact" ? { ...p, sections: p.sections.slice(0, 1) } : p)),
+    })!;
     const op: PlanEditOp = { op: "remove-section", pageKey: "contact", sectionIndex: 0 };
     const after = applyPlanEdit(before, op)!;
     expect(after.pages.find((p) => p.key === "contact")).toBeUndefined();

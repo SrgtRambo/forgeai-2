@@ -605,6 +605,23 @@ export function planToSpec(
   const primaryAction =
     plan.design.primaryAction === "book" ? "book" : "contact";
 
+  // Every page closes with a call-to-action band (2026-12-01): inner
+  // pages used to end after their one section, so they read as stubs
+  // next to the full home page. The band reuses the plan's own CTA
+  // copy (the home page's, when the model wrote one); a page that
+  // already has a CTA keeps its own. When the plan has no CTA at all,
+  // the band is built from the tagline and the home hero's button.
+  const planCta = plan.pages.flatMap((p) => p.sections).find((s) => s.type === "cta") ?? null;
+  const homeHeroCta = plan.pages[0]?.sections.find((s) => s.type === "hero")?.cta ?? null;
+  const fallbackCta: PlanSection = {
+    type: "cta",
+    title: "Get started",
+    body: plan.tagline,
+    items: [],
+    cta: homeHeroCta ?? (primaryAction === "book" ? "Book now" : "Get in touch"),
+    imageQuery: null,
+  };
+
   let renderedContactForm = false;
   let renderedBooking = false;
   // One running count across pages, so every rendered contact form gets
@@ -672,6 +689,12 @@ export function planToSpec(
       if (details) (form.content as Record<string, unknown>).details = details;
       converted.push(form);
       renderedContactForm = true;
+    }
+
+    // Every page closes with the call-to-action band (see above): a
+    // page that already carries one keeps its own.
+    if (!converted.some((s) => s.type === "cta")) {
+      push(mapSection(planCta ?? fallbackCta, ctx));
     }
 
     converted.push({

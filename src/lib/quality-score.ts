@@ -129,6 +129,17 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
     detail: missingPages.length ? `Missing: ${missingPages.join(", ")}` : `${plan.pages.length} pages, all requested ones present`,
   });
 
+  // Fullness (2026-12-01): every page beyond Home carries at least
+  // two sections of its own. A one-section inner page reads as a stub
+  // next to the full home page — the converter adds the hero and the
+  // closing CTA, but the page itself still needs supporting content.
+  const thinPages = plan.pages.filter((p) => p.key !== "home" && p.sections.length < 2).map((p) => p.key);
+  checks.push({
+    id: "pages-filled", label: "Every page beyond Home has at least two sections", weight: 15,
+    passed: thinPages.length === 0,
+    detail: thinPages.length ? `Thin pages (one section): ${thinPages.join(", ")}` : `${plan.pages.length} pages, every inner page has 2+ sections`,
+  });
+
   // Completeness: every supportable requested feature became a section.
   const missingFeatures = req.features.filter((f) => {
     if (!featureSupported(f, req)) return false;
@@ -356,6 +367,28 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
       navRules ? "" : "CSS lacks the mobile nav rules",
       overflowGuard ? "" : "CSS lacks the overflow-x guard",
     ].filter(Boolean).join("; ") || "hamburger toggle, mobile nav rules and overflow guard present",
+  });
+
+  // Fullness on the built output (2026-12-01): every built page has
+  // at least three content sections and a call-to-action band. The
+  // nav, footer and account sections do not count — the converter
+  // adds the hero and the closing CTA, so a page below three means
+  // the converter's backstop did not run. A page with a single
+  // section reads as a stub next to the full home page.
+  const thinBuilt: string[] = [];
+  for (const [path, content] of htmlFiles) {
+    const html = String(content);
+    const classes = [...html.matchAll(/<section[^>]*class="([^"]*)"/g)].map((m) => m[1]!);
+    const contentSections = classes.filter((c) => !c.includes("nav-section") && !c.includes("forge-account"));
+    const hasCta = contentSections.some((c) => c.split(/\s+/).includes("cta"));
+    if (contentSections.length < 3 || !hasCta) {
+      thinBuilt.push(`${path}: ${contentSections.length} section(s)${hasCta ? "" : ", no call-to-action"}`);
+    }
+  }
+  checks.push({
+    id: "built-pages-complete", label: "Every built page is full — at least 3 sections and a call-to-action band", weight: 5,
+    passed: thinBuilt.length === 0,
+    detail: thinBuilt.length ? thinBuilt.slice(0, 3).join("; ") : "every built page has 3+ sections and a call-to-action band",
   });
 
   return combine(checks);

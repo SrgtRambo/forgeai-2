@@ -155,3 +155,38 @@ describe("SitePreview hero", () => {
     expect(previewLook(planWithBoldHero("CrossFit gym", false)).heroDark).toBe(true);
   });
 });
+
+describe("SitePreview FAQ accordion", () => {
+  it("opens an answer when its question is tapped and closes it on a second tap", () => {
+    // 2026-12-01: the preview rendered every FAQ answer at once with
+    // nothing to tap, so the draft review never showed the accordion.
+    // The built site's accordion already worked — this is the preview
+    // catching up with it.
+    const request = { ...emptyRequest(), name: "Northside Bike Works" };
+    const plan = cleanPlan({
+      businessName: request.name,
+      request,
+      pages: [{
+        key: "home",
+        label: "Home",
+        sections: [
+          { type: "hero", title: "Back on the road today", body: "Same-day repairs.", items: [], cta: null },
+          {
+            type: "faq", title: "Good to know", body: "", cta: null,
+            items: [
+              { title: "Do I need to book?", text: "No — walk-ins are welcome.", price: null, imageQuery: null },
+              { title: "How long does a tune-up take?", text: "Most tune-ups are done the same day.", price: null, imageQuery: null },
+            ],
+          },
+        ],
+      }],
+    })!;
+    render(<SitePreview plan={plan} />);
+    expect(screen.queryByText("No — walk-ins are welcome.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Do I need to book\?/ }));
+    expect(screen.getByText("No — walk-ins are welcome.")).toBeInTheDocument();
+    expect(screen.queryByText("Most tune-ups are done the same day.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Do I need to book\?/ }));
+    expect(screen.queryByText("No — walk-ins are welcome.")).not.toBeInTheDocument();
+  });
+});

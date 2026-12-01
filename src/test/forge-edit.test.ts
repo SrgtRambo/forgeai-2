@@ -180,10 +180,12 @@ describe("edit chat handler", () => {
   });
 
   it("rejects an out-of-scope patch on every provider instead of saving a half-broken draft", async () => {
-    // Removing the only section of the contact page deletes the whole page:
-    // the merge is out of scope, so the handler retries, falls through the
+    // The patch names a section the contact page does not have (the
+    // fixture's inner pages each carry two sections since 2026-12-01,
+    // so no single remove deletes a whole page any more): the merge
+    // cannot apply it, so the handler retries, falls through the
     // chain, and answers 503 — the saved draft is untouched throughout.
-    const { d, seen } = mk(() => patchAnswer({ op: "remove-section", pageKey: "contact", sectionIndex: 0 }));
+    const { d, seen } = mk(() => patchAnswer({ op: "remove-section", pageKey: "contact", sectionIndex: 9 }));
     const r = await createEditHandler(d)(req());
     const body = await r.json();
     expect(r.status).toBe(503);

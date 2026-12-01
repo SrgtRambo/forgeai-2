@@ -211,6 +211,20 @@ export function northsidePlan(): SitePlan {
             cta: null,
             imageQuery: null,
           },
+          {
+            // Inner pages carry supporting sections too (2026-12-01):
+            // a one-section services page reads as a stub next to Home.
+            type: "testimonials",
+            title: "What riders say",
+            body: "",
+            items: [
+              { title: "Priya K.", text: "They fixed my commuter in an afternoon and it rides like new.", price: null, imageQuery: null },
+              { title: "Marco D.", text: "Best tune-up in the city, honest price every time.", price: null, imageQuery: null },
+              { title: "Ana R.", text: "My e-bike was back the same day.", price: null, imageQuery: null },
+            ],
+            cta: null,
+            imageQuery: null,
+          },
         ],
       },
       {
@@ -222,6 +236,18 @@ export function northsidePlan(): SitePlan {
             title: "Tell us what your bike needs",
             body: "Email hello@northsidebikes.example or call (555) 014-7780 — or send a message below.",
             items: [],
+            cta: null,
+            imageQuery: null,
+          },
+          {
+            // Inner pages carry supporting sections too (2026-12-01).
+            type: "hours",
+            title: "Opening hours",
+            body: "",
+            items: [
+              { title: "Mon–Fri", text: "7:30–18:00", price: null, imageQuery: null },
+              { title: "Saturday", text: "9:00–16:00", price: null, imageQuery: null },
+            ],
             cta: null,
             imageQuery: null,
           },

@@ -83,6 +83,28 @@ describe("generation quality gate", () => {
     });
   }
 
+  it("northside: a one-section services page fails pages-filled", () => {
+    // 2026-12-01: an inner page with a single section reads as a stub
+    // next to the full home page — the draft must not ship as-is.
+    const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
+    const plan = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => (p.key === "services" ? { ...p, sections: p.sections.slice(0, 1) } : p)),
+    })!;
+    const score = scoreDraft(plan, brief.request);
+    expect(failedIds(score)).toContain("pages-filled");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: a built page without a call-to-action band fails built-pages-complete", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = { ...files, "services.html": String(files["services.html"]).replace(/<section[^>]*class="[^"]*\bcta\b[^"]*"[\s\S]*?<\/section>/, "") };
+    const score = scoreCandidate(plan, brief.request, broken);
+    // The built check is weight 5, so the combined score stays above
+    // the bar — the failure is named, which is what the eval asserts.
+    expect(failedIds(score)).toContain("built-pages-complete");
+  });
+
   it("northside: missing a requested section fails features-complete", () => {
     const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
     const plan = cleanPlan({
