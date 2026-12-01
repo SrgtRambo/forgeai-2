@@ -21,9 +21,14 @@ function sectionId(content) {
 function ctaButton(ctx) {
   const { content } = ctx;
   if (!content.buttonLabel) return "";
-  const href = isRealHref(content.buttonHref) ? content.buttonHref : (ctx.navCta ? ctx.navCta.href : "");
+  const fromContent = isRealHref(content.buttonHref);
+  const href = fromContent ? content.buttonHref : (ctx.navCta ? ctx.navCta.href : "");
   if (!href) return "";
-  return `<a href="${esc(href)}" class="btn">${esc(content.buttonLabel)}</a>`;
+  // A booking target opens the booking modal instead of scrolling
+  // (app.js); only when the href came from the resolved primary
+  // action — a content-written href keeps its plain link behaviour.
+  const opensBooking = !fromContent && ctx.navCta?.focusForm;
+  return `<a href="${esc(href)}" class="btn"${opensBooking ? ` data-open-booking` : ""}>${esc(content.buttonLabel)}</a>`;
 }
 
 function imgUrl(ctx, id) {

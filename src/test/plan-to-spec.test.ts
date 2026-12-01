@@ -94,6 +94,40 @@ describe("planToSpec — Northside Bike Works plan", () => {
     expect(files["js/app.js"]).toBeTruthy();
   });
 
+  it("opens the booking form in a modal instead of scrolling to it", async () => {
+    const { files } = await buildConverted();
+    const index = String(files["index.html"]);
+    const css = String(files["css/site.css"]);
+    const appJs = String(files["js/app.js"]);
+    // One form, inside the dialog — the section itself is a CTA band.
+    expect(index).toContain('<dialog id="booking-modal" class="booking-modal"');
+    const dialog = /<dialog id="booking-modal"[\s\S]*?<\/dialog>/.exec(index)?.[0] ?? "";
+    expect(dialog).toContain('data-form-type="booking"');
+    expect(dialog).toContain('id="booking-form-success"');
+    expect(dialog).toContain('class="booking-modal-close"');
+    // Every "Book now" CTA opens the modal: hero, nav, and the band's
+    // own button. The href stays a real #booking anchor, so without
+    // JS it still scrolls to the section.
+    expect(index).toContain('data-open-booking');
+    expect(index).toContain('href="#booking"');
+    expect(appJs).toContain("showModal");
+    expect(appJs).toContain("booking-modal-close");
+    expect(auditBuiltFiles(files)).toEqual([]);
+  });
+
+  it("breaks sections apart and keeps figures inside the viewport", async () => {
+    const { files } = await buildConverted();
+    const css = String(files["css/site.css"]);
+    // Page breaks: alternating sections get a tinted band + hairline
+    // instead of running together on one flat background.
+    expect(css).toContain("nth-of-type(even)");
+    expect(css).toContain("color-mix(in srgb, var(--ink) 5%, var(--bg))");
+    // The browser's 40px default figure margins shifted every
+    // gallery item right of its column (right column cut off on
+    // phones); the base reset zeroes them once for all sections.
+    expect(css).toContain("figure { margin: 0; }");
+  });
+
   it("lands real photo bytes in the build, never a placeholder string", async () => {
     const { files, images } = await buildConverted();
     expect(images.length).toBeGreaterThan(0);

@@ -22,7 +22,11 @@ function navCta(ctx) {
   const href = isRealHref(content.ctaHref) ? content.ctaHref : (ctx.navCta ? ctx.navCta.href : "");
   const label = content.ctaLabel || (ctx.navCta ? ctx.navCta.label : "");
   if (!label || !href) return "";
-  return `<a href="${esc(href)}" class="nav-cta">${esc(label)}</a>`;
+  // A booking target opens the booking modal instead of scrolling
+  // (app.js); only when the href came from the resolved primary
+  // action — a content-written href keeps its plain link behaviour.
+  const opensBooking = !isRealHref(content.ctaHref) && ctx.navCta?.focusForm;
+  return `<a href="${esc(href)}" class="nav-cta"${opensBooking ? ` data-open-booking` : ""}>${esc(label)}</a>`;
 }
 
 /** The hamburger: hidden on desktop by the base CSS, shown at 768px and below. */

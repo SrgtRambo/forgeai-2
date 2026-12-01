@@ -235,7 +235,7 @@ const DELIVERY_CLAIMS = /has been sent|has been received|booking received|messag
 // Button classes app.js / fx.js actually wire. Any other <button> in
 // built output has no handler and is dead. forge-checkout-btn starts a
 // Stripe Checkout session; forge-signout-btn signs the customer out.
-const WIRED_BUTTON_CLASSES = ["faq-question", "showcase-tab", "fx-carousel-btn", "forge-checkout-btn", "forge-signout-btn", "nav-toggle"];
+const WIRED_BUTTON_CLASSES = ["faq-question", "showcase-tab", "fx-carousel-btn", "forge-checkout-btn", "forge-signout-btn", "nav-toggle", "booking-modal-close"];
 
 /**
  * Dead-link audit for built output: every link must go somewhere real,

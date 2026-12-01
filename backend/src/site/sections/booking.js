@@ -1,9 +1,15 @@
 // Booking section.
 // Variant: inline-form (date, time, party or service, name, contact).
-// With a site key the form POSTs to the Forge AI submissions API
-// (window.FORGE_SITE, see build.js); without one submissions save to
-// localStorage and the success message is honest about that
-// (see cta-targets.js).
+// The form opens in a modal (<dialog>) when the visitor hits a
+// "Book now" CTA — hero, nav, CTA band, or this section's own button
+// — instead of scrolling to the bottom of the page (2026-12-01).
+// The section itself renders as a CTA band; the form lives in the
+// dialog and nowhere else, so there is exactly one form with one set
+// of ids. With a site key the form POSTs to the Forge AI submissions
+// API (window.FORGE_SITE, see build.js); without one submissions save
+// to localStorage and the success message is honest about that
+// (see cta-targets.js). The variant key stays "inline-form" — saved
+// drafts reference it.
 
 import { honeypotFieldHtml, resolveSuccessMessage, turnstileWidgetHtml } from "../cta-targets.js";
 
@@ -52,30 +58,39 @@ export const variants = {
         <section class="booking inline-form" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
           <h2 id="${id}-heading">${heading}</h2>
           ${body ? `<p class="booking-body">${body}</p>` : ""}
-          <form id="${id}-form" data-form-type="booking"${ctx.siteKey ? ` data-site-key="${esc(ctx.siteKey)}"` : ""} novalidate>
-            ${fields
-              .map((f) => {
-                const options =
-                  f.type === "select" && Array.isArray(f.options)
-                    ? f.options.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("")
-                    : "";
-                // Availability hint (connectors plan §4.2): only on a
-                // keyed site — app.js fills it when the visitor picks
-                // a date, from GET /api/site/availability. Key-less
-                // builds keep today's plain inputs, no hint, no fetch.
-                const availabilityHint =
-                  f.name === "bookingTime" && ctx.siteKey
-                    ? `<p id="${id}-form-availability" class="availability-hint" role="status" aria-live="polite" hidden></p>`
-                    : "";
-                return `<div class="form-field"><label for="${id}-${f.name}">${esc(f.label)}</label>${f.type === "select" ? `<select id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>${options}</select>` : `<input type="${f.type}" id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>`}</div>${availabilityHint}`;
-              })
-              .join("")}
-            ${honeypotFieldHtml(id)}
-                ${turnstileWidgetHtml(ctx.turnstileSiteKey)}
-            <button type="submit" class="btn">${esc(form.submitLabel || "Request booking")}</button>
-            <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
-          </form>
-          <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "booking", !!ctx.formEndpoint || !!ctx.siteKey))}</p>
+          <div class="booking-band">
+            <a href="#${id}" data-open-booking class="btn booking-open-btn">${esc(form.openLabel || "Book now")}</a>
+          </div>
+          <dialog id="${id}-modal" class="booking-modal" aria-labelledby="${id}-modal-heading">
+            <div class="booking-modal-inner">
+              <button type="button" class="booking-modal-close" aria-label="Close booking form">&times;</button>
+              <h2 id="${id}-modal-heading">${heading}</h2>
+              <form id="${id}-form" data-form-type="booking"${ctx.siteKey ? ` data-site-key="${esc(ctx.siteKey)}"` : ""} novalidate>
+                ${fields
+                  .map((f) => {
+                    const options =
+                      f.type === "select" && Array.isArray(f.options)
+                        ? f.options.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("")
+                        : "";
+                    // Availability hint (connectors plan §4.2): only on a
+                    // keyed site — app.js fills it when the visitor picks
+                    // a date, from GET /api/site/availability. Key-less
+                    // builds keep today's plain inputs, no hint, no fetch.
+                    const availabilityHint =
+                      f.name === "bookingTime" && ctx.siteKey
+                        ? `<p id="${id}-form-availability" class="availability-hint" role="status" aria-live="polite" hidden></p>`
+                        : "";
+                    return `<div class="form-field"><label for="${id}-${f.name}">${esc(f.label)}</label>${f.type === "select" ? `<select id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>${options}</select>` : `<input type="${f.type}" id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>`}</div>${availabilityHint}`;
+                  })
+                  .join("")}
+                ${honeypotFieldHtml(id)}
+                    ${turnstileWidgetHtml(ctx.turnstileSiteKey)}
+                <button type="submit" class="btn">${esc(form.submitLabel || "Request booking")}</button>
+                <p id="${id}-form-message" class="form-message" role="status" aria-live="polite"></p>
+              </form>
+              <p id="${id}-form-success" class="success-message" hidden>${esc(resolveSuccessMessage(form, "booking", !!ctx.formEndpoint || !!ctx.siteKey))}</p>
+            </div>
+          </dialog>
         </section>
       `;
     },
@@ -84,6 +99,14 @@ export const variants = {
       .booking.inline-form > * { max-width:1120px; margin:0 auto; padding:0 var(--space-unit); }
       .booking h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 1); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:var(--ink); text-align:center; }
       .booking-body { font-family:var(--font-body); margin:0 auto calc(var(--space-unit) * 2); font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:var(--ink); max-width:60ch; text-align:center; }
+      .booking-band { text-align:center; }
+      .booking-band .btn { width:auto; min-width:220px; }
+      .booking.inline-form > dialog.booking-modal { max-width:560px; width:calc(100% - 2rem); padding:calc(var(--space-unit) * 1.5); border:none; border-radius:var(--radius); background:var(--bg); color:var(--ink); box-shadow:0 24px 64px rgba(0,0,0,0.35); }
+      .booking-modal::backdrop { background:rgba(0,0,0,0.55); }
+      .booking-modal-inner { position:relative; }
+      .booking-modal h2 { padding-right:2.5rem; }
+      .booking-modal-close { position:absolute; top:0; right:0; width:44px; height:44px; padding:0; border:none; border-radius:50%; background:transparent; color:var(--ink); font-size:1.5rem; line-height:1; cursor:pointer; }
+      .booking-modal-close:hover { background:var(--surface); }
       .booking form { background:var(--surface); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 1.5); max-width:520px; margin:0 auto; }
       .form-field { display:flex; flex-direction:column; gap:calc(var(--space-unit) * 0.35); margin-bottom:calc(var(--space-unit) * 1); }
       .form-field label { font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); color:var(--ink); }

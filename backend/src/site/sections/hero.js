@@ -25,7 +25,7 @@ function ctaRow(ctx, center = false) {
   const ctas = ctx.ctas;
   if (!ctas || (!ctas.primary && !ctas.secondary)) return "";
   const link = (cta, cls) =>
-    `<a href="${esc(cta.href)}" class="btn ${cls}"${cta.focusForm ? ` data-focus-form` : ""}>${esc(cta.label)}</a>`;
+    `<a href="${esc(cta.href)}" class="btn ${cls}"${cta.focusForm ? ` data-focus-form data-open-booking` : ""}>${esc(cta.label)}</a>`;
   return `<div class="hero-ctas${center ? " hero-ctas-center" : ""}">${ctas.primary ? link(ctas.primary, "hero-cta-primary") : ""}${ctas.secondary ? link(ctas.secondary, "btn-secondary hero-cta-secondary") : ""}</div>`;
 }
 

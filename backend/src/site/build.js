@@ -378,10 +378,35 @@ function buildCss(spec, usedSections) {
   };
   if (imgFilters[imageStyle]) lines.push(`main img { filter: ${imgFilters[imageStyle]}; }`);
   lines.push("h1, h2, h3, h4 { font-family: var(--font-display); margin-top: 0; line-height: 1.25; }");
+  // Figure reset: the browser default gives <figure> 40px inline
+  // margins, which the gallery/testimonial/feature sections never
+  // overrode — every gallery item sat 40px right of its column, so on
+  // a phone the right column was cut off at the viewport edge
+  // (verified live 2026-12-01: gallery figures at 245–410 in a 390
+  // viewport). Zero it once here instead of in every variant.
+  lines.push("figure { margin: 0; }");
   lines.push("h1 { font-size: clamp(2rem, 4vw + 1rem, 3.5rem); }");
   lines.push("h2 { font-size: clamp(1.5rem, 3vw + 0.5rem, 2.5rem); }");
   lines.push("h3 { font-size: clamp(1.25rem, 2vw + 0.5rem, 1.75rem); }");
   lines.push("section { padding: clamp(3rem, 6vw, 6rem) 0; }");
+  // Page breaks (2026-12-01): consecutive sections on one flat
+  // background run together with nothing separating them, so every
+  // other section gets a whisper of the ink colour over the page
+  // background plus a hairline at its top edge. The tint lives in
+  // its own variable computed from the inherited --bg; --bg itself
+  // is NEVER redefined here — a self-referencing --bg (color-mix
+  // over var(--bg) inside --bg) goes invalid in Chrome (the hero's
+  // computed --bg came back empty and its gradient vanished), and
+  // pointing --bg at a tint variable that itself reads --bg is a
+  // mutual cycle that invalidated every even section including the
+  // brand CTA band. Specificity is deliberately (0,3,2), above a
+  // variant's (0,2,0), so the tint wins over the plain var(--bg) /
+  // var(--surface) section backgrounds; .hero and .cta are excluded
+  // because they paint deliberate gradients and brand bands, and
+  // tones win via their !important backgrounds.
+  lines.push(
+    "main > section:nth-of-type(even):not(.hero):not(.cta) { --section-tint: color-mix(in srgb, var(--ink) 5%, var(--bg)); background: var(--section-tint); border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); }",
+  );
   lines.push("p { margin: 0 0 1rem; }");
   lines.push(
     "ul, ol { padding-left: 1.5rem; margin: 0 0 1rem; }",
@@ -759,20 +784,56 @@ function buildJs(spec) {
     });
   });
 
+  // "Book now" opens the booking form in a modal (<dialog>) instead
+  // of scrolling to the bottom of the page. Every CTA that targets
+  // the booking section carries data-open-booking (hero, nav, CTA
+  // band, the booking section's own button). When the dialog exists
+  // on this page it opens in place and focuses the first field;
+  // cross-page links navigate away first, and a page with no booking
+  // dialog falls back to the old scroll + focus behaviour.
+  function openBookingModal() {
+    var dialog = document.getElementById('booking-modal');
+    if (!dialog || typeof dialog.showModal !== 'function') return false;
+    if (!dialog.open) dialog.showModal();
+    var field = dialog.querySelector('input, select, textarea');
+    if (field) field.focus({ preventScroll: true });
+    return true;
+  }
+  document.querySelectorAll('a[data-open-booking]').forEach((link) => {
+    link.addEventListener('click', (event) => {
+      const href = link.getAttribute('href') || '';
+      if (href.indexOf('.html') >= 0) return;
+      if (openBookingModal()) event.preventDefault();
+    });
+  });
   // Hero CTA links that target a form section focus the form's first
   // field after the jump, so "Book now" lands the visitor in the form
-  // instead of just above it. Cross-page links navigate away first,
-  // so the handler no-ops there — the anchor scroll still applies.
+  // instead of just above it. When the booking modal exists the
+  // handler above opens it instead, so this one stands down.
   document.querySelectorAll('a[data-focus-form]').forEach((link) => {
     link.addEventListener('click', () => {
       const hash = link.getAttribute('href') || '';
       const id = hash.split('#')[1];
       if (!id || hash.indexOf('.html') >= 0) return;
+      if (document.getElementById('booking-modal')) return;
       window.setTimeout(() => {
         const section = document.getElementById(id);
         const field = section && section.querySelector('input, select, textarea');
         if (field) field.focus({ preventScroll: true });
       }, 450);
+    });
+  });
+  // The modal's own close button and a click on the backdrop close
+  // it; Escape is native to <dialog>.
+  document.querySelectorAll('.booking-modal-close').forEach((button) => {
+    button.addEventListener('click', () => {
+      var dialog = button.closest('dialog');
+      if (dialog) dialog.close();
+    });
+  });
+  document.querySelectorAll('dialog.booking-modal').forEach((dialog) => {
+    dialog.addEventListener('click', (event) => {
+      if (event.target === dialog) dialog.close();
     });
   });
 
