@@ -11,6 +11,7 @@ export { type as galleryType, variants as galleryVariants } from "./gallery.js";
 export { type as menuType, variants as menuVariants } from "./menu.js";
 export { type as pricingType, variants as pricingVariants } from "./pricing.js";
 export { type as faqType, variants as faqVariants } from "./faq.js";
+export { type as interludeType, variants as interludeVariants } from "./interlude.js";
 export { type as contactType, variants as contactVariants } from "./contact.js";
 export { type as bookingType, variants as bookingVariants } from "./booking.js";
 export { type as ctaType, variants as ctaVariants } from "./cta.js";
@@ -31,6 +32,7 @@ import * as gallery from "./gallery.js";
 import * as menu from "./menu.js";
 import * as pricing from "./pricing.js";
 import * as faq from "./faq.js";
+import * as interlude from "./interlude.js";
 import * as contact from "./contact.js";
 import * as booking from "./booking.js";
 import * as cta from "./cta.js";
@@ -52,6 +54,7 @@ export const SECTION_MODULES = [
   { type: "menu", variants: menu.variants },
   { type: "pricing", variants: pricing.variants },
   { type: "faq", variants: faq.variants },
+  { type: "interlude", variants: interlude.variants },
   { type: "contact", variants: contact.variants },
   { type: "booking", variants: booking.variants },
   { type: "cta", variants: cta.variants },

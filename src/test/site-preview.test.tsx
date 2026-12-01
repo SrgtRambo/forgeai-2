@@ -190,3 +190,41 @@ describe("SitePreview FAQ accordion", () => {
     expect(screen.queryByText("No — walk-ins are welcome.")).not.toBeInTheDocument();
   });
 });
+
+describe("SitePreview photo interlude", () => {
+  it("shows the full-bleed photo with a review mid-way down the home page", () => {
+    // 2026-12-01: the converter inserts a photo interlude into the
+    // built home page; the preview shows the same moment so the draft
+    // review and the built site agree.
+    const request = { ...emptyRequest(), name: "Northside Bike Works" };
+    const plan = cleanPlan({
+      businessName: request.name,
+      request,
+      pages: [{
+        key: "home",
+        label: "Home",
+        sections: [
+          { type: "hero", title: "Back on the road today", body: "Same-day repairs.", items: [], cta: null, image: heroPhoto },
+          { type: "services", title: "What we fix", body: "", cta: null, items: [{ title: "Tune-ups", text: "Full tune-up.", price: null, imageQuery: null }] },
+          {
+            type: "gallery", title: "Our workshop", body: "", cta: null,
+            items: [{ title: "Repair stand", text: "Bikes on stands.", price: null, imageQuery: null, image: heroPhoto }],
+          },
+          {
+            type: "testimonials", title: "What riders say", body: "", cta: null,
+            items: [{ title: "Priya K.", text: "They fixed my commuter in an afternoon.", price: null, imageQuery: null }],
+          },
+        ],
+      }],
+    })!;
+    render(<SitePreview plan={plan} />);
+    const interlude = screen.getByLabelText("Customer review");
+    // The quote also appears in the testimonials section itself, so
+    // scope every assertion to the interlude block.
+    const blockquote = interlude.querySelector("blockquote");
+    expect(blockquote?.textContent).toContain("They fixed my commuter in an afternoon.");
+    const img = interlude.querySelector("img");
+    expect(img).toHaveAttribute("src", "https://x.test/hero-thumb.jpg");
+    expect(interlude.textContent).toContain("— Priya K.");
+  });
+});

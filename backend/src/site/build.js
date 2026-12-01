@@ -414,21 +414,25 @@ function buildCss(spec, usedSections) {
   lines.push("section { padding: clamp(3rem, 6vw, 6rem) 0; }");
   // Page breaks (2026-12-01): consecutive sections on one flat
   // background run together with nothing separating them, so every
-  // other section gets a whisper of the ink colour over the page
-  // background plus a hairline at its top edge. The tint lives in
-  // its own variable computed from the inherited --bg; --bg itself
-  // is NEVER redefined here — a self-referencing --bg (color-mix
-  // over var(--bg) inside --bg) goes invalid in Chrome (the hero's
-  // computed --bg came back empty and its gradient vanished), and
-  // pointing --bg at a tint variable that itself reads --bg is a
-  // mutual cycle that invalidated every even section including the
-  // brand CTA band. Specificity is deliberately (0,3,2), above a
-  // variant's (0,2,0), so the tint wins over the plain var(--bg) /
-  // var(--surface) section backgrounds; .hero and .cta are excluded
-  // because they paint deliberate gradients and brand bands, and
-  // tones win via their !important backgrounds.
+  // other section gets a clear band of the ink colour over the page
+  // background plus a hairline at its top edge — and a faint grain
+  // (an inline SVG turbulence texture, no asset) so the band reads
+  // as a designed surface, not a flat wash. 2026-12-01: the first
+  // version was a 5% whisper and read as nothing; the tint is now
+  // 10% with the hairline at 15%. The tint lives in its own
+  // variable computed from the inherited --bg; --bg itself is NEVER
+  // redefined here — a self-referencing --bg (color-mix over var(--bg)
+  // inside --bg) goes invalid in Chrome (the hero's computed --bg
+  // came back empty and its gradient vanished), and pointing --bg at
+  // a tint variable that itself reads --bg is a mutual cycle that
+  // invalidated every even section including the brand CTA band.
+  // Specificity is deliberately (0,3,2), above a variant's (0,2,0),
+  // so the tint wins over the plain var(--bg) / var(--surface)
+  // section backgrounds; .hero, .cta and .interlude are excluded
+  // because they paint deliberate gradients, brand bands and a
+  // full-bleed photo, and tones win via their !important backgrounds.
   lines.push(
-    "main > section:nth-of-type(even):not(.hero):not(.cta) { --section-tint: color-mix(in srgb, var(--ink) 5%, var(--bg)); background: var(--section-tint); border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent); }",
+    "main > section:nth-of-type(even):not(.hero):not(.cta):not(.interlude) { --section-tint: color-mix(in srgb, var(--ink) 10%, var(--bg)); background-color: var(--section-tint); background-image: url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.05'/%3E%3C/svg%3E\"); border-top: 1px solid color-mix(in srgb, var(--ink) 15%, transparent); }",
   );
   lines.push("p { margin: 0 0 1rem; }");
   lines.push(
@@ -558,8 +562,8 @@ function buildCss(spec, usedSections) {
   );
   if (spec.design.motion === "subtle") {
     lines.push("");
-    lines.push("/** Scroll reveal (motion: subtle; app.js adds .motion-ready only when motion is allowed) — Cudic: content arrives from 12 px below at 400 ms and stops. Ordinary content gets no depth (no perspective, no scale); overlays may add it. */");
-    lines.push("html.motion-ready main section { opacity: 0; transform: translateY(12px); transition: opacity 400ms var(--spring-touch), transform 400ms var(--spring-touch); }");
+    lines.push("/** Scroll reveal (motion: subtle) — app.js adds .motion-ready only when motion is allowed. 2026-12-01: the rise was 12px at 400ms and read as nothing on a phone, so the arrival is now unmistakable — 28px over 650ms on the spring. Ordinary content still gets no depth (no perspective, no scale); overlays may add it. */");
+    lines.push("html.motion-ready main section { opacity: 0; transform: translateY(28px); transition: opacity 650ms var(--spring-touch), transform 650ms var(--spring-touch); }");
     lines.push("html.motion-ready main section.revealed { opacity: 1; transform: none; }");
     lines.push("@media (prefers-reduced-motion: reduce) { html.motion-ready main section { opacity: 1; transform: none; } }");
     lines.push("html.motion-ready main section[data-motion=\"none\"] { opacity: 1; transform: none; }");

@@ -18,6 +18,7 @@ export const SECTION_CATALOG = {
   menu: ["categories-tabs", "two-column-list", "showcase"],
   pricing: ["three-tier", "single-plan", "compare"],
   faq: ["accordion"],
+  interlude: ["fullbleed"],
   contact: ["form-split", "form-centered"],
   booking: ["inline-form"],
   cta: ["band", "card", "split-image", "glass", "backdrop"],

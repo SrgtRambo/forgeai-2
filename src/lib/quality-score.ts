@@ -391,6 +391,28 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     detail: thinBuilt.length ? thinBuilt.slice(0, 3).join("; ") : "every built page has 3+ sections and a call-to-action band",
   });
 
+  // Full-bleed photo interlude (2026-12-01): the home page carries
+  // the near-full-screen photo with a review over it whenever the
+  // plan has a gallery photo. A converter change that drops it fails
+  // here instead of on a phone.
+  const galleryPhoto = plan.pages
+    .flatMap((p) => p.sections)
+    .some((s) => s.type === "gallery" && s.items.some((i) => i.image?.kind === "photo"));
+  if (galleryPhoto) {
+    const interlude = /<section[^>]*class="[^"]*\binterlude\b[^"]*"/.test(homeHtml);
+    const interludeImg = /<section[^>]*class="[^"]*\binterlude\b[^"]*"[\s\S]*?<img\b/.test(homeHtml);
+    const interludeQuote = /<blockquote[^>]*class="[^"]*interlude-quote[^"]*"/.test(homeHtml);
+    checks.push({
+      id: "built-interlude", label: "Built home page has the full-bleed photo interlude with a review", weight: 5,
+      passed: interlude && interludeImg && interludeQuote,
+      detail: [
+        interlude ? "" : "no interlude section in index.html",
+        interludeImg ? "" : "interlude has no photo",
+        interludeQuote ? "" : "interlude has no review quote",
+      ].filter(Boolean).join("; ") || "interlude with photo and review present in index.html",
+    });
+  }
+
   return combine(checks);
 }
 

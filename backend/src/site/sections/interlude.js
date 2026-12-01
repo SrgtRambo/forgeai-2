@@ -1,0 +1,67 @@
+// Full-bleed photo interlude.
+// Variant: fullbleed — a near-full-screen photo that fills the viewport
+// as you scroll in, with a review (or the business tagline) fading in
+// over it. The photo parallaxes via the app.js [data-parallax] handler
+// (scale 1.18 + scroll drift, same as the hero); the overlay text has
+// its own delayed rise in the section CSS so it arrives a beat after
+// the photo. Synthesised by the converter mid-way down the home page
+// from the plan's own gallery photo + first testimonial — never
+// invented, never a stock stand-in. No photo, no interlude.
+
+const space = (d) => ({ compact: "0.85rem", regular: "1rem", airy: "1.25rem" })[d] || "1rem";
+const radius = (r) => ({ sharp: "0.25rem", soft: "0.75rem", round: "1.5rem" })[r] || "0.75rem";
+function esc(s) {
+  return String(s ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+}
+function imgUrl(ctx, id) {
+  return (ctx.images && ctx.images[id]) || "";
+}
+function imageCredit(ctx, id) {
+  const c = (ctx.imageCredits && ctx.imageCredits[id]) || {};
+  if (!c.photographer) return "";
+  return `<p class="image-credit">Photo by ${esc(c.photographer)} on ${c.provider === "unsplash" ? "Unsplash" : c.provider || "Stock"}</p>`;
+}
+
+export const type = "interlude";
+export const variants = {
+  fullbleed: {
+    render(ctx) {
+      const { content, density, radius: rad, motion } = ctx;
+      const imageId = content.imageId || "";
+      const url = imgUrl(ctx, imageId);
+      const alt = esc(content.imageAlt || "");
+      const quote = esc(content.quote || "");
+      const attribution = esc(content.attribution || "");
+      if (!url) return "";
+      return `
+        <section class="interlude fullbleed" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="interlude-quote">
+          <div class="interlude-media"><img src="${esc(url)}" alt="${alt}"${motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async"></div>
+          <div class="interlude-overlay">
+            ${quote ? `<blockquote id="interlude-quote" class="interlude-quote">&ldquo;${quote}&rdquo;</blockquote>` : ""}
+            ${attribution ? `<p class="interlude-by">&mdash; ${attribution}</p>` : ""}
+          </div>
+          ${imageCredit(ctx, imageId)}
+        </section>
+      `;
+    },
+    css: `
+      .interlude.fullbleed { position:relative; min-height:88vh; padding:0; overflow:hidden; display:flex; align-items:center; justify-content:center; background:var(--ink); color:#ffffff; }
+      .interlude-media { position:absolute; inset:0; z-index:0; }
+      .interlude-media img { position:absolute; top:-9%; left:0; width:100%; height:118%; object-fit:cover; display:block; }
+      .interlude-media::after { content:''; position:absolute; inset:0; background:linear-gradient(rgba(0,0,0,0.2), rgba(0,0,0,0.55)); }
+      .interlude-overlay { position:relative; z-index:1; max-width:820px; margin:0 auto; padding:calc(var(--space-unit) * 4) var(--space-unit); text-align:center; }
+      .interlude-quote { font-family:var(--font-display); margin:0; font-size:clamp(1.6rem,3vw + 0.75rem,2.6rem); line-height:1.25; color:#ffffff; }
+      .interlude-by { margin:calc(var(--space-unit) * 1) 0 0; font-family:var(--font-mono, monospace); font-size:11px; letter-spacing:0.12em; text-transform:uppercase; color:rgba(255,255,255,0.8); }
+      .interlude .image-credit { position:absolute; z-index:1; left:calc(var(--space-unit) * 1); bottom:calc(var(--space-unit) * 1); margin:0; color:rgba(255,255,255,0.75); }
+      /* The overlay text arrives a beat after the photo: the section
+         reveal fades the whole band in, then the quote rises on its
+         own delay while the photo keeps drifting (parallax). */
+      html.motion-ready .interlude-overlay { opacity:0; transform:translateY(24px); transition:opacity 600ms var(--spring-touch) 200ms, transform 600ms var(--spring-touch) 200ms; }
+      html.motion-ready main section.revealed .interlude-overlay { opacity:1; transform:none; }
+      @media (prefers-reduced-motion: reduce) { html.motion-ready .interlude-overlay { opacity:1; transform:none; } }
+    `,
+  },
+};

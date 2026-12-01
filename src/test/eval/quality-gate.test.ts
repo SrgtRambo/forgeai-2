@@ -105,6 +105,17 @@ describe("generation quality gate", () => {
     expect(failedIds(score)).toContain("built-pages-complete");
   });
 
+  it("northside: a built home page without the photo interlude fails built-interlude", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    // buildPage prefixes the section class with its texture class
+    // (tex-paper), so the removal matches the interlude classes,
+    // not the whole attribute.
+    const broken = { ...files, "index.html": String(files["index.html"]).replace(/<section[^>]*class="[^"]*\binterlude\b[^"]*"[\s\S]*?<\/section>/, "") };
+    const score = scoreCandidate(plan, brief.request, broken);
+    // Same weight-5 shape as the other built checks: named, not score-enforced.
+    expect(failedIds(score)).toContain("built-interlude");
+  });
+
   it("northside: missing a requested section fails features-complete", () => {
     const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
     const plan = cleanPlan({

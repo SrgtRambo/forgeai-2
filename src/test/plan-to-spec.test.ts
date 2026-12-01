@@ -149,14 +149,68 @@ describe("planToSpec — Northside Bike Works plan", () => {
   it("breaks sections apart and keeps figures inside the viewport", async () => {
     const { files } = await buildConverted();
     const css = String(files["css/site.css"]);
-    // Page breaks: alternating sections get a tinted band + hairline
-    // instead of running together on one flat background.
+    // Page breaks: alternating sections get a deeper tinted band +
+    // hairline + grain texture instead of running together on one
+    // flat background. The 5% whisper read as nothing, so the tint
+    // is 10% now.
     expect(css).toContain("nth-of-type(even)");
-    expect(css).toContain("color-mix(in srgb, var(--ink) 5%, var(--bg))");
+    expect(css).toContain("color-mix(in srgb, var(--ink) 10%, var(--bg))");
+    expect(css).toContain("feTurbulence");
     // The browser's 40px default figure margins shifted every
     // gallery item right of its column (right column cut off on
     // phones); the base reset zeroes them once for all sections.
     expect(css).toContain("figure { margin: 0; }");
+    // The scroll reveal is unmistakable now — 28px over 650ms,
+    // not the 12px/400ms whisper nobody could feel.
+    expect(css).toContain("translateY(28px)");
+    expect(css).toContain("650ms");
+  });
+
+  it("inserts a full-bleed photo interlude mid-way down the home page", async () => {
+    const { spec } = planToSpec(northsidePlan(), PROJECT_ID);
+    const home = (spec.pages as Array<{ slug: string; sections: Array<{ type: string; variant: string; content: Record<string, unknown> }> }>).find((p) => p.slug === "index")!;
+    const types = home.sections.map((s) => s.type);
+    const at = types.indexOf("interlude");
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThan(types.length - 1);
+    const interlude = home.sections[at]!;
+    expect(interlude.variant).toBe("fullbleed");
+    // The photo is the gallery's first photo, the text the first
+    // testimonial — both from the plan itself, nothing invented.
+    const gallery = northsidePlan().pages[0]!.sections.find((s) => s.type === "gallery")!;
+    expect(interlude.content.imageId).toBeTruthy();
+    expect(interlude.content.quote).toBe("They fixed my commuter in an afternoon and it rides like new.");
+    expect(interlude.content.attribution).toBe("Priya K.");
+    expect(gallery.items[0]!.title).toBeTruthy();
+    // Inner pages do not get one — the interlude is a home-page moment.
+    const about = (spec.pages as Array<{ slug: string; sections: Array<{ type: string }> }>).find((p) => p.slug === "about")!;
+    expect(about.sections.map((s) => s.type)).not.toContain("interlude");
+    // The built home page carries it too: a full-bleed photo with the
+    // review over it, the photo drifting on scroll (data-parallax).
+    const { files } = await buildConverted();
+    const homeHtml = String(files["index.html"]);
+    // buildPage prefixes the section class with its texture class
+    // (tex-paper), so match the interlude classes, not the whole
+    // attribute.
+    expect(homeHtml).toContain("interlude fullbleed");
+    expect(homeHtml).toMatch(/<section[^>]*class="[^"]*\binterlude\b[^"]*"[\s\S]*?<img\b/);
+    expect(homeHtml).toContain("They fixed my commuter in an afternoon and it rides like new.");
+    expect(homeHtml).toContain("data-parallax");
+  });
+
+  it("skips the interlude when the plan has no gallery photo", async () => {
+    const noPhoto = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) =>
+          s.type === "gallery" ? { ...s, items: s.items.map((i) => ({ ...i, image: undefined })) } : s,
+        ),
+      })),
+    })!;
+    const { spec } = planToSpec(noPhoto, PROJECT_ID);
+    const home = (spec.pages as Array<{ slug: string; sections: Array<{ type: string }> }>).find((p) => p.slug === "index")!;
+    expect(home.sections.map((s) => s.type)).not.toContain("interlude");
   });
 
   it("lands real photo bytes in the build, never a placeholder string", async () => {

@@ -691,6 +691,42 @@ export function planToSpec(
       renderedContactForm = true;
     }
 
+    // Full-bleed photo interlude (2026-12-01): mid-way down the home
+    // page, a near-full-screen photo with a review fading in over it
+    // as you scroll — the photo keeps drifting (parallax) while the
+    // text arrives a beat later. Built from the plan's own gallery
+    // photo + first testimonial (or the tagline when there is no
+    // testimonial); no photo, no interlude.
+    if (page.key === "home") {
+      const gallery = plan.pages
+        .flatMap((p) => p.sections)
+        .find((s) => s.type === "gallery" && s.items.some((i) => ctx.imageIdFor(s, i)));
+      const galleryPhoto = gallery?.items.find((i) => ctx.imageIdFor(gallery, i));
+      if (gallery && galleryPhoto) {
+        const imageId = ctx.imageIdFor(gallery, galleryPhoto);
+        const testimonial = plan.pages
+          .flatMap((p) => p.sections)
+          .find((s) => s.type === "testimonials");
+        const quote = testimonial?.items.find((i) => i.text);
+        if (imageId) {
+          converted.splice(Math.max(1, Math.floor(converted.length / 2)), 0, {
+            type: "interlude",
+            variant: "fullbleed",
+            content: {
+              imageId,
+              imageAlt:
+                galleryPhoto.image?.kind === "photo"
+                  ? galleryPhoto.image.alt || galleryPhoto.title
+                  : galleryPhoto.title,
+              quote: quote ? quote.text : plan.tagline,
+              attribution: quote ? quote.title : "",
+            },
+          });
+          recent.push({ type: "interlude", variant: "fullbleed" });
+        }
+      }
+    }
+
     // Every page closes with the call-to-action band (see above): a
     // page that already carries one keeps its own.
     if (!converted.some((s) => s.type === "cta")) {

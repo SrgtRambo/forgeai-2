@@ -274,6 +274,24 @@ function FaqItems({ s, l, palette }: { s: PlanSection; l: L; palette: SitePalett
   );
 }
 
+// Full-bleed photo interlude, the preview side of the built site's
+// interlude section: a near-full-screen photo with a review over it.
+// Static here — the built site adds the parallax drift and the
+// delayed text rise; the preview shows the same photo and quote.
+function InterludePreview({ thumbUrl, alt, quote, attribution }: { thumbUrl: string; alt: string; quote: string; attribution: string }) {
+  return (
+    <section aria-label="Customer review" className="relative flex min-h-[70vh] items-center justify-center overflow-hidden bg-slate-900 text-white">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={thumbUrl} alt={alt} loading="lazy" decoding="async" className="absolute inset-0 size-full object-cover" />
+      <div className="absolute inset-0 bg-gradient-to-b from-black/20 to-black/55" aria-hidden />
+      <div className="relative z-10 max-w-2xl px-6 py-16 text-center">
+        {quote && <blockquote className="font-serif text-[clamp(1.5rem,4cqi,2.25rem)] leading-snug">&ldquo;{quote}&rdquo;</blockquote>}
+        {attribution && <p className="mt-4 text-[11px] uppercase tracking-[0.12em] text-white/80">&mdash; {attribution}</p>}
+      </div>
+    </section>
+  );
+}
+
 function ContactForm({ c, l }: { c: C; l: L }) {
   const field = `mt-1 w-full border border-slate-300 bg-white px-3 py-2 text-sm ${l.radius}`;
   return (
@@ -355,6 +373,29 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
   const page = plan.pages.find((p) => p.key === pageKey) ?? plan.pages[0]!;
   const single = plan.pages.length === 1;
   const sections = composeSections(page.sections, plan.composition, plan.design.primaryAction);
+  // Full-bleed photo interlude (2026-12-01): the converter inserts one
+  // mid-way down the home page from the plan's gallery photo + first
+  // testimonial — the preview shows the same moment so the draft
+  // review and the built site agree. No gallery photo, no interlude.
+  const interlude = page.key === "home"
+    ? (() => {
+        const gallery = plan.pages
+          .flatMap((p) => p.sections)
+          .find((s) => s.type === "gallery" && s.items.some((i) => i.image?.kind === "photo"));
+        const photo = gallery?.items.find((i) => i.image?.kind === "photo");
+        if (!photo?.image || photo.image.kind !== "photo") return null;
+        const testimonial = plan.pages
+          .flatMap((p) => p.sections)
+          .find((s) => s.type === "testimonials");
+        const quote = testimonial?.items.find((i) => i.text);
+        return {
+          thumbUrl: photo.image.thumbUrl,
+          alt: photo.image.alt || photo.title,
+          quote: quote ? quote.text : plan.tagline,
+          attribution: quote ? quote.title : "",
+        };
+      })()
+    : null;
   const heroSection = sections[0]?.type === "hero" ? sections[0] : undefined;
   const ctas = previewCtas(plan, heroSection?.cta ?? null);
   const navItems = single
@@ -436,11 +477,19 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
         <motion.div key={page.key} initial={hasRendered.current && animatePage ? { opacity: 0, y: 8 } : false}
           animate={{ opacity: 1, y: 0 }} exit={animatePage ? { opacity: 0, y: -4 } : undefined}
           transition={{ duration: motionDuration }} onAnimationComplete={() => { hasRendered.current = true; }}>
-          {sections.map((s, i) =>
-            i === 0 && (s.type === "hero" || page.key === plan.pages[0]?.key)
-              ? <Hero key={`${page.key}-${i}`} s={s} c={c} l={l} name={plan.businessName} design={plan.design} composition={plan.composition} ctas={ctas} onCta={goToSection} />
-              : <Section key={`${page.key}-${i}`} s={s} c={c} l={l} alt={i % 2 === 0} form={plan.contactForm} design={plan.design} composition={plan.composition} palette={palette} ctas={ctas} onCta={goToSection} />,
-          )}
+          {(() => {
+            const nodes = sections.map((s, i) =>
+              i === 0 && (s.type === "hero" || page.key === plan.pages[0]?.key)
+                ? <Hero key={`${page.key}-${i}`} s={s} c={c} l={l} name={plan.businessName} design={plan.design} composition={plan.composition} ctas={ctas} onCta={goToSection} />
+                : <Section key={`${page.key}-${i}`} s={s} c={c} l={l} alt={i % 2 === 0} form={plan.contactForm} design={plan.design} composition={plan.composition} palette={palette} ctas={ctas} onCta={goToSection} />,
+            );
+            if (interlude) {
+              nodes.splice(Math.max(1, Math.floor(nodes.length / 2)), 0, (
+                <InterludePreview key={`${page.key}-interlude`} thumbUrl={interlude.thumbUrl} alt={interlude.alt} quote={interlude.quote} attribution={interlude.attribution} />
+              ));
+            }
+            return nodes;
+          })()}
         </motion.div>
       </AnimatePresence>
       <footer style={{ background: c.text }} className="px-6 py-8 text-sm text-white/80 @3xl:px-12">
