@@ -110,8 +110,8 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fill with test answers" }));
 
     expect(confirm).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Business name")).toHaveValue("Northside Bike Works");
-    expect(screen.getByLabelText("Industry")).toHaveValue("Bicycle repair");
+    expect(screen.getByLabelText("Business name")).toHaveValue("Crumb & Craft Bakery");
+    expect(screen.getByLabelText("Industry")).toHaveValue("Bakery");
     expect(screen.getByText(/Test answers filled/)).toBeInTheDocument();
     expect(sampleWebsiteRequest().demoMode).toBe(false);
     expect(setRequestSpy).toHaveBeenCalledWith(sampleWebsiteRequest());

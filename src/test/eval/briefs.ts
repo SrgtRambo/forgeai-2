@@ -8,10 +8,10 @@
 // The briefs are fictional test businesses (demoMode on); nothing here
 // is a real person's contact detail.
 import { QUALITY_MINIMUM } from "../../lib/quality-score";
-import { deriveMustAvoid, emptyRequest, sampleWebsiteRequest, type WebsiteRequest } from "../../lib/website-request";
+import { deriveMustAvoid, emptyRequest, type WebsiteRequest } from "../../lib/website-request";
 import type { SitePlan } from "../../lib/site-plan";
 import { buildGoldenPlan, type GoldenContent } from "./golden";
-import { northsidePlan } from "../northside-plan-fixture";
+import { northsidePlan, northsideRequest } from "../northside-plan-fixture";
 
 export interface EvalBrief {
   id: string;
@@ -406,7 +406,7 @@ const restaurant: EvalBrief = {
 const northside: EvalBrief = {
   id: "northside",
   label: "Northside Bike Works — bicycle repair",
-  request: { ...sampleWebsiteRequest(), demoMode: true },
+  request: { ...northsideRequest(), demoMode: true },
   minimum: QUALITY_MINIMUM,
   golden: () => northsidePlan(),
 };

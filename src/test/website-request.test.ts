@@ -24,7 +24,7 @@ describe("sampleWebsiteRequest", () => {
   const sample = sampleWebsiteRequest();
   it("selects every feature and gives the facts those features need", () => {
     expect(sample.features).toEqual(expect.arrayContaining(["testimonials", "hours", "gallery", "process", "contact-form", "cta"]));
-    expect(sample.facts).toMatch(/7:30/);
+    expect(sample.facts).toMatch(/7:00/);
     expect(sample.facts).toMatch(/"[^"]+"|“[^”]+”/);
     expect(sample.demoMode).toBe(false);
   });
@@ -89,18 +89,18 @@ describe("findClarifications", () => {
 describe("requestToMessage — the detailed parameterized prompt", () => {
   it("states every parameter explicitly, including what is missing", () => {
     const msg = requestToMessage(sampleWebsiteRequest());
-    expect(msg).toContain("Business name (use exactly as written): Northside Bike Works");
-    expect(msg).toContain("Industry: Bicycle repair");
-    expect(msg).toContain("Target customers: Commuters and e-bike riders who need dependable repairs");
-    expect(msg).toContain("Main goal of the website: Take bookings");
+    expect(msg).toContain("Business name (use exactly as written): Crumb & Craft Bakery");
+    expect(msg).toContain("Industry: Bakery");
+    expect(msg).toContain("Target customers: Neighbours and visitors who want fresh bread and cakes");
+    expect(msg).toContain("Main goal of the website: Bring people in");
     expect(msg).toContain("Pages (one page each, keys exactly): home, about, services, contact");
     expect(msg).toContain("Testimonials:");
     expect(msg).toContain("Opening hours:");
     expect(msg).toContain("Photo gallery: a gallery section whose items each have a short title, one sentence of text, and an imageQuery");
     expect(msg).toContain("Prices: NONE anywhere");
-    expect(msg).toContain("Must include: Explain how a customer can request a repair appointment.");
+    expect(msg).toContain("Must include: Say when the oven opens.");
     expect(msg).toContain("Must avoid: invented contact details, unsupported awards, prices");
-    expect(msg).toContain("Visual style: Bold & confident");
+    expect(msg).toContain("Visual style: Warm & friendly");
     expect(msg).toContain("Layout: multi-page");
     expect(msg).toContain("Demo mode: off");
   });

@@ -1,10 +1,37 @@
 // Shared fixture for the plan-to-spec converter and download-route tests:
 // a Northside Bike Works-style Studio plan — every page and feature from
-// the Studio test answers (sampleWebsiteRequest), demo mode on, real
-// Openverse-shaped photos attached. No live network: photo URLs are
-// never fetched in these tests; the caller supplies the bytes.
+// the Northside test answers below, demo mode on, real Openverse-shaped
+// photos attached. No live network: photo URLs are never fetched in
+// these tests; the caller supplies the bytes.
 import { cleanPlan, type SitePlan } from "../lib/site-plan";
-import { sampleWebsiteRequest } from "../lib/website-request";
+import { deriveMustAvoid, emptyRequest, type WebsiteRequest } from "../lib/website-request";
+
+/** The Northside Bike Works request the fixture plan answers. This used
+ *  to be the Studio sample (sampleWebsiteRequest); the sample is now a
+ *  bakery, so the Northside request lives here, with the fixture. */
+export const northsideRequest = (): WebsiteRequest => {
+  const features = ["contact-form", "process", "gallery", "hours", "testimonials", "cta"];
+  return {
+    ...emptyRequest(),
+    name: "Northside Bike Works",
+    industry: "Bicycle repair",
+    description: "Same-day repairs and tune-ups for commuters and e-bike riders. Customers can request a repair appointment online.",
+    audience: "Commuters and e-bike riders who need dependable repairs",
+    personality: ["Friendly", "Professional"],
+    goal: "bookings",
+    pages: ["about", "services", "contact"],
+    features,
+    facts: "Open Mon–Fri 7:30–18:00, Sat 9:00–16:00. Email hello@northsidebikes.example. Phone (555) 014-7780. \"They fixed my commuter in an afternoon and it rides like new.\" — Priya K., regular customer. \"Best tune-up in the city, honest price every time.\" — Marco D., commuter. \"My e-bike was back the same day.\" — Ana R., delivery rider.",
+    noPrices: true,
+    mustInclude: "Explain how a customer can request a repair appointment.",
+    mustAvoid: deriveMustAvoid(features, true),
+    style: "bold",
+    accent: "teal",
+    layout: "multi",
+    density: "spacious",
+    demoMode: false,
+  };
+};
 
 const photo = (url: string, alt: string, creator: string) => ({
   kind: "photo",
@@ -22,7 +49,7 @@ const photo = (url: string, alt: string, creator: string) => ({
 });
 
 export function northsidePlan(): SitePlan {
-  const request = { ...sampleWebsiteRequest(), demoMode: true };
+  const request = { ...northsideRequest(), demoMode: true };
   const plan = cleanPlan({
     businessName: "Northside Bike Works",
     tagline: "Same-day repairs and tune-ups for commuters and e-bike riders.",
