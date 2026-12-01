@@ -36,10 +36,11 @@ const CACHE_MAX = 200;
 // rejects. (Live 2026-11-29: the beetle, cached under the old any-word
 // rule for the "Wheel trueing" query, kept coming back after the strict
 // rule shipped, because the same query hit the same isolate's cache.
-// Bumped to 3 when generic words stopped counting toward the two-word
-// match — a v2 entry can still hold the beetle, cached under a query
-// like "close-up view of a wheel".)
-const CACHE_VERSION = 3;
+// Bumped to 4 when a generic anchor stopped passing alone ("close"
+// in "close-up of" let a foot photo through for "Wheel trueing",
+// live 2026-12-01) — a v3 entry can still hold it, cached under a
+// query like "close-up of a bicycle wheel being trued".)
+const CACHE_VERSION = 4;
 const cache = new Map<string, { at: number; photos: PhotoImage[] }>();
 
 /** Cache keys carry the rule version (see CACHE_VERSION): entries

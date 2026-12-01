@@ -43,6 +43,21 @@ describe("openverse", () => {
     const beetleView = { ...raw, title: "Close-up view of a bioluminescent beetle Elateroidea", tags: [] };
     expect(toPhoto(beetleView, "Bicycle repair close-up view of a wheel")).toBeNull();
   });
+  it("rejects a photo that matches only on a generic anchor word", () => {
+    // Live failure (2026-12-01): a foot photo by wrinkledgal shipped
+    // as "Wheel trueing" on a bike shop's gallery. The model's query
+    // was "close-up of a bicycle wheel being trued"; the full query
+    // found nothing, so the finder tried the "close-up of" rung — and
+    // the anchor check accepted "close-up" outright, even though it
+    // is a generic word. A generic anchor never passes alone now.
+    const foot = { ...raw, creator: "wrinkledgal", title: "Close-up of bare feet", tags: [{ name: "close" }, { name: "feet" }] };
+    expect(toPhoto(foot, "close-up of")).toBeNull();
+    expect(toPhoto(foot, "close-up of a bicycle wheel being trued")).toBeNull();
+    // But a genuinely on-topic close-up still passes the same query
+    // through the two-word match ("bicycle" + "wheel").
+    const wheel = { ...raw, title: "Close-up of a bicycle wheel being trued", tags: [] };
+    expect(toPhoto(wheel, "close-up of a bicycle wheel being trued")?.creator).toBe("Ann");
+  });
   it("versions cache keys so a photo cached under an old relevance rule is never served", () => {
     // A cache hit returns stored photos without re-filtering, so the
     // beetle — cached under the old any-word rule — kept coming back
@@ -50,7 +65,7 @@ describe("openverse", () => {
     // an entry written under any older version (or before versioning)
     // is invisible to the current code.
     expect(openverseCacheKey("bicycle repair")).not.toBe("bicycle repair");
-    expect(openverseCacheKey("bicycle repair")).toMatch(/^3:/);
+    expect(openverseCacheKey("bicycle repair")).toMatch(/^4:/);
   });
   it("is bounded, cached and checks that images load", async () => {
     resetOpenverseCache();

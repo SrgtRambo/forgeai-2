@@ -6,10 +6,15 @@
 // TanStack route in src/routes/api/site/download.ts wires the real ones.
 // Follows the same shape as src/lib/site-submissions.server.ts.
 import JSZip from "jszip";
-import { buildFxJs, buildSite, type BuildImage } from "../../backend/src/site/build.js";
+import { buildFxJs, buildSite, setFxKitAssets, type BuildImage } from "../../backend/src/site/build.js";
 // Bundle the effects-kit text into the server (?raw) so production ZIPs
-// and deploys ship motion instead of degrading to none.
-import "./fx-kit-assets.server";
+// and deploys ship motion instead of degrading to none. This MUST be a
+// used import: a side-effect-only import is dropped by the bundler
+// because package.json sets "sideEffects": false (see
+// fx-kit-assets.server.ts — the old bare import was dropped and live
+// deploys shipped no effects at all).
+import { FX_KIT_ASSETS } from "./fx-kit-assets.server";
+setFxKitAssets(FX_KIT_ASSETS);
 import { cleanPlan, type SitePlan } from "./site-plan";
 import { collectPlanImages, planToSpec } from "./plan-to-spec";
 import { readProjectAnalytics } from "./site-analytics.server";

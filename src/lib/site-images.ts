@@ -35,22 +35,35 @@ export type PlanImage = PhotoImage | ArtImage;
  * let the beetle through for a bike shop's "Wheel trueing" item
  * (live 2026-11-29) — the title is "Close-up view of a
  * bioluminescent beetle Elateroidea", and both words are generic.
+ * "close" is generic too: a foot photo whose title/tags contain
+ * "close-up"/"close" matched the "close-up of" search rung for the
+ * same "Wheel trueing" item (live 2026-12-01, by wrinkledgal) —
+ * the anchor check below must not let a generic word pass alone
+ * either, or the two-word exclusion is bypassed.
  */
 const GENERIC_WORDS = new Set([
-  "close-up", "closeup", "view", "photo", "image", "picture", "shot",
+  "close-up", "closeup", "close", "view", "photo", "image", "picture", "shot",
   "scene", "detail", "background", "isolated", "portrait", "landscape",
   "man", "woman", "person", "people", "hand",
 ]);
 export function photoTitleMatches(haystack: string, query: string): boolean {
+  // Split on anything that is not a word character, so a hyphenated
+  // "close-up" becomes "close" + "up" instead of one token that the
+  // anchor check would accept on its own.
   const words = query
     .toLowerCase()
-    .split(/\s+/)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter((w) => w.length >= 4)
     .map((w) => w.replace(/(ing|es|s)$/, ""));
   if (!words.length) return true;
   const hay = haystack.toLowerCase();
   const anchor = words[0]!;
-  if (anchor.length >= 3 && hay.includes(anchor)) return true;
+  // A generic anchor never passes alone: "close-up" is in
+  // GENERIC_WORDS for the two-word match, but the anchor check used
+  // to accept it outright — that is how a foot photo matched the
+  // "close-up of" rung. A generic anchor falls through to the
+  // two-word match, where generic words never count.
+  if (anchor.length >= 3 && !GENERIC_WORDS.has(anchor) && hay.includes(anchor)) return true;
   const hits = words.filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w) && hay.includes(w));
   return hits.length >= 2;
 }
