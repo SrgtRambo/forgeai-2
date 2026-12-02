@@ -264,3 +264,92 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument());
   });
 });
+
+describe("WebsiteBuilder edit chat after generation", () => {
+  function renderBuilderWithStatefulDraft(options: { request?: WebsiteRequest } = {}) {
+    const onSaved = vi.fn();
+    function Harness() {
+      const [request, setRequestState] = useState(options.request ?? emptyRequest());
+      const [plan, setPlanState] = useState<ReturnType<typeof cleanPlan>>(null);
+      const [savedId, setSavedIdState] = useState<string | null>(null);
+      return (
+        <WebsiteBuilder
+          request={request}
+          setRequest={(next) => setRequestState(next)}
+          plan={plan}
+          setPlan={(next) => setPlanState(next)}
+          savedId={savedId}
+          onSaved={(id) => { onSaved(id); setSavedIdState(id); }}
+          onDetachSaved={vi.fn()}
+          onBack={vi.fn()}
+          initialStep={3}
+        />
+      );
+    }
+    const view = render(<Harness />);
+    return { ...view, onSaved };
+  }
+
+  it("saves the draft on generation so the edit chat is usable right away", async () => {
+    const request: WebsiteRequest = {
+      ...emptyRequest(),
+      name: "Northside Bike Works",
+      description: "Bicycle repair for local commuters.",
+    };
+    const plan = cleanPlan({
+      businessName: request.name,
+      request,
+      pages: [{
+        key: "home",
+        label: "Home",
+        sections: [{ type: "hero", title: "Back on the road today", body: "Same-day repairs.", items: [], cta: "Book a repair" }],
+      }],
+    });
+    expect(plan).not.toBeNull();
+    vi.mocked(backend.auth.getSession).mockResolvedValue({ data: { session: { access_token: "test-token" } } } as never);
+    vi.mocked(fetch).mockResolvedValue({
+      status: 200,
+      headers: { get: () => "application/json" },
+      json: async () => ({ plan, checks: [], fixes: [], model: "deepseek/deepseek-v3.2", provider: "openrouter" }),
+    } as never);
+    vi.mocked(saveProject).mockResolvedValue({ id: "saved-new" } as never);
+
+    const { onSaved } = renderBuilderWithStatefulDraft({ request });
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate website" }));
+
+    // Live 2026-12-02: "still no ai chat after generation" — the chat
+    // was gated behind a saved draft and generation never saved, so it
+    // sat disabled after every generation. Generation now saves the
+    // fresh draft, and the chat unlocks without a manual save.
+    await waitFor(() => expect(saveProject).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith("saved-new"));
+    await waitFor(() => expect(screen.getByLabelText("Ask for an edit")).toBeEnabled());
+    expect(screen.queryByText(/Save the draft first/)).not.toBeInTheDocument();
+  });
+
+  it("places the edit chat before the preview in document order (visible on a phone without scrolling)", () => {
+    // The workspace stacks on a phone, so the chat used to sit below
+    // the entire site preview — invisible after generation. It is now
+    // first in the DOM; the xl grid keeps the desktop layout.
+    const request: WebsiteRequest = {
+      ...emptyRequest(),
+      name: "Northside Bike Works",
+      description: "Bicycle repair for local commuters.",
+    };
+    const plan = cleanPlan({
+      businessName: request.name,
+      request,
+      pages: [{
+        key: "home",
+        label: "Home",
+        sections: [{ type: "hero", title: "Back on the road today", body: "Same-day repairs.", items: [], cta: "Book a repair" }],
+      }],
+    });
+    expect(plan).not.toBeNull();
+    renderBuilder({ request, plan, savedId: "saved-project", initialStep: 4 });
+    const html = document.body.innerHTML;
+    expect(html.indexOf("Ask ForgeAI to edit")).toBeGreaterThan(-1);
+    expect(html.indexOf("Ask ForgeAI to edit")).toBeLessThan(html.indexOf("Preview width"));
+  });
+});

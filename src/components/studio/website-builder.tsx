@@ -444,6 +444,13 @@ export function WebsiteBuilder(props: {
       setPlan(next); setDirty(true);
       setReport({ checks: final.body.checks ?? [], fixes: final.body.fixes ?? [], model: final.body.model ?? "", provider: final.body.provider ?? "" });
       setStep(4);
+      // Live 2026-12-02: the AI edit chat only renders once the draft
+      // is saved, and generation never saved — so the chat sat disabled
+      // ("Save the draft first") after every generation. Save the fresh
+      // draft here, the same save the chat's own edits use; on failure
+      // the toast explains it and the chat stays gated until a manual
+      // save.
+      void save(next);
     } catch (e) {
       const timedOut = ctl.signal.reason instanceof DOMException && ctl.signal.reason.name === "TimeoutError";
       if (ctl.signal.aborted && !timedOut) { setStep(4); setStages([]); return; }
@@ -1094,7 +1101,27 @@ export function WebsiteBuilder(props: {
         </div>
 
         <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_300px]">
-          <div className="min-w-0">
+          {/* The edit chat is first in the DOM so it is visible on a
+              phone without scrolling past the whole preview; explicit
+              xl placement keeps the desktop layout identical (chat in
+              the right column, preview on the left). */}
+          <div className="min-w-0 xl:col-start-2 xl:row-start-1">
+            <EditChat
+              projectId={savedId}
+              disabled={busy || saving}
+              onEditApplied={(next) => {
+                // Engrained (2026-12-01): a chat edit is saved to the
+                // stored draft the moment it is applied — no separate
+                // save step, and nothing is lost if the tab closes.
+                // Saving clears the approval, as any draft change does.
+                setPlan(next);
+                setDirty(true);
+                void save(next);
+              }}
+            />
+          </div>
+
+          <div className="min-w-0 xl:col-start-1 xl:row-start-1 xl:row-span-2">
             <div className="flex items-center justify-between gap-3 rounded-t-xl border border-b-0 border-border bg-card/80 px-3 py-2">
               <ToggleGroup type="single" value={width} onValueChange={(v) => v && setWidth(v as typeof width)} aria-label="Preview width" size="sm">
                 <ToggleGroupItem value="desktop" aria-label="Desktop width"><Monitor aria-hidden /><span className="hidden sm:inline">Desktop</span></ToggleGroupItem>
@@ -1110,20 +1137,7 @@ export function WebsiteBuilder(props: {
             </div>
           </div>
 
-          <aside className="space-y-4">
-            <EditChat
-              projectId={savedId}
-              disabled={busy || saving}
-              onEditApplied={(next) => {
-                // Engrained (2026-12-01): a chat edit is saved to the
-                // stored draft the moment it is applied — no separate
-                // save step, and nothing is lost if the tab closes.
-                // Saving clears the approval, as any draft change does.
-                setPlan(next);
-                setDirty(true);
-                void save(next);
-              }}
-            />
+          <aside className="space-y-4 xl:col-start-2 xl:row-start-2">
             <div className="rounded-xl border border-border bg-card/70 p-4">
               <h3 className="text-sm font-semibold">Search listing</h3>
               <p className="mt-2 text-sm text-primary">{plan.seo.title}</p>
