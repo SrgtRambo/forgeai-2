@@ -74,4 +74,19 @@ describe("effects-kit assets", () => {
     expect(css).toContain(".fx-carousel-dot::after");
     expect(css).toContain("inset: -17px 0;");
   });
+  it("ships the pinned interlude ScrollTrigger sequence (2026-12-02)", () => {
+    // Live 2026-12-02: the interlude "didnt have effect" — photo and
+    // quote faded in together. The pin sequence must be in the kit the
+    // build ships, wired to ScrollTrigger, with the quote arriving
+    // only after the photo: the overlay tween starts at timeline
+    // position 0.6, after the photo's 0.55 rise.
+    const js = readFileSync("backend/src/site/fx-kit.js", "utf8");
+    expect(js).toContain("interlude-pin");
+    expect(js).toContain('.interlude.fullbleed[data-pin="interlude"]');
+    expect(js).toContain("pin: true");
+    expect(js).toContain("yPercent: 100");
+    expect(js).toContain("autoAlpha: 0, y: 40");
+    expect(js).toMatch(/tl\.to\(overlay, \{ autoAlpha: 1, y: 0, ease: 'power2\.out', duration: 0\.4 \}, 0\.6\)/);
+    expect(FX_KIT_ASSETS.js).toContain("interlude-pin");
+  });
 });

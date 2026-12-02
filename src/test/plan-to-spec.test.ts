@@ -186,7 +186,10 @@ describe("planToSpec — Northside Bike Works plan", () => {
     const about = (spec.pages as Array<{ slug: string; sections: Array<{ type: string }> }>).find((p) => p.slug === "about")!;
     expect(about.sections.map((s) => s.type)).not.toContain("interlude");
     // The built home page carries it too: a full-bleed photo with the
-    // review over it, the photo drifting on scroll (data-parallax).
+    // review over it. Pinned two-step sequence (2026-12-02): the
+    // section carries the pin marker, opts out of the scroll reveal
+    // (the pin timeline owns its motion), and the photo no longer
+    // parallaxes — the timeline moves it instead.
     const { files } = await buildConverted();
     const homeHtml = String(files["index.html"]);
     // buildPage prefixes the section class with its texture class
@@ -195,7 +198,10 @@ describe("planToSpec — Northside Bike Works plan", () => {
     expect(homeHtml).toContain("interlude fullbleed");
     expect(homeHtml).toMatch(/<section[^>]*class="[^"]*\binterlude\b[^"]*"[\s\S]*?<img\b/);
     expect(homeHtml).toContain("They fixed my commuter in an afternoon and it rides like new.");
-    expect(homeHtml).toContain("data-parallax");
+    const tag = homeHtml.match(/<section[^>]*\binterlude\b[^>]*>/)?.[0] ?? "";
+    expect(tag).toContain('data-pin="interlude"');
+    expect(tag).toContain('data-motion="none"');
+    expect(tag).not.toContain("data-parallax");
   });
 
   it("skips the interlude when the plan has no gallery photo", async () => {

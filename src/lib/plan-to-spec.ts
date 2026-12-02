@@ -749,6 +749,10 @@ export function planToSpec(
           converted.splice(Math.max(1, Math.floor(converted.length / 2)), 0, {
             type: "interlude",
             variant: "fullbleed",
+            // The pin timeline in fx-kit.js owns this section's motion:
+            // motion "none" keeps the scroll-reveal CSS from hiding it
+            // (opacity 0 until .revealed), which would fight the pin.
+            motion: "none",
             content: {
               imageId,
               imageAlt:

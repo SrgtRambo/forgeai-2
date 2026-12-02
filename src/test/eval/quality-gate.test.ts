@@ -116,6 +116,17 @@ describe("generation quality gate", () => {
     expect(failedIds(score)).toContain("built-interlude");
   });
 
+  it("northside: a built home page whose interlude lost its pin fails built-interlude", async () => {
+    // Live 2026-12-02: the interlude "didnt have effect" — photo and
+    // quote faded in together. The gate must fail when the pin wiring
+    // is stripped even though the photo and quote are still there.
+    const { brief, plan, files } = await buildGolden("northside");
+    const unpinned = String(files["index.html"]).replace(' data-pin="interlude"', "");
+    const broken = { ...files, "index.html": unpinned, "js/fx.js": String(files["js/fx.js"]).replace("interlude-pin", "interlude") };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-interlude");
+  });
+
   it("northside: missing a requested section fails features-complete", () => {
     const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
     const plan = cleanPlan({

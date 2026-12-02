@@ -392,10 +392,13 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     detail: thinBuilt.length ? thinBuilt.slice(0, 3).join("; ") : "every built page has 3+ sections and a call-to-action band",
   });
 
-  // Full-bleed photo interlude (2026-12-01): the home page carries
-  // the near-full-screen photo with a review over it whenever the
-  // plan has a gallery photo. A converter change that drops it fails
-  // here instead of on a phone.
+  // Full-bleed photo interlude (2026-12-01, pinned 2026-12-02): the home
+  // page carries the near-full-screen photo with a review over it
+  // whenever the plan has a gallery photo — as a PINNED two-step
+  // sequence (the photo rises first, the quote only on continued
+  // scroll), not a joint fade. A converter change that drops it, or a
+  // template change that unwires the pin, fails here instead of on a
+  // phone.
   const galleryPhoto = plan.pages
     .flatMap((p) => p.sections)
     .some((s) => s.type === "gallery" && s.items.some((i) => i.image?.kind === "photo"));
@@ -403,14 +406,24 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     const interlude = /<section[^>]*class="[^"]*\binterlude\b[^"]*"/.test(homeHtml);
     const interludeImg = /<section[^>]*class="[^"]*\binterlude\b[^"]*"[\s\S]*?<img\b/.test(homeHtml);
     const interludeQuote = /<blockquote[^>]*class="[^"]*interlude-quote[^"]*"/.test(homeHtml);
+    const interludePin = /<section[^>]*\bdata-pin="interlude"/.test(homeHtml);
+    const fxJs = String(files["js/fx.js"] ?? "");
+    const pinWired = fxJs.includes("interlude-pin") && /ScrollTrigger/.test(fxJs) && /\.interlude\.fullbleed\[data-pin/.test(fxJs);
+    // The pin timeline sets the overlay's starting state in JS only;
+    // a CSS rule that hides it until reveal would leave the quote
+    // invisible when the timeline never runs.
+    const noHiddenOverlay = !css.includes(".interlude-overlay { opacity:0");
     checks.push({
-      id: "built-interlude", label: "Built home page has the full-bleed photo interlude with a review", weight: 5,
-      passed: interlude && interludeImg && interludeQuote,
+      id: "built-interlude", label: "Built home page has the pinned photo interlude — photo rises first, quote after, on continued scroll", weight: 5,
+      passed: interlude && interludeImg && interludeQuote && interludePin && pinWired && noHiddenOverlay,
       detail: [
         interlude ? "" : "no interlude section in index.html",
         interludeImg ? "" : "interlude has no photo",
         interludeQuote ? "" : "interlude has no review quote",
-      ].filter(Boolean).join("; ") || "interlude with photo and review present in index.html",
+        interludePin ? "" : "interlude section lacks data-pin=\"interlude\"",
+        pinWired ? "" : "js/fx.js lacks the pinned interlude ScrollTrigger sequence",
+        noHiddenOverlay ? "" : "CSS still hides the interlude overlay until reveal",
+      ].filter(Boolean).join("; ") || "pinned interlude with photo and review present in index.html",
     });
   }
 

@@ -290,6 +290,53 @@
     });
   });
 
+  /* ------------------------------------------------------------------ */
+  /* 7. Pinned interlude (interlude-pin): the full-bleed photo moment  */
+  /*    plays as a two-step pinned sequence, not a joint fade. The     */
+  /*    page stops (ScrollTrigger pin) while the photo rises into view  */
+  /*    and settles; only on continued scroll does the quote come up    */
+  /*    over it. Live 2026-12-02: the old fade showed photo and quote  */
+  /*    together, so the moment read as a static banner.               */
+  /*    Reduced motion or no ScrollTrigger: nothing is hidden — the     */
+  /*    photo and quote render in place, fully readable.               */
+  /* ------------------------------------------------------------------ */
+  safe(function () {
+    if (reducedMotion || !hasST) return;
+    var sections = document.querySelectorAll('.interlude.fullbleed[data-pin="interlude"]');
+    if (!sections.length) return;
+    sections.forEach(function (section) {
+      var media = section.querySelector('.interlude-media');
+      var img = media ? media.querySelector('img') : null;
+      var overlay = section.querySelector('.interlude-overlay');
+      if (!media || !overlay) return;
+      /* Starting states are set here, in JS only — the CSS hides
+         nothing, so a kit that never runs leaves a readable section. */
+      window.gsap.set(media, { yPercent: 100 });
+      if (img) window.gsap.set(img, { scale: 1.15 });
+      window.gsap.set(overlay, { autoAlpha: 0, y: 40 });
+      var tl = window.gsap.timeline({
+        scrollTrigger: {
+          trigger: section,
+          start: 'top top',
+          end: '+=120%',
+          pin: true,
+          scrub: 0.6,
+          anticipatePin: 1
+        }
+      });
+      /* Step 1 — the photo rises into view and settles (first 55%). */
+      tl.to(media, { yPercent: 0, ease: 'power2.out', duration: 0.55 }, 0);
+      if (img) tl.to(img, { scale: 1, ease: 'power2.out', duration: 0.55 }, 0);
+      /* Step 2 — only on continued scroll, the quote comes up (last 40%). */
+      tl.to(overlay, { autoAlpha: 1, y: 0, ease: 'power2.out', duration: 0.4 }, 0.6);
+    });
+    /* Pin positions depend on layout: refresh once everything (above
+       all, the photos) has loaded, so the pin does not land early. */
+    window.addEventListener('load', function () {
+      if (hasST) window.ScrollTrigger.refresh();
+    });
+  });
+
   /* Re-scan the page (e.g. after content is injected dynamically). */
   window.ForgeEffects = {
     refresh: function () {
