@@ -72,7 +72,7 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   const noPrices = refusesPrices(req);
   const quotesGiven = /["“”']/.test(req.facts) || /\btestimonial|review|quote/i.test(req.facts);
   const noTestimonials = refuses(req, /testimonials?|reviews?/i) || !req.features.includes("testimonials") || !quotesGiven;
-  const hoursGiven = req.demoMode || /\d|mon|tue|wed|thu|fri|sat|sun|daily|open/i.test(req.facts);
+  const hoursGiven = req.demoMode || /\d|mon|tue|wed|thu|fri|sat|sun|daily|open/i.test(`${req.facts}\n${req.sourceSite?.summary ?? ""}`);
 
   const invented = (s: string) => {
     const e = s.match(EMAIL)?.some((m) => !sourceLower.includes(m.replace(/\.+$/, "").toLowerCase()));

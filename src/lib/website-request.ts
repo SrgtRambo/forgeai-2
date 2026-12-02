@@ -70,12 +70,17 @@ export interface WebsiteRequest {
   density: "spacious" | "compact";
   /** Fictional illustrative content is allowed only when the user explicitly enables this. */
   demoMode: boolean;
+  /** The owner's existing website, read by "Improve my existing website":
+   *  the URL plus the grounded facts extracted from it. The new draft is a
+   *  fresh Forge site built from these facts — the live site is never touched. */
+  sourceSite?: { url: string; summary: string; improvements: string[] };
 }
 
 export const emptyRequest = (): WebsiteRequest => ({
   name: "", industry: "", description: "", audience: "", personality: [], references: "",
   goal: "leads", pages: ["about", "services", "contact"], features: ["contact-form"], facts: "", noPrices: false,
   mustInclude: "", mustAvoid: "", style: "clean", accent: "auto", layout: "multi", density: "spacious", demoMode: false,
+  sourceSite: undefined,
 });
 
 /** mustAvoid terms derived from what was NOT selected, so a request never bans
@@ -130,6 +135,18 @@ export function cleanRequest(raw: unknown): WebsiteRequest | null {
   const r = raw as Record<string, unknown>;
   const name = txt(r.name, TEXT_LIMITS.name);
   if (!name) return null;
+  // The source-site read: bounded, and dropped unless it carries both a
+  // URL and a summary — a half-stored read must not reach the brief.
+  const src = r.sourceSite && typeof r.sourceSite === "object" ? (r.sourceSite as Record<string, unknown>) : null;
+  const sourceSite = src && typeof src.url === "string" && src.url.trim() && typeof src.summary === "string" && src.summary.trim()
+    ? {
+      url: src.url.trim().slice(0, 300),
+      summary: src.summary.replace(/<[^>]*>/g, "").trim().slice(0, 1500),
+      improvements: Array.isArray(src.improvements)
+        ? src.improvements.filter((x): x is string => typeof x === "string").map((x) => x.replace(/<[^>]*>/g, "").trim().slice(0, 200)).filter(Boolean).slice(0, 6)
+        : [],
+    }
+    : undefined;
   return {
     name,
     industry: txt(r.industry, TEXT_LIMITS.industry),
@@ -149,12 +166,14 @@ export function cleanRequest(raw: unknown): WebsiteRequest | null {
     layout: r.layout === "single" ? "single" : "multi",
     density: r.density === "compact" ? "compact" : "spacious",
     demoMode: r.demoMode === true,
+    sourceSite,
   };
 }
 
-/** Everything the person typed, in one string: the only source a fact in the draft may come from. */
+/** Everything the person typed, in one string: the only source a fact in the draft may come from.
+ *  The source-site summary counts too — it is the owner's own published facts, read from their site. */
 export const personText = (r: WebsiteRequest) =>
-  [r.name, r.industry, r.description, r.audience, r.references, r.facts, r.mustInclude].join("\n");
+  [r.name, r.industry, r.description, r.audience, r.references, r.facts, r.mustInclude, r.sourceSite?.summary ?? ""].join("\n");
 
 /** Prices are refused when the box is ticked or the person's own words say so. */
 export const refusesPrices = (r: WebsiteRequest) =>
@@ -191,6 +210,10 @@ const removeAvoidTerm = (mustAvoid: string, term: RegExp) =>
 export function findClarifications(r: WebsiteRequest): Clarification[] {
   const out: Clarification[] = [];
   const quotes = quotedSegments(r.facts);
+  // Facts the owner gave plus facts read from their own site: both count
+  // as given, so a source-backed request is not asked for what it has.
+  // (Quotes stay facts-only — Forge never copies quotes off a site.)
+  const givenText = [r.facts, r.sourceSite?.summary ?? ""].join("\n");
   if (r.features.includes("testimonials") && quotes.length === 0) {
     out.push({
       id: "testimonials-quotes",
@@ -207,7 +230,7 @@ export function findClarifications(r: WebsiteRequest): Clarification[] {
       field: "facts",
     });
   }
-  if (r.features.includes("hours") && !hasHoursText(r.facts)) {
+  if (r.features.includes("hours") && !hasHoursText(givenText)) {
     out.push({
       id: "hours-missing",
       question: "You selected Opening hours, but the facts have no hours. What are the opening hours?",
@@ -216,7 +239,7 @@ export function findClarifications(r: WebsiteRequest): Clarification[] {
       fix: { label: "Remove Opening hours", apply: (x) => ({ ...x, features: x.features.filter((f) => f !== "hours") }) },
     });
   }
-  if (r.pages.includes("contact") && !r.features.includes("contact-form") && !hasContactText(r.facts)) {
+  if (r.pages.includes("contact") && !r.features.includes("contact-form") && !hasContactText(givenText)) {
     out.push({
       id: "contact-details",
       question: "The Contact page has no way for visitors to reach you. Add contact details, or add the inquiry form?",
@@ -302,6 +325,17 @@ export function requestToMessage(r: WebsiteRequest): string {
     `Target customers: ${r.audience || "not given"}`,
     `Brand personality: ${r.personality.length > 0 ? r.personality.join(", ") : "not given — write in a plain, friendly voice"}`,
     `Main goal of the website: ${label(GOALS, r.goal)} — ${goal?.hint ?? ""}`,
+    ...(r.sourceSite
+      ? [
+        "",
+        `## Source website — read from ${r.sourceSite.url}, never edited`,
+        r.sourceSite.summary,
+        r.sourceSite.improvements.length
+          ? `Improvements the owner approved from the read: ${r.sourceSite.improvements.join(" ")}`
+          : "Improvements the owner approved from the read: none listed.",
+        "Use only the facts above and the rest of this brief. Rewrite the copy in your own words — do not copy the site's text word for word. The new draft is a fresh site: never link to the source site, and never claim the source site was changed.",
+      ]
+      : []),
     "",
     "## Pages and sections",
     pages,

@@ -42,6 +42,15 @@ const NO_DIAGNOSTICS_UNREACHABLE = "The request never reached the server, so no 
 const NO_DIAGNOSTICS_FAILED = "The request failed before the server reported why — no provider diagnostics were returned.";
 type Stage = { id: string; label: string; detail?: string; state: "done" | "active" | "warn" };
 
+type SiteAnalysisResult = {
+  url: string; businessName: string; title: string | null; description: string | null;
+  headings: string[]; nav: string[]; text: string; textLength: number;
+  imageCount: number; imagesWithAlt: number;
+  contact: { emails: string[]; phones: string[]; addresses: string[] };
+  hasCta: boolean; hasReviews: boolean; hasPrices: boolean;
+  improvements: string[]; facts: string;
+};
+
 const chip = "h-auto min-h-9 rounded-full border border-border bg-background/40 px-3.5 py-1.5 text-sm font-normal text-muted-foreground data-[state=on]:border-primary data-[state=on]:bg-primary/15 data-[state=on]:text-foreground";
 const optionCard = "flex h-auto flex-col items-start justify-start gap-0.5 whitespace-normal rounded-xl border border-border bg-background/40 p-4 text-left font-normal data-[state=on]:border-primary data-[state=on]:bg-primary/10";
 
@@ -211,6 +220,15 @@ export function WebsiteBuilder(props: {
   const [reconcileNote, setReconcileNote] = useState<string | null>(null);
   const [sampleNotice, setSampleNotice] = useState<string | null>(null);
   const [dismissedQuestions, setDismissedQuestions] = useState<string[]>([]);
+  // "Improve my existing website": the URL the owner pasted, the read
+  // result, and whether they approved it as the basis for this draft.
+  // The type mirrors src/lib/site-analyze.server.ts (a .server module
+  // must never be imported into client code); the values arrive as JSON.
+  const [siteUrl, setSiteUrl] = useState("");
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysis, setAnalysis] = useState<SiteAnalysisResult | null>(null);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [analysisUsed, setAnalysisUsed] = useState(false);
   const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
   const abortRef = useRef<AbortController | null>(null);
   // Fields the person has typed in or chosen this session: a profile prefill never overwrites them.
@@ -245,6 +263,61 @@ export function WebsiteBuilder(props: {
     setSampleNotice("Test answers filled. Edit any answer; Demo mode remains off until you choose it.");
     setStep(0);
   };
+  // "Improve my existing website": read the owner's live site and show
+  // what was found before anything is generated. Read-only — the fetch
+  // never writes to the site, and the new draft is a fresh Forge site.
+  const analyzeSite = async () => {
+    const url = siteUrl.trim();
+    if (!url) { setAnalyzeError("Paste your website address first."); return; }
+    setAnalyzeError(null); setAnalysis(null); setAnalyzing(true);
+    try {
+      const { data } = await backend.auth.getSession();
+      const token = data.session?.access_token;
+      if (!token) throw new Error(SIGN_IN_MESSAGE);
+      const res = await fetch("/api/ai/forge-analyze-site", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ url }),
+      });
+      const body = await res.json().catch(() => ({})) as { ok?: boolean; analysis?: SiteAnalysisResult; error?: string };
+      if (!res.ok || !body.ok || !body.analysis) throw new Error(body.error ?? "That website could not be analyzed. Try again.");
+      setAnalysis(body.analysis);
+    } catch (e) {
+      setAnalyzeError(e instanceof Error ? e.message : "That website could not be analyzed. Try again.");
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  // Approve the read: prefill the brief from what the site actually
+  // says (never overwriting what the owner already typed) and carry the
+  // grounded facts forward as the draft's source. Generation still only
+  // happens from the Review step.
+  const useAnalysis = () => {
+    if (!analysis) return;
+    const contactLines = [...analysis.contact.emails, ...analysis.contact.phones];
+    const next: WebsiteRequest = {
+      ...r,
+      name: r.name.trim() ? r.name : analysis.businessName,
+      description: r.description.trim()
+        ? r.description
+        : `${analysis.title ?? analysis.businessName}${analysis.description ? ` — ${analysis.description}` : ""}`.slice(0, TEXT_LIMITS.description),
+      facts: contactLines.length
+        ? (r.facts.trim() ? `${r.facts.trim()}\n${contactLines.join(", ")}` : contactLines.join(", ")).slice(0, TEXT_LIMITS.facts)
+        : r.facts,
+      sourceSite: { url: analysis.url, summary: analysis.facts, improvements: analysis.improvements },
+    };
+    setSampleNotice(null);
+    setRequest(next);
+    setAnalysisUsed(true);
+  };
+
+  const clearSourceSite = () => {
+    setRequest({ ...r, sourceSite: undefined });
+    setAnalysis(null);
+    setAnalysisUsed(false);
+  };
+
   const step1Ok = r.name.trim().length > 0 && r.description.trim().length >= 10;
   const step2Ok = r.pages.length > 0;
   const words = requestToMessage(r).length;
@@ -1101,6 +1174,61 @@ export function WebsiteBuilder(props: {
             <Button type="button" variant="outline" onClick={fillTestAnswers} className="shrink-0"><Wand2 aria-hidden /> Fill with test answers</Button>
           </div>
           {sampleNotice && <p className="mt-3 text-sm text-muted-foreground" role="status">{sampleNotice}</p>}
+          <div className="mt-5 flex flex-col gap-2 rounded-xl border border-border bg-background/40 p-4">
+            <div>
+              <p className="text-sm font-medium">Already have a website? Improve it</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">Paste your site&apos;s address and Forge will read it — what it says, what it offers, how to reach you — then build an improved version as a new draft. Your live site is never changed: this only reads it.</p>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+              <div className="flex-1">
+                <Label htmlFor="w-site-url" className="sr-only">Your current website address</Label>
+                <Input
+                  id="w-site-url"
+                  type="url"
+                  placeholder="https://yourbusiness.example"
+                  value={siteUrl}
+                  onChange={(e) => { setSiteUrl(e.target.value); setAnalyzeError(null); }}
+                  aria-label="Your current website address"
+                />
+                {analyzeError && (
+                  <p className="mt-1 text-xs leading-relaxed text-destructive" role="alert">
+                    {analyzeError} You can still describe the business below instead.
+                  </p>
+                )}
+              </div>
+              <Button type="button" variant="outline" onClick={() => void analyzeSite()} disabled={analyzing || !siteUrl.trim()} className="shrink-0">
+                {analyzing ? "Reading your site…" : "Analyze website"}
+              </Button>
+            </div>
+            {analysis && (
+              <div className="mt-2 rounded-lg border border-border bg-card/60 p-4" aria-live="polite">
+                <p className="text-sm font-semibold">Found: {analysis.businessName}</p>
+                {analysis.title && <p className="mt-1 text-xs text-muted-foreground">{analysis.title}</p>}
+                {analysis.description && <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{analysis.description}</p>}
+                {analysis.text && (
+                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">What it says: {analysis.text.slice(0, 300)}{analysis.text.length > 300 ? "…" : ""}</p>
+                )}
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Contact found: {[...analysis.contact.emails, ...analysis.contact.phones].join(", ") || "none on the site"}
+                  {analysis.contact.addresses.length > 0 ? ` · ${analysis.contact.addresses.join("; ")}` : ""}
+                </p>
+                <h4 className="mt-3 text-xs font-semibold">What Forge would improve</h4>
+                <ul className="mt-1 space-y-1 text-xs leading-relaxed text-muted-foreground">
+                  {analysis.improvements.map((note) => <li key={note}>· {note}</li>)}
+                </ul>
+                {!analysisUsed ? (
+                  <Button type="button" variant="forge" size="sm" className="mt-3" onClick={useAnalysis}>
+                    Use this to build my improved site
+                  </Button>
+                ) : (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <p className="text-xs text-muted-foreground" role="status">Using this site — the draft will be built from what it says. Your live site stays as it is.</p>
+                    <Button type="button" variant="ghost" size="sm" onClick={clearSourceSite}>Remove</Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
           <div className="mt-5"><ProfilePrefill onApply={(p) => { const { next, filled } = prefillWebsite(r, p, touched.current); setRequest(next); return filled; }} /></div>
           <div className="mt-6 grid gap-5 md:grid-cols-2">
             <Field id="w-name" label="Business name"><Input id="w-name" maxLength={TEXT_LIMITS.name} value={r.name} onChange={(e) => set("name", e.target.value)} placeholder="Northside Bike Works" /></Field>
@@ -1226,7 +1354,7 @@ export function WebsiteBuilder(props: {
           <p className="mt-1 text-sm text-muted-foreground">ForgeAI will create a {r.layout === "multi" ? `${r.pages.length + 1}-page` : "one-page"} website draft for {r.name || "your business"}.</p>
           <dl className="mt-6 grid gap-4 md:grid-cols-3">
             {[
-              { t: "Business", s: 0, v: [r.name, r.industry, r.audience, r.personality.join(", ")].filter(Boolean).join(" · ") },
+              { t: "Business", s: 0, v: [r.name, r.industry, r.audience, r.personality.join(", ")].filter(Boolean).join(" · ") + (r.sourceSite ? ` · Improved from ${r.sourceSite.url}` : "") },
               { t: "Goals & pages", s: 1, v: `${GOALS.find((g) => g.id === r.goal)?.label} · Home, ${r.pages.map((p) => PAGE_OPTIONS.find((o) => o.id === p)?.label).join(", ")}${r.features.length ? ` · ${r.features.map((f) => FEATURE_OPTIONS.find((o) => o.id === f)?.label).join(", ")}` : ""}${r.noPrices ? " · No prices" : ""}` },
               { t: "Style", s: 2, v: `${STYLE_OPTIONS.find((s) => s.id === r.style)?.label} · ${COLOR_OPTIONS.find((c) => c.id === r.accent)?.label} · ${r.layout === "multi" ? "Multi-page" : "One page"} · ${r.density}${r.demoMode ? " · Demo mode" : ""}` },
             ].map((b) => (
