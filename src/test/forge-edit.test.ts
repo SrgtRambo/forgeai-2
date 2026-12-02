@@ -7,7 +7,7 @@ import {
   createEditHandler, EDIT_MAX_OUTPUT_TOKENS, type EditDeps,
 } from "../lib/forge-edit.server";
 import {
-  GROQ_URL, OPENAI_URL, OPENROUTER_MODEL, OPENROUTER_URL, resetCooldowns,
+  GROQ_URL, OPENAI_URL, OPENROUTER_MODEL, OPENROUTER_URL, REGOLO_MODEL, REGOLO_URL, resetCooldowns,
 } from "../lib/forge-generate.server";
 import type { SubmissionsDb } from "../lib/site-submissions.server";
 import { northsidePlan } from "./northside-plan-fixture";
@@ -111,6 +111,27 @@ describe("edit chat handler", () => {
     expect((await createEditHandler(d)(req("Bearer <redacted>", { projectId: PROJECT_ID, message: "   " }))).status).toBe(400);
     expect((await createEditHandler(d)(req("Bearer <redacted>", { projectId: PROJECT_ID, message: "x".repeat(1001) }))).status).toBe(400);
     expect((await createEditHandler(d)(req("Bearer <redacted>", { message: "Make it shorter." }))).status).toBe(400);
+  });
+
+  it("edits through Regolo first when its key is set: the edit chat shares the generation chain", async () => {
+    const patch = { op: "edit-copy", pageKey: "home", sectionIndex: 0, fields: { title: "Fixed today, riding tomorrow" } };
+    const { d, seen } = mk(() => patchAnswer(patch), {
+      env: (n) => ({ REGOLO_API_KEY: "test-regolo-key", GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
+    });
+    const r = await createEditHandler(d)(req());
+    const body = await r.json();
+    expect(r.status).toBe(200);
+    expect(body.provider).toBe("regolo");
+    expect(body.model).toBe(REGOLO_MODEL);
+    expect(seen.map((s) => s.u)).toEqual([REGOLO_URL]);
+    expect(body.plan.pages[0].sections[0].title).toBe("Fixed today, riding tomorrow");
+    const sent = JSON.parse(seen[0]!.init.body as string);
+    expect(sent.model).toBe(REGOLO_MODEL);
+    // Same 1,500-token patch cap as the other providers, same Groq shape.
+    expect(sent.max_tokens).toBe(EDIT_MAX_OUTPUT_TOKENS);
+    expect(sent.reasoning_effort).toBe("low");
+    expect(sent.temperature).toBe(0.2);
+    expect(sent.seed).toBe(42);
   });
 
   it("applies a good patch: OpenRouter first, small output cap, merged plan plus a plain-language change list", async () => {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GROQ_MODEL, GROQ_URL, handleGenerate, KILO_MODEL, KILO_MODELS_URL, KILO_URL, OPENAI_MODEL, OPENAI_URL, OPENROUTER_MODEL, OPENROUTER_URL,
-  resetCooldowns, kiloModelVerified, STREAM_HEARTBEAT_MS, streamGenerate, type Deps,
+  REGOLO_MODEL, REGOLO_URL, resetCooldowns, kiloModelVerified, STREAM_HEARTBEAT_MS, streamGenerate, type Deps,
 } from "../lib/forge-generate.server";
 import { emptyRequest } from "../lib/website-request";
 
@@ -79,7 +79,7 @@ describe("forge generation", () => {
   it("names the missing keys in the diagnostics when no provider is configured", async () => {
     const { d } = mk(undefined, { env: () => undefined });
     const body = await (await handleGenerate(req(), d)).json();
-    expect(body.diagnostics).toBe("openrouter: no key configured; groq: no key configured; openai: no key configured");
+    expect(body.diagnostics).toBe("regolo: no key configured; openrouter: no key configured; groq: no key configured; openai: no key configured");
   });
   it("names the failed check in the diagnostics when the usage-limit check throws", async () => {
     const { d } = mk(undefined, { claim: async () => { throw new Error("claim exploded"); } });
@@ -96,6 +96,54 @@ describe("forge generation", () => {
     const body = await r.json();
     expect(body.error).toBe("Sign-in could not be checked right now. Try again shortly.");
     expect(body.diagnostics).toBe("sign-in check failed before any provider was tried");
+  });
+  it("calls Regolo first with a capped, authenticated request when its key is set", async () => {
+    expect(REGOLO_MODEL).toBe("gpt-oss-120b");
+    expect(REGOLO_URL).toBe("https://api.regolo.ai/v1/chat/completions");
+    const { d, seen } = mk(undefined, {
+      env: (n) => ({ REGOLO_API_KEY: "test-regolo-key", GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
+    });
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(200);
+    expect(body.provider).toBe("regolo");
+    expect(body.model).toBe(REGOLO_MODEL);
+    expect(seen.map((s) => s.u)).toEqual([REGOLO_URL]);
+    const call = seen[0]!;
+    expect(call.init.method).toBe("POST");
+    expect(call.init.headers).toMatchObject({ authorization: "Bearer test-regolo-key", "content-type": "application/json" });
+    const sent = JSON.parse(call.init.body as string);
+    expect(sent.model).toBe(REGOLO_MODEL);
+    // Same model as Groq, so the same 4,000-token cap and reasoning shape:
+    // max_tokens + reasoning_effort low, temperature + seed.
+    expect(sent.max_tokens).toBe(4000);
+    expect(sent.reasoning_effort).toBe("low");
+    expect(sent.response_format).toEqual({ type: "json_object" });
+    expect(sent.temperature).toBe(0.2);
+    expect(sent.seed).toBe(42);
+  });
+  it("tries OpenRouter after a Regolo failure and names Regolo in the diagnostics", async () => {
+    // Every provider fails, so the final 503 carries the per-provider
+    // diagnostics: Regolo's failure must be named, and the chain must
+    // have tried OpenRouter right after Regolo.
+    const { d, seen } = mk((u) => u === GROQ_URL ? answer() : new Response("unavailable", { status: 503 }), {
+      env: (n) => ({ REGOLO_API_KEY: "test-regolo-key", GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
+    });
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(200);
+    expect(body.provider).toBe("groq");
+    expect(seen.map((s) => s.u)).toEqual([REGOLO_URL, OPENROUTER_URL, GROQ_URL]);
+    // The success body carries no diagnostics, so prove the naming on a
+    // run where every provider fails and the 503 does carry them.
+    const { d: d2 } = mk(() => new Response("unavailable", { status: 503 }), {
+      env: (n) => ({ REGOLO_API_KEY: "test-regolo-key", GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
+    });
+    const r2 = await handleGenerate(req(), d2);
+    const body2 = await r2.json();
+    expect(r2.status).toBe(503);
+    expect(body2.diagnostics).toContain("regolo: http 503");
+    expect(body2.diagnostics).toContain("openrouter: http 503");
   });
   it("calls OpenRouter first with a capped, authenticated request and skips fallbacks on a valid draft", async () => {
     expect(OPENROUTER_MODEL).toBe("deepseek/deepseek-v3.2");

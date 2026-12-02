@@ -322,14 +322,16 @@ export function WebsiteBuilder(props: {
             if (e.done) { final = { status: e.status as number, body: e.body as never }; continue; }
             if (e.stage === "provider") {
               const provider = String(e.provider);
-              const label = provider === "openrouter" ? "Starting with OpenRouter (paid)"
+              const label = provider === "regolo" ? "Starting with Regolo (free trial)"
+                : provider === "openrouter" ? "Starting with OpenRouter (paid)"
                 : provider === "openai" ? "Trying OpenAI"
                 : "Trying Groq";
               push({ id: `p-${provider}`, label, detail: String(e.model), state: "done" });
             }
             if (e.stage === "fallback") {
               const provider = String(e.provider);
-              const label = provider === "groq" ? "OpenRouter unavailable; trying Groq"
+              const label = provider === "openrouter" ? "Regolo unavailable; trying OpenRouter"
+                : provider === "groq" ? "OpenRouter unavailable; trying Groq"
                 : provider === "openai" ? "Groq unavailable; trying OpenAI"
                 : "Trying another provider";
               push({ id: `fb-${provider}`, label, state: "done" });
@@ -1068,7 +1070,7 @@ export function WebsiteBuilder(props: {
                   {report.fixes.map((f) => <li key={f} className="flex gap-2"><Wand2 className="size-3.5 shrink-0 text-primary" aria-hidden />{f}</li>)}
                 </ul>
                 {report.model && <p className="mt-3 text-[11px] text-muted-foreground">
-                  Written by {report.provider === "openrouter" ? "OpenRouter's paid service" : report.provider === "openai" ? "OpenAI" : "Groq"} ({report.model}).
+                  Written by {report.provider === "regolo" ? "Regolo (free trial)" : report.provider === "openrouter" ? "OpenRouter's paid service" : report.provider === "openai" ? "OpenAI" : "Groq"} ({report.model}).
                 </p>}
               </div>
             )}

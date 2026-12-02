@@ -1,7 +1,9 @@
-// Studio generation runs server-side through OpenRouter, then Groq, then OpenAI.
-// Provider order is deliberate: DeepSeek v3.2 on OpenRouter is the primary
-// (strong, ~$0.005/generation at the 6,000-token cap), Groq's free 120B model
-// is the fallback, and the owner's OpenAI key (gpt-5-mini) is the last resort.
+// Studio generation runs server-side through Regolo, then OpenRouter, then Groq, then OpenAI.
+// Provider order is deliberate: Regolo's free trial (gpt-oss-120b, 1M
+// tokens/day, no card) is first while it lasts — the same model Groq runs,
+// which wrote the good Nov 29 Northside draft — then DeepSeek v3.2 on
+// OpenRouter (~$0.005/generation at the 6,000-token cap), then Groq's free
+// 120B model, and the owner's OpenAI key (gpt-5-mini) is the last resort.
 import { parsePlan, SECTION_TYPES, ACCENTS, type PlanSection, type SitePlan } from "./site-plan";
 import { checkPlan, photoRequirementIssue } from "./site-validate";
 import {
@@ -19,7 +21,7 @@ export const LIMITS = { perUser: 20, perUserWindowMinutes: 60, dailyCap: 500, ti
 // (commonly 60s) while adding almost no traffic to the response.
 export const STREAM_HEARTBEAT_MS = 20_000;
 
-export type ProviderId = "openrouter" | "groq" | "openai";
+export type ProviderId = "regolo" | "openrouter" | "groq" | "openai";
 // The output cap is per provider, not one global value: a full draft is
 // ~2,600 tokens, and DeepSeek v3.2 / gpt-oss-120b burn part of the budget on
 // uncapped reasoning, so a 3,000-token cap truncated drafts mid-JSON. Groq
@@ -27,6 +29,8 @@ export type ProviderId = "openrouter" | "groq" | "openai";
 // max_tokens against 8,000 TPM and the prompt alone is ~2,442 tokens
 // (2,442 + 4,000 = 6,442 fits; 6,000 would not).
 export interface Provider { id: ProviderId; env: string; url: string; model: string; maxOutputTokens: number }
+export const REGOLO_URL = "https://api.regolo.ai/v1/chat/completions";
+export const REGOLO_MODEL = "gpt-oss-120b";
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export const OPENROUTER_MODEL = "deepseek/deepseek-v3.2";
 export const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -40,6 +44,14 @@ export const OPENAI_MODEL = "gpt-5-mini";
 // With Foundable's gateway key it 401s and is skipped like any unconfigured
 // provider, which is safe (it is last in order) but means OpenAI never runs.
 export const PROVIDERS: Provider[] = [
+  // Trial provider, FIRST while it lasts: free 30 days from 2026-12-01
+  // (ends ~2026-12-31), 1M tokens/day, no card. Same gpt-oss-120b model
+  // Groq runs, so its output shape for this prompt is already proven.
+  // After the trial it moves to pay-as-you-go with no auto-charge:
+  // demote or remove this entry when the trial ends. Until the owner
+  // adds REGOLO_API_KEY to Foundable Secrets this entry is skipped like
+  // any unconfigured provider and the chain behaves exactly as before.
+  { id: "regolo", env: "REGOLO_API_KEY", url: REGOLO_URL, model: REGOLO_MODEL, maxOutputTokens: 4000 },
   { id: "openrouter", env: "OPENROUTER_API_KEY", url: OPENROUTER_URL, model: OPENROUTER_MODEL, maxOutputTokens: 6000 },
   { id: "groq", env: "GROQ_API_KEY", url: GROQ_URL, model: GROQ_MODEL, maxOutputTokens: 4000 },
   { id: "openai", env: "OPENAI_API_KEY", url: OPENAI_URL, model: OPENAI_MODEL, maxOutputTokens: 6000 },
@@ -293,7 +305,13 @@ function buildBody(p: Provider, userMessage: string, referenceNotes: string) {
   // the reasoning tokens. Every provider's reasoning is capped at "low" so
   // most of the output budget goes to the draft itself instead of being
   // burned on thinking: OpenRouter takes reasoning { effort }, Groq takes
-  // reasoning_effort like OpenAI.
+  // reasoning_effort like OpenAI, and Regolo takes the same shape as Groq
+  // (same gpt-oss-120b model, OpenAI-compatible API) via the default
+  // branch below. Regolo's registry notes confirm response_format and
+  // max_tokens are supported; nothing documents a seed or reasoning
+  // rejection, so it gets temperature + seed like Groq — a rejection
+  // would 400 and fall through to the next provider, as any HTTP error
+  // does.
   const tokenLimit =
     p.id === "openai"
       ? { max_completion_tokens: p.maxOutputTokens, reasoning_effort: "low" as const }
