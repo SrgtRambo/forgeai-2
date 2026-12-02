@@ -203,3 +203,28 @@ describe("commons fallback in the finder", () => {
     expect(finder.lastStatus()).toContain("ok (commons)");
   });
 });
+
+describe("finder lookup budget", () => {
+  it("covers a hero plus a seven-item gallery, then stops", async () => {
+    // Live failure (2026-12-02): at 6 slots the bakery's seventh
+    // gallery tile never got a lookup, so it rendered as art where a
+    // photo was promised. The budget is 8: hero + 7 gallery items.
+    resetOpenverseCache();
+    let n = 0;
+    const f = (async (u: string) => {
+      if (u.includes("api.openverse.org")) {
+        const q = new URL(u).searchParams.get("q") ?? "photo";
+        n += 1;
+        return Response.json({ results: [{ title: q, url: `https://x.test/p-${n}.jpg`, thumbnail: `https://x.test/t-${n}.jpg`, creator: "Ann", license: "by", license_version: "2.0", foreign_landing_url: "https://x.test/page" }] });
+      }
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    for (let i = 0; i < 8; i++) {
+      expect(await finder.find(`bakery item ${i}`)).not.toBeNull();
+    }
+    expect(finder.used()).toBe(8);
+    expect(await finder.find("bakery item 8")).toBeNull();
+    expect(finder.lastStatus()).toMatch(/lookup budget exhausted/);
+  });
+});

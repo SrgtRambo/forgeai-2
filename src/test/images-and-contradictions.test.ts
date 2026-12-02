@@ -242,7 +242,7 @@ describe("openverse", () => {
     expect(await rateLimited.find("bicycle repair")).toBeNull();
     // Openverse 429s every prefix, then the Commons fallback finds
     // nothing either — the status names the last failure, Commons.
-    expect(rateLimited.lastStatus()).toMatch(/lookups 1\/6; commons: 0 usable results/);
+    expect(rateLimited.lastStatus()).toMatch(/lookups 1\/8; commons: 0 usable results/);
     resetOpenverseCache();
     const empty = photoFinder((async (u: string) => {
       if (u.includes("api.openverse.org")) return Response.json({ results: [] });
@@ -271,20 +271,38 @@ const stubFinder = (prefix = "https://x.test") => {
   };
 };
 describe("gallery and counts", () => {
-  it("attaches art when no photo is found and never leaves a bare tile", async () => {
+  it("drops gallery items that get no photo instead of attaching art", async () => {
     const g = sec("gallery", "Gallery", 3);
     const plan = { pages: [{ key: "home", label: "Home", sections: [g] }], sections: [g] } as unknown as SitePlan;
     const out = await attachImages(plan, { industry: "Bicycle repair", name: "N" }, null);
-    expect(out.sections[0]!.items.every((i) => i.image?.kind === "art")).toBe(true);
+    // No photo, no tile: the items are gone from the plan, so the preview
+    // shows only real photos — the old art tiles were the "some places
+    // dont have pics" report (live 2026-12-02), and the built-site
+    // converter already dropped the same items.
+    expect(out.sections[0]!.items).toHaveLength(0);
     const req = { ...emptyRequest(), features: ["gallery"], description: "We need real photos of the shop" };
     expect(photoRequirementIssue(out, req)).toMatch(/real photos/);
     // A gallery with no real photo fails even without the "real photos"
-    // wording: art never renders, so the gallery would ship empty.
+    // wording: an empty gallery is never rendered, so the drop can never
+    // silently ship one.
     expect(photoRequirementIssue(out, { ...req, description: "x" })).toMatch(/gallery.*empty|empty/);
     // And a draft with no real photo anywhere fails, gallery or not.
     const noPhoto = { pages: [{ key: "home", label: "Home", sections: [sec("hero", "Hero", 0)] }], sections: [sec("hero", "Hero", 0)] } as unknown as SitePlan;
     const out2 = await attachImages(noPhoto, { industry: "Bicycle repair", name: "N" }, null);
     expect(photoRequirementIssue(out2, { ...emptyRequest(), features: ["contact-form"] })).toMatch(/No licensed photo/);
+  });
+  it("keeps the gallery items that got photos and drops only the ones that did not", async () => {
+    const g = sec("gallery", "Gallery", 3);
+    const plan = { pages: [{ key: "home", label: "Home", sections: [g] }], sections: [g] } as unknown as SitePlan;
+    let n = 0;
+    const partial = {
+      used: () => n,
+      lastStatus: () => "ok",
+      find: async () => (++n <= 2 ? stubPhoto(`https://x.test/p-${n}.jpg`) : null),
+    };
+    const out = await attachImages(plan, { industry: "Bicycle repair", name: "N" }, partial);
+    expect(out.sections[0]!.items).toHaveLength(2);
+    expect(out.sections[0]!.items.every((i) => i.image?.kind === "photo")).toBe(true);
   });
   it("fetches a hero photo, falling back to the industry when the model omitted the query", async () => {
     const hero = { ...sec("hero", "Same-day repairs", 0), imageQuery: null };
@@ -301,7 +319,7 @@ describe("gallery and counts", () => {
   });
   it("searches for one hero photo and reuses it on the other pages", async () => {
     // Live failure (2026-11-29): every page opens with a hero, so a
-    // 4-page draft burned 4 of the 6 photo lookups on the same business
+    // 4-page draft burned 4 of the 8 photo lookups on the same business
     // before the gallery got a turn — the last regen died with the
     // budget exhausted and no gallery photo. One business, one hero photo.
     const home = sec("hero", "Same-day repairs", 0);

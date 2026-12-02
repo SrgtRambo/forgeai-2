@@ -3,8 +3,8 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronDown, Menu, X } from "lucide-react";
 import { composeSections, type SiteDesignPlan, type SiteComposition } from "@/lib/site-design";
 import { DARK_FITS_BUSINESS, inferBusinessType } from "@/lib/plan-to-spec";
-import { creditLine, type ArtImage } from "@/lib/site-images";
-import type { Accent, PlanSection, SitePlan, SiteStyle } from "@/lib/site-plan";
+import { creditLine, type PhotoImage } from "@/lib/site-images";
+import type { Accent, PlanItem, PlanSection, SitePlan, SiteStyle } from "@/lib/site-plan";
 
 // A fixed renderer: the draft is data, shown through these components only. Layout follows the preview frame's own
 // width (container queries), so the phone, tablet and desktop frames show the layout a visitor would get.
@@ -28,20 +28,12 @@ const LOOK: Record<SiteStyle, { page: string; alt: string; heading: string; card
   muted: { page: "#f7f5f2", alt: "#efebe6", heading: "font-sans font-semibold", card: "bg-white/70", radius: "rounded-xl", heroDark: false, center: false },
 };
 
-/** Site-specific SVG art in the accent colour: a deliberate visual, never a grey tile. Marked as art, not a photo. */
-function ArtTile({ motif, seed }: { motif: ArtImage["motif"]; seed: number }) {
-  const o = (seed % 5) * 12;
-  return (
-    <svg role="img" aria-label="Illustration" data-visual="art" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" className="size-full" fill="none" stroke="currentColor" strokeWidth="6">
-      <rect width="400" height="300" fill="currentColor" fillOpacity="0.1" stroke="none" />
-      {motif === "wheel" && <g strokeOpacity="0.75"><circle cx={170 + o} cy="160" r="86" /><circle cx={170 + o} cy="160" r="12" /><path d={`M${170 + o} 74v172M${84 + o} 160h172M${109 + o} 99l122 122M${231 + o} 99L${109 + o} 221`} strokeWidth="3" /><circle cx={300} cy="200" r="46" strokeOpacity="0.5" /></g>}
-      {motif === "waves" && <g strokeOpacity="0.7">{[0, 1, 2, 3].map((k) => <path key={k} d={`M-10 ${90 + k * 48}q50 -${30 + o / 4} 100 0t100 0t100 0t100 0`} />)}</g>}
-      {motif === "grid" && <g strokeOpacity="0.5" strokeWidth="3">{[0, 1, 2, 3, 4].map((k) => <path key={k} d={`M${40 + k * 80} 0v300M0 ${30 + k * 60}h400`} />)}<circle cx={120 + o} cy="150" r="56" strokeWidth="6" strokeOpacity="0.8" /></g>}
-      {motif === "rings" && <g strokeOpacity="0.65">{[30, 62, 94, 126].map((r) => <circle key={r} cx={200 + o - 24} cy="150" r={r} />)}</g>}
-      {motif === "peaks" && <g strokeOpacity="0.7" strokeLinejoin="round"><path d="M-10 250L110 100l70 90 60-70 170 130z" /><path d="M0 280L150 170l90 70 120-60" strokeOpacity="0.45" /></g>}
-    </svg>
-  );
-}
+// A gallery tile shows a real photo or nothing: a photo-less item used
+// to render an abstract SVG tile where a photo was promised (live
+// 2026-12-02: "some places dont have pics"), while the built site
+// dropped the same item — preview and built site now agree.
+type PhotoItem = PlanItem & { image: PhotoImage };
+const isPhotoItem = (i: PlanItem): i is PhotoItem => i.image?.kind === "photo";
 
 type C = (typeof ACCENT)[Accent];
 type L = (typeof LOOK)[SiteStyle];
@@ -184,24 +176,21 @@ function Items({ s, c, l, composition, design, palette }: {
     );
   }
   if (s.type === "portfolio" || s.type === "gallery") {
+    // Only real photos render: a photo-less item shows nothing here,
+    // the same rule the built-site converter applies (see attachImages).
+    const photos = s.items.filter(isPhotoItem);
     return (
       <ul data-image-direction={design.imagery} className={`mt-6 grid grid-cols-1 gap-4 @md:grid-cols-2 ${composition === "showcase" || design.layout === "gallery" ? "@2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]" : design.layout === "grid" ? "@3xl:grid-cols-3" : ""}`}>
-        {s.items.map((i, n) => (
+        {photos.map((i, n) => (
           <li key={n} className={composition === "showcase" && n === 0 ? "@2xl:row-span-2" : ""}>
             <figure className="m-0">
               <div style={{ background: c.soft, color: c.bg }} className={`relative overflow-hidden ${design.imagery === "product" ? "aspect-square" : design.imagery === "workspace" ? "aspect-[3/2]" : "aspect-[4/3]"} ${l.radius}`}>
-                {i.image?.kind === "photo" ? (
-                  <img src={i.image.thumbUrl} alt={i.image.alt || i.title} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="size-full object-cover" />
-                ) : (
-                  <ArtTile motif={i.image?.kind === "art" ? i.image.motif : "grid"} seed={i.image?.kind === "art" ? i.image.seed : n} />
-                )}
+                <img src={i.image.thumbUrl} alt={i.image.alt || i.title} loading="lazy" decoding="async" referrerPolicy="no-referrer" className="size-full object-cover" />
               </div>
-              {i.image?.kind === "photo" && (
-                <figcaption className="mt-1 text-[11px]" style={{ color: palette.muted }}>
-                  <a href={i.image.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline">{creditLine(i.image)}</a>
-                  {i.image.licenseUrl && <> · <a href={i.image.licenseUrl} target="_blank" rel="noopener noreferrer" className="underline">licence</a></>}
-                </figcaption>
-              )}
+              <figcaption className="mt-1 text-[11px]" style={{ color: palette.muted }}>
+                <a href={i.image.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline">{creditLine(i.image)}</a>
+                {i.image.licenseUrl && <> · <a href={i.image.licenseUrl} target="_blank" rel="noopener noreferrer" className="underline">licence</a></>}
+              </figcaption>
             </figure>
             <p className="mt-2 text-sm font-semibold">{i.title}</p>
             {i.text && <p style={{ color: palette.muted }} className="text-sm">{i.text}</p>}
@@ -372,7 +361,11 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
   const [pendingScroll, setPendingScroll] = useState<string | null>(null);
   const page = plan.pages.find((p) => p.key === pageKey) ?? plan.pages[0]!;
   const single = plan.pages.length === 1;
-  const sections = composeSections(page.sections, plan.composition, plan.design.primaryAction);
+  // A gallery with no real photo renders no section at all — the same
+  // rule the built-site converter applies (a bare "Gallery" heading
+  // over an empty grid is the same broken promise as an art tile).
+  const sections = composeSections(page.sections, plan.composition, plan.design.primaryAction)
+    .filter((s) => s.type !== "gallery" && s.type !== "portfolio" || s.items.some(isPhotoItem));
   // Full-bleed photo interlude (2026-12-01): the converter inserts one
   // mid-way down the home page from the plan's gallery photo + first
   // testimonial — the preview shows the same moment so the draft
@@ -399,7 +392,7 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
   const heroSection = sections[0]?.type === "hero" ? sections[0] : undefined;
   const ctas = previewCtas(plan, heroSection?.cta ?? null);
   const navItems = single
-    ? page.sections.filter((s) => s.type !== "hero" && s.type !== "cta").map((s) => ({ key: s.type, label: s.title.split(" ").slice(0, 2).join(" ") }))
+    ? sections.filter((s) => s.type !== "hero" && s.type !== "cta").map((s) => ({ key: s.type, label: s.title.split(" ").slice(0, 2).join(" ") }))
     : plan.pages.map((p) => ({ key: p.key, label: p.label }));
   const go = (key: string) => {
     setMenuOpen(false);

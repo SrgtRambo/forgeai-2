@@ -26,7 +26,13 @@ import { commonsQueryVariants, searchCommons } from "./commons.server";
 
 export const OPENVERSE_URL = "https://api.openverse.org/v1/images/";
 const OPENVERSE_TOKEN_URL = "https://api.openverse.org/v1/auth_tokens/token/";
-export const MAX_LOOKUPS = 6;
+// 8 photo slots per generation: the hero takes 1, and a model-written
+// gallery can carry 7 items — at 6, the last gallery tile always fell
+// back to art (live 2026-12-02: the bakery's seventh gallery photo
+// never got a lookup, so the preview showed an art tile where a photo
+// was promised). The synthesis caps at 5, so 8 covers every gallery
+// the generator can produce with one slot to spare.
+export const MAX_LOOKUPS = 8;
 const MIN_GAP_MS = 400;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const CACHE_MAX = 200;

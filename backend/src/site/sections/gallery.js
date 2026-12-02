@@ -27,7 +27,12 @@ export const variants = {
     render(ctx) {
       const { content, images, density, radius: rad } = ctx;
       const heading = esc(content.heading || "Gallery");
-      const items = Array.isArray(content.items) ? content.items : [];
+      // No photo, no tile: an item whose photo never resolved renders
+      // nothing — an <img src=""> is a broken frame, not a gallery
+      // (the converter normally drops such items first; this is the
+      // template's own guard for any spec that still carries one).
+      const items = (Array.isArray(content.items) ? content.items : []).filter((item) => imgUrl(ctx, item.imageId));
+      if (!items.length) return "";
       const id = sectionId(content);
       return `
         <section class="gallery masonry" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
@@ -62,7 +67,9 @@ export const variants = {
     render(ctx) {
       const { content, images, density, radius: rad } = ctx;
       const heading = esc(content.heading || "Gallery");
-      const items = Array.isArray(content.items) ? content.items : [];
+      // No photo, no tile (see masonry).
+      const items = (Array.isArray(content.items) ? content.items : []).filter((item) => imgUrl(ctx, item.imageId));
+      if (!items.length) return "";
       const id = sectionId(content);
       return `
         <section class="gallery carousel" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">
@@ -94,7 +101,9 @@ export const variants = {
     render(ctx) {
       const { content, images, density, radius: rad } = ctx;
       const heading = esc(content.heading || "Gallery");
-      const items = Array.isArray(content.items) ? content.items : [];
+      // No photo, no tile (see masonry).
+      const items = (Array.isArray(content.items) ? content.items : []).filter((item) => imgUrl(ctx, item.imageId));
+      if (!items.length) return "";
       const id = sectionId(content);
       return `
         <section class="gallery grid" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="${id}-heading">

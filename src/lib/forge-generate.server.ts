@@ -9,7 +9,7 @@ import { checkPlan, photoRequirementIssue } from "./site-validate";
 import {
   BEST_OF_N_ACCEPT_SCORE, BEST_OF_N_MAX_CANDIDATES, scoreDraft, type QualityScore,
 } from "./quality-score";
-import { artFor, type PhotoImage, type PlanImage } from "./site-images";
+import { type PhotoImage, type PlanImage } from "./site-images";
 import type { PhotoFinder } from "./openverse.server";
 import { cleanRequest, findContradictions, requestFromBrief, requestToMessage } from "./website-request";
 import { SITE_DESIGN_SCHEMA } from "./site-design";
@@ -163,7 +163,11 @@ export interface Deps {
   photos?: () => PhotoFinder;
 }
 
-/** Gives every gallery/portfolio item a real credited photo when one loads, else site-specific art.
+/** Gives every gallery/portfolio item a real credited photo when one loads; an item that gets
+ *  no photo is dropped from the plan, so the preview and the built site agree — a photo-less
+ *  item used to keep site-specific art in the plan, which the preview rendered as an abstract
+ *  tile where a photo was promised (live 2026-12-02: "some places dont have pics") while the
+ *  converter dropped it from the built site. Dropping it here is the single rule for both.
  *  The model never supplies an image: any image field it wrote is discarded first.
  *  The photo guarantee, in order (the finder caps at MAX_LOOKUPS searches
  *  per generation, so the hero goes first):
@@ -174,10 +178,10 @@ export interface Deps {
  *     model omitted the section — synthesised from the business's own
  *     services (their titles are the photo subjects), up to 5 items so
  *     hero + gallery stay inside the lookup budget.
- *  A gallery whose photos all fail still falls back to art, and
+ *  A gallery whose photos all fail ends up empty, and
  *  photoRequirementIssue then fails the generation closed instead of
- *  shipping a photo-less site — art never renders, so a silent drop
- *  there is not an option.
+ *  shipping a photo-less site — an empty gallery is never rendered,
+ *  so the drop can never silently ship one.
  *
  *  A model-written imageQuery is a plain description ("close-up of
  *  gears", "mechanic working on a bike") — it may not name the business
@@ -191,7 +195,6 @@ export async function attachImages(
   req: { industry: string; name: string; features?: readonly string[] },
   finder: PhotoFinder | null,
 ): Promise<SitePlan> {
-  let n = 0;
   const findPhoto = async (query: string): Promise<PhotoImage | null> =>
     finder ? await finder.find(query).catch(() => null) : null;
   const qualifyQuery = (query: string): string => {
@@ -262,7 +265,7 @@ export async function attachImages(
     home.sections.splice(anchor + 1, 0, gallery);
   }
 
-  // 3. Gallery/portfolio items: real photo when one loads, art otherwise.
+  // 3. Gallery/portfolio items: real photo when one loads, dropped otherwise.
   //    Every other section keeps image null — only the hero and galleries
   //    carry photos, by design.
   for (const page of pages) {
@@ -276,8 +279,13 @@ export async function attachImages(
       for (const i of s.items) {
         const query = i.imageQuery ? qualifyQuery(i.imageQuery) : `${req.industry} ${i.title}`;
         const photo = await findPhoto(query);
-        i.image = photo ?? artFor(`${req.industry} ${i.title}`, n++);
+        i.image = photo;
       }
+      // No photo, no tile: drop the items that never got one, so the
+      // preview shows only real photos — the built-site converter
+      // already dropped them, and the preview's art tiles were the
+      // "some places dont have pics" report (live 2026-12-02).
+      s.items = s.items.filter((i) => i.image?.kind === "photo");
     }
   }
   return { ...plan, pages, sections: pages.flatMap((p) => p.sections) };

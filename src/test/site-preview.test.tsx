@@ -228,3 +228,48 @@ describe("SitePreview photo interlude", () => {
     expect(interlude.textContent).toContain("— Priya K.");
   });
 });
+
+describe("SitePreview gallery photos", () => {
+  const artItem = (title: string) => ({
+    title, text: "", price: null, imageQuery: null,
+    image: { kind: "art" as const, motif: "grid" as const, seed: 3 },
+  });
+  function planWithGallery(items: Array<Record<string, unknown>>) {
+    const request = { ...emptyRequest(), name: "Northside Bike Works" };
+    return cleanPlan({
+      businessName: request.name,
+      request,
+      pages: [{
+        key: "home",
+        label: "Home",
+        sections: [
+          { type: "hero", title: "Back on the road today", body: "Same-day repairs.", items: [], cta: null, image: heroPhoto },
+          { type: "gallery", title: "Our workshop", body: "", cta: null, items },
+        ],
+      }],
+    })!;
+  }
+
+  it("shows only real photos in a gallery — a photo-less item renders no tile", () => {
+    // Live 2026-12-02: "some places dont have pics" — a gallery item
+    // that never got a photo rendered as an abstract SVG tile, while
+    // the built site dropped the same item. The preview now drops it
+    // too, so preview and built site agree.
+    const plan = planWithGallery([
+      { title: "Repair stand", text: "Bikes on stands.", price: null, imageQuery: null, image: heroPhoto },
+      artItem("Tool wall"),
+    ]);
+    const { container } = render(<SitePreview plan={plan} />);
+    expect(screen.getByText("Repair stand")).toBeInTheDocument();
+    expect(screen.queryByText("Tool wall")).not.toBeInTheDocument();
+    expect(container.querySelector('[data-visual="art"]')).toBeNull();
+    expect(container.querySelectorAll('img[src=""]')).toHaveLength(0);
+  });
+
+  it("renders no gallery section when no item has a real photo", () => {
+    const plan = planWithGallery([artItem("Repair stand"), artItem("Tool wall")]);
+    render(<SitePreview plan={plan} />);
+    expect(screen.queryByText("Our workshop")).not.toBeInTheDocument();
+    expect(screen.queryByText("Repair stand")).not.toBeInTheDocument();
+  });
+});

@@ -213,6 +213,30 @@ describe("planToSpec — Northside Bike Works plan", () => {
     expect(home.sections.map((s) => s.type)).not.toContain("interlude");
   });
 
+  it("gallery variants never render a broken frame for an item whose photo never resolved", async () => {
+    // Live 2026-12-02: "some places dont have pics" — a gallery item
+    // whose photo failed to load used to render <img src="">. The
+    // converter drops such items first, but the template is the last
+    // guard: a spec that still carries one must not emit the frame.
+    const { spec, images } = planToSpec(northsidePlan(), PROJECT_ID);
+    const home = (spec.pages as Array<{ slug: string; sections: Array<{ type: string; variant: string; content: Record<string, unknown> }> }>).find((p) => p.slug === "index")!;
+    const gallery = home.sections.find((s) => s.type === "gallery")!;
+    (gallery.content.items as Array<Record<string, unknown>>).push({ imageId: "img-missing", alt: "No photo", caption: "Missing" });
+    const build = () => buildSite(spec, images.map((img) => ({ ...img, source: "url", _buffer: FAKE_JPEG })), { siteKey: PROJECT_ID });
+    for (const variant of ["masonry", "carousel", "grid"]) {
+      gallery.variant = variant;
+      const { files } = await build();
+      const homeHtml = String(files["index.html"]);
+      expect(homeHtml).not.toContain('src=""');
+      expect(homeHtml).not.toContain("Missing");
+    }
+    // And a gallery with no photo at all renders no gallery section.
+    gallery.content.items = [{ imageId: "img-missing", alt: "No photo", caption: "Missing" }];
+    gallery.variant = "masonry";
+    const { files } = await build();
+    expect(String(files["index.html"])).not.toContain("gallery masonry");
+  });
+
   it("lands real photo bytes in the build, never a placeholder string", async () => {
     const { files, images } = await buildConverted();
     expect(images.length).toBeGreaterThan(0);
