@@ -26,7 +26,11 @@ import {
 } from "@/lib/website-request";
 
 const STEPS = ["Business", "Goals & pages", "Style", "Review"] as const;
-const GENERATION_TIMEOUT_MS = 300_000;
+// 10 minutes: the worst-case chain is three slow provider attempts at the
+// 120s server cap each (360s), and the client must outlive the server or
+// it aborts mid-run and reports a mystery "timed out" with no
+// diagnostics. The Stop button still lets the user bail out sooner.
+const GENERATION_TIMEOUT_MS = 600_000;
 const SIGN_IN_MESSAGE = "Please sign in again to generate a draft.";
 // Shown under the error sentence when a generation fails and the server gave
 // no per-provider reason. Silence here looks exactly like the diagnostics fix

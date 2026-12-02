@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   GROQ_MODEL, GROQ_URL, handleGenerate, KILO_MODEL, KILO_MODELS_URL, KILO_URL, OPENAI_MODEL, OPENAI_URL, OPENROUTER_MODEL, OPENROUTER_URL,
-  resetCooldowns, kiloModelVerified, streamGenerate, type Deps,
+  resetCooldowns, kiloModelVerified, STREAM_HEARTBEAT_MS, streamGenerate, type Deps,
 } from "../lib/forge-generate.server";
 import { emptyRequest } from "../lib/website-request";
 
@@ -38,7 +38,7 @@ const stubPhotos = () => ({
   },
 });
 const noPhotos = () => ({ used: () => 0, lastStatus: () => "lookups 0/6; 0 usable results", find: async () => null });
-const mk = (post: (u: string, init: RequestInit) => Response = () => answer(), over: Partial<Deps> = {}) => {
+const mk = (post: (u: string, init: RequestInit) => Response | Promise<Response> = () => answer(), over: Partial<Deps> = {}) => {
   const seen: Array<{ u: string; init: RequestInit }> = [];
   const d: Deps = {
     env: (n) => ({ GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
@@ -369,6 +369,47 @@ describe("forge generation", () => {
     const lines = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
     expect(lines.map((l) => l.stage ?? "done")).toEqual(["provider", "drafting", "checking", "fixed", "passed", "done"]);
     expect(lines.at(-1).status).toBe(200);
+  });
+  it("sends a progress heartbeat while a provider is thinking", async () => {
+    // The failure Jones kept hitting on 2026-12-01: while a slow provider
+    // thinks, the NDJSON stream goes silent and a proxy kills it, so the
+    // Studio reports a bare "request failed" with no diagnostics. A
+    // progress line on a short interval keeps the connection alive.
+    vi.useFakeTimers();
+    try {
+      let resolveFetch: (r: Response) => void = () => {};
+      const fetchGate = new Promise<Response>((r) => { resolveFetch = r; });
+      const { d } = mk(() => fetchGate);
+      const res = await streamGenerate(req(), d);
+      expect(res.headers.get("content-type")).toContain("ndjson");
+      const reader = res.body!.getReader();
+      const dec = new TextDecoder();
+      let text = "";
+      const readSome = async () => {
+        const { value, done } = await reader.read();
+        if (value) text += dec.decode(value, { stream: true });
+        return done;
+      };
+      await readSome();
+      expect(text).toContain('"stage":"provider"');
+      // The provider is still thinking one heartbeat later: a progress
+      // line must have arrived without the draft finishing. Chunks are
+      // one line each here, so keep reading until it shows up.
+      await vi.advanceTimersByTimeAsync(STREAM_HEARTBEAT_MS + 5_000);
+      for (let i = 0; i < 5 && !text.includes('"stage":"progress"'); i++) await readSome();
+      expect(text).toContain('"stage":"progress"');
+      // Let the run finish: the stream ends with the done line and the
+      // heartbeat stops (no more progress lines after it).
+      resolveFetch(answer());
+      let done = false;
+      for (let i = 0; i < 10 && !done; i++) done = await readSome();
+      expect(done).toBe(true);
+      const lines = text.trim().split("\n").map((l) => JSON.parse(l));
+      expect(lines.at(-1).status).toBe(200);
+      expect(lines.filter((l) => l.stage === "progress")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("answers plainly, without a stream, when it stops before any stage", async () => {
     const { d } = mk();

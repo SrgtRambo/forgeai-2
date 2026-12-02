@@ -14,6 +14,11 @@ import { SITE_DESIGN_SCHEMA } from "./site-design";
 
 export const LIMITS = { perUser: 20, perUserWindowMinutes: 60, dailyCap: 500, timeoutMs: 120000, briefMax: 1700, nameMax: 100 };
 
+// How often streamGenerate writes a progress line while the run is still
+// going. 20s sits well under the idle timeouts that kill a silent stream
+// (commonly 60s) while adding almost no traffic to the response.
+export const STREAM_HEARTBEAT_MS = 20_000;
+
 export type ProviderId = "openrouter" | "groq" | "openai";
 // The output cap is per provider, not one global value: a full draft is
 // ~2,600 tokens, and DeepSeek v3.2 / gpt-oss-120b burn part of the budget on
@@ -127,7 +132,12 @@ export type StageEvent =
   | { stage: "drafting"; attempt: number; retry: boolean }
   | { stage: "checking"; attempt: number }
   | { stage: "fixed"; fixes: string[] }
-  | { stage: "passed"; checks: string[] };
+  | { stage: "passed"; checks: string[] }
+  // Keep-alive only, sent while a provider is thinking: the Studio ignores
+  // stages it does not know, so this never shows — it only keeps the
+  // NDJSON stream from going silent long enough for a proxy or the
+  // platform to kill it (see streamGenerate).
+  | { stage: "progress"; detail: string };
 
 export interface Deps {
   env: (name: string) => string | undefined;
@@ -570,6 +580,18 @@ export async function streamGenerate(request: Request, deps: Deps): Promise<Resp
   const enc = new TextEncoder();
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
+  // Heartbeat: while a provider is thinking, the stream goes silent for as
+  // long as the attempt takes — up to the 120s per-attempt timeout. A
+  // silent stream gets killed by proxies and the platform well before
+  // that, so the Studio's request dies in flight and it can only report
+  // a bare "request failed" with no provider diagnostics at all (the
+  // failure Jones kept hitting on 2026-12-01). A short progress line
+  // every 20s keeps the connection alive through the whole run; the
+  // Studio ignores stages it does not know, so nothing shows. Cleared
+  // the moment the run settles, and on the plain-answer early return.
+  const heartbeat = setInterval(() => {
+    void writer.write(enc.encode(JSON.stringify({ stage: "progress", detail: "Still writing the draft…" }) + "\n")).catch(() => {});
+  }, STREAM_HEARTBEAT_MS);
   let started: (() => void) | null = null;
   const firstStage = new Promise<"stage">((r) => { started = () => r("stage"); });
   const done = handleGenerate(request, deps, (e) => { started?.(); started = null; void writer.write(enc.encode(JSON.stringify(e) + "\n")).catch(() => {}); });
@@ -587,8 +609,9 @@ export async function streamGenerate(request: Request, deps: Deps): Promise<Resp
     },
   );
   const first = await Promise.race([firstStage, settled]);
-  if (first !== "stage") { void writer.close().catch(() => {}); return first; }
+  if (first !== "stage") { clearInterval(heartbeat); void writer.close().catch(() => {}); return first; }
   void settled.then(async (res) => {
+    clearInterval(heartbeat);
     const body = await res.json().catch(() => ({}));
     await writer.write(enc.encode(JSON.stringify({ done: true, status: res.status, body }) + "\n")).catch(() => {});
     await writer.close().catch(() => {});
