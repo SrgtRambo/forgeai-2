@@ -1,6 +1,36 @@
 import { describe, expect, it } from "vitest";
-import { commonsLicense, searchCommons } from "../lib/commons.server";
+import { commonsLicense, commonsQueryVariants, searchCommons } from "../lib/commons.server";
 import { photoFinder, resetOpenverseCache } from "../lib/openverse.server";
+
+describe("commonsQueryVariants", () => {
+  it("simplifies a natural-language bakery query to item pair, anchor pair, anchor", () => {
+    expect(commonsQueryVariants("Bakery rustic sourdough loaf on a wooden board")).toEqual([
+      "sourdough loaf", "bakery sourdough", "bakery",
+    ]);
+  });
+  it("keeps the anchor pair as the middle rung for a repair query", () => {
+    expect(commonsQueryVariants("Bicycle repair Wheel trueing")).toEqual([
+      "wheel trueing", "bicycle repair", "bicycle",
+    ]);
+  });
+  it("drops to two variants for a two-word query and one for a single word", () => {
+    expect(commonsQueryVariants("bicycle repair")).toEqual(["bicycle repair", "bicycle"]);
+    expect(commonsQueryVariants("bakery")).toEqual(["bakery"]);
+  });
+  it("drops the scene after a preposition", () => {
+    expect(commonsQueryVariants("sourdough loaf on a wooden board")).toEqual(["sourdough loaf", "sourdough"]);
+  });
+  it("falls back to the full content words when the head is generic", () => {
+    expect(commonsQueryVariants("close-up of a bicycle wheel being trued")).toEqual([
+      "wheel trued", "close up", "close",
+    ]);
+  });
+  it("returns [] for filler-only or empty queries and dedupes", () => {
+    expect(commonsQueryVariants("")).toEqual([]);
+    expect(commonsQueryVariants("on a")).toEqual([]);
+    expect(commonsQueryVariants("bakery bakery")).toEqual(["bakery bakery", "bakery"]);
+  });
+});
 
 describe("commonsLicense", () => {
   it("maps Commons licence names onto the allowed set, skipping share-alike", () => {
@@ -34,6 +64,14 @@ const commonsResponse = (pages: unknown[]) => {
   const obj: Record<string, unknown> = {};
   pages.forEach((p, i) => { obj[String(i + 1)] = p; });
   return { query: { pages: obj } };
+};
+const sourdoughPage = () => {
+  const p = commonsPage();
+  p.title = "File:Sourdough loaf.jpg";
+  p.imageinfo[0]!.url = "https://upload.wikimedia.org/wikipedia/commons/c/d/Sourdough_loaf.jpg";
+  p.imageinfo[0]!.thumburl = "https://upload.wikimedia.org/wikipedia/commons/thumb/c/d/Sourdough_loaf.jpg/1600px-Sourdough_loaf.jpg";
+  p.imageinfo[0]!.descriptionurl = "https://commons.wikimedia.org/wiki/File:Sourdough_loaf.jpg";
+  return p;
 };
 
 describe("searchCommons", () => {
@@ -82,6 +120,13 @@ describe("searchCommons", () => {
     const f = (async () => new Response("slow down", { status: 429 })) as unknown as typeof fetch;
     await expect(searchCommons("bicycle repair", f)).rejects.toThrow("commons 429");
   });
+  it("finds a sourdough photo for the simplified item query", async () => {
+    const f = (async () => Response.json(commonsResponse([sourdoughPage()]))) as unknown as typeof fetch;
+    const photos = await searchCommons("sourdough loaf", f);
+    expect(photos).toHaveLength(1);
+    expect(photos[0]!.title).toBe("Sourdough loaf");
+    expect(photos[0]!.source).toBe("commons");
+  });
 });
 
 describe("commons fallback in the finder", () => {
@@ -109,7 +154,9 @@ describe("commons fallback in the finder", () => {
       if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
       if (u.includes("commons.wikimedia.org")) {
         const gs = new URL(u).searchParams.get("gsrsearch") ?? "";
-        return Response.json(commonsResponse(gs.startsWith("Bicycle repair Wheel") ? [] : [commonsPage()]));
+        // Commons has no "trueing" photos: the specific pair finds
+        // nothing and the ladder must fall through to the anchor pair.
+        return Response.json(commonsResponse(gs.includes("trueing") ? [] : [commonsPage()]));
       }
       return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
     }) as unknown as typeof fetch;
@@ -128,5 +175,31 @@ describe("commons fallback in the finder", () => {
     const finder = photoFinder(f);
     expect(await finder.find("bicycle repair")).toBeNull();
     expect(finder.lastStatus()).toMatch(/commons: 0 usable results/);
+  });
+  it("finds a bakery photo on Commons for a natural-language query when Openverse 429s", async () => {
+    // Live failure (2026-12-02): the Crumb & Craft Bakery generation
+    // died at its check — "no usable licensed photo
+    // (openverse/commons); lookups 6/6" — because the Commons fallback
+    // tried the natural-language query verbatim ("Bakery rustic
+    // sourdough loaf on a wooden board"), which matches nothing on
+    // Commons. The simplified item pair ("sourdough loaf") is where
+    // the photos live.
+    resetOpenverseCache();
+    const tried: string[] = [];
+    const f = (async (u: string) => {
+      if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+      if (u.includes("commons.wikimedia.org")) {
+        const gs = new URL(u).searchParams.get("gsrsearch") ?? "";
+        tried.push(gs);
+        return Response.json(commonsResponse(gs.startsWith("sourdough loaf") ? [sourdoughPage()] : []));
+      }
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    const photo = await finder.find("Bakery rustic sourdough loaf on a wooden board");
+    expect(photo?.source).toBe("commons");
+    expect(photo?.title).toBe("Sourdough loaf");
+    expect(tried[0]).toContain("sourdough loaf");
+    expect(finder.lastStatus()).toContain("ok (commons)");
   });
 });

@@ -22,7 +22,7 @@
 // falls back to anonymous, so a missing or broken key never breaks
 // generation.
 import { ALLOWED_LICENSES, cleanImage, photoTitleMatches, type PhotoImage } from "./site-images";
-import { searchCommons } from "./commons.server";
+import { commonsQueryVariants, searchCommons } from "./commons.server";
 
 export const OPENVERSE_URL = "https://api.openverse.org/v1/images/";
 const OPENVERSE_TOKEN_URL = "https://api.openverse.org/v1/auth_tokens/token/";
@@ -261,13 +261,16 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
       // Openverse failed every prefix for this slot — usually a 429 on
       // the shared egress. Fall back to Wikimedia Commons (a different
       // host with its own quota) before giving up on the slot. Commons
-      // gets the same prefix ladder as Openverse — full query, first
-      // two words, first word — because a specific query ("Bicycle
-      // repair Wheel trueing") finds nothing on Commons while the
-      // broader "Bicycle repair" finds the repair stations. Skipping
-      // the middle rung was why a generation failed closed with all
-      // 6 lookups exhausted even though Commons had usable photos.
-      for (const attempt of [...new Set([q, words.slice(0, 2).join(" "), words[0]!])].filter(Boolean)) {
+      // gets simplified queries derived from the attempt string (see
+      // commonsQueryVariants), not the Openverse prefix ladder: a
+      // natural-language query ("Bakery rustic sourdough loaf on a
+      // wooden board") matches nothing on Commons verbatim, while its
+      // item pair ("sourdough loaf") matches real photo titles. At
+      // most 3 Commons searches per slot, same budget as the ladder
+      // it replaces. Skipping the middle rung was why a generation
+      // failed closed with all 6 lookups exhausted even though
+      // Commons had usable photos.
+      for (const attempt of commonsQueryVariants(q)) {
         let candidates: PhotoImage[];
         try {
           candidates = await searchCommons(attempt, f);
