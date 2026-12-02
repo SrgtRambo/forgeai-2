@@ -456,11 +456,11 @@ describe("WebsiteBuilder Inbox button", () => {
     expect(screen.getByRole("button", { name: "Open preview" })).toBeInTheDocument();
   });
 
-  it("shows Connect Gmail in the Connected apps card when Gmail is not connected", async () => {
+  it("shows Connect Gmail in the Your Google apps card when Gmail is not connected", async () => {
     renderBuilder("saved-project");
 
     await waitFor(() => expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeInTheDocument());
-    expect(screen.getByText("Connected apps")).toBeInTheDocument();
+    expect(screen.getByText("Your Google apps")).toBeInTheDocument();
     expect(screen.getByText(/reply to enquiries from the Studio inbox, sending as your own Gmail/)).toBeInTheDocument();
     // The calendar section keeps its behaviour in the same card.
     expect(screen.getByRole("button", { name: "Connect Google Calendar" })).toBeInTheDocument();

@@ -108,7 +108,7 @@ export function EditChat(props: {
   return (
     <div className="rounded-xl border border-border bg-card/70 p-4">
       <h3 className="flex items-center gap-2 text-sm font-semibold">
-        <Sparkles className="size-4 text-primary" aria-hidden /> Ask ForgeAI to edit
+        <Sparkles className="size-4 text-primary" aria-hidden /> Ask Forge AI to change the draft
       </h3>
       <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{hint}</p>
       {messages.length > 0 && (
@@ -128,7 +128,7 @@ export function EditChat(props: {
                   <p>{m.content}</p>
                 )}
                 {m.scoreWarning && (
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-amber-400">{m.scoreWarning}</p>
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-amber-700">{m.scoreWarning}</p>
                 )}
               </div>
             </div>

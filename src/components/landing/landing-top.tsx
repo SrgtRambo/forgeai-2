@@ -77,7 +77,7 @@ export function Hero() {
             href="#examples"
             className="glow-hover inline-flex items-center justify-center rounded-xl border border-border bg-surface/60 px-7 py-3.5 text-base font-semibold text-foreground hover:border-primary-glow/60"
           >
-            See Examples
+            See examples
           </a>
         </div>
         <ul className="animate-rise mt-10 flex flex-wrap justify-center gap-2 [animation-delay:320ms]">
@@ -102,17 +102,17 @@ export function HowItWorks() {
   const steps = [
     {
       icon: MessageSquareText,
-      title: "Describe Your Business",
+      title: "Describe your business",
       text: "Tell us what you do, who your customers are, and what you need.",
     },
     {
       icon: Sparkles,
-      title: "AI Designs Your Site",
+      title: "AI designs your site",
       text: "Our AI analyzes your business, picks the right sections, and writes professional copy.",
     },
     {
       icon: Download,
-      title: "Download & Launch",
+      title: "Download and launch",
       text: "Get a production-ready zip with HTML, CSS, images, and README. Host anywhere.",
     },
   ];
@@ -160,27 +160,27 @@ export function Features() {
   const features = [
     {
       icon: LayoutGrid,
-      title: "16 Section Types",
+      title: "16 section types",
       text: "Hero, features, testimonials, booking, gallery, team, pricing, FAQ, and more.",
     },
     {
       icon: PenLine,
-      title: "AI-Powered Copy",
+      title: "Copy written for you",
       text: "Specific, professional copy with zero banned phrases.",
     },
     {
       icon: ShieldCheck,
-      title: "QA Tested",
+      title: "Checked for quality",
       text: "Every site passes accessibility (axe-core), contrast, and overflow checks.",
     },
     {
       icon: FileArchive,
-      title: "Download as ZIP",
+      title: "Download as a ZIP",
       text: "Complete static site with HTML, CSS, JS, images, README, and sitemap.",
     },
     {
       icon: Gift,
-      title: "Free Tier",
+      title: "Free to try",
       text: `${FREE_ANALYSES_PER_DAY} free analyses per day, no credit card required.`,
     },
   ];

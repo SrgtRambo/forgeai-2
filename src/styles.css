@@ -92,44 +92,51 @@
 
 :root {
   --radius: 0.75rem;
-  --background: oklch(0.16 0.014 268);
-  --foreground: oklch(0.95 0.01 268);
-  --card: oklch(0.2 0.02 268);
-  --card-foreground: oklch(0.95 0.01 268);
-  --popover: oklch(0.2 0.02 268);
-  --popover-foreground: oklch(0.95 0.01 268);
-  --primary: oklch(0.62 0.19 285);
-  --primary-foreground: oklch(0.99 0.005 285);
-  --secondary: oklch(0.25 0.03 285);
-  --secondary-foreground: oklch(0.86 0.07 285);
-  --muted: oklch(0.23 0.02 268);
-  --muted-foreground: oklch(0.67 0.03 265);
-  --accent: oklch(0.27 0.05 285);
-  --accent-foreground: oklch(0.88 0.08 285);
-  --destructive: oklch(0.68 0.18 22);
-  --destructive-foreground: oklch(0.99 0 0);
-  --success: oklch(0.74 0.14 160);
-  --border: oklch(0.3 0.025 268);
-  --input: oklch(0.33 0.025 268);
-  --ring: oklch(0.66 0.19 285);
-  --chart-1: oklch(0.66 0.19 285);
-  --chart-2: oklch(0.74 0.14 160);
-  --chart-3: oklch(0.78 0.13 75);
-  --chart-4: oklch(0.7 0.15 230);
-  --chart-5: oklch(0.68 0.18 22);
-  --sidebar: oklch(0.18 0.016 268);
-  --sidebar-foreground: oklch(0.95 0.01 268);
-  --sidebar-primary: oklch(0.62 0.19 285);
-  --sidebar-primary-foreground: oklch(0.99 0.005 285);
-  --sidebar-accent: oklch(0.25 0.03 285);
-  --sidebar-accent-foreground: oklch(0.86 0.07 285);
-  --sidebar-border: oklch(0.3 0.025 268);
-  --sidebar-ring: oklch(0.66 0.19 285);
+  /*
+   * Forge AI light system: warm paper, dark warm-gray ink (never pure
+   * black), one signal color — teal. Amber stays reserved for warnings,
+   * red for errors, green for live/success. No black, no purple.
+   */
+  --background: oklch(0.975 0.008 75); /* warm paper */
+  --foreground: oklch(0.27 0.012 60); /* dark warm gray, never #000 */
+  --card: oklch(0.995 0.004 75);
+  --card-foreground: oklch(0.27 0.012 60);
+  --popover: oklch(0.995 0.004 75);
+  --popover-foreground: oklch(0.27 0.012 60);
+  --primary: oklch(0.56 0.11 178); /* teal — the one signal color */
+  --primary-foreground: oklch(0.99 0.004 75);
+  --primary-glow: oklch(0.5 0.11 178); /* deeper teal, for text and icons */
+  --surface: oklch(0.96 0.008 75);
+  --secondary: oklch(0.93 0.01 75);
+  --secondary-foreground: oklch(0.35 0.012 60);
+  --muted: oklch(0.94 0.01 75);
+  --muted-foreground: oklch(0.52 0.012 60);
+  --accent: oklch(0.92 0.015 75);
+  --accent-foreground: oklch(0.3 0.012 60);
+  --destructive: oklch(0.57 0.19 25);
+  --destructive-foreground: oklch(0.99 0.004 75);
+  --success: oklch(0.55 0.13 160);
+  --border: oklch(0.88 0.01 75);
+  --input: oklch(0.82 0.012 75);
+  --ring: oklch(0.56 0.11 178);
+  --chart-1: oklch(0.56 0.11 178);
+  --chart-2: oklch(0.62 0.13 160);
+  --chart-3: oklch(0.75 0.13 75);
+  --chart-4: oklch(0.6 0.1 230);
+  --chart-5: oklch(0.6 0.18 25);
+  --sidebar: oklch(0.96 0.008 75);
+  --sidebar-foreground: oklch(0.27 0.012 60);
+  --sidebar-primary: oklch(0.56 0.11 178);
+  --sidebar-primary-foreground: oklch(0.99 0.004 75);
+  --sidebar-accent: oklch(0.92 0.015 75);
+  --sidebar-accent-foreground: oklch(0.3 0.012 60);
+  --sidebar-border: oklch(0.88 0.01 75);
+  --sidebar-ring: oklch(0.56 0.11 178);
 
-  --gradient-forge: radial-gradient(120% 80% at 15% 0%, oklch(0.36 0.12 285 / 0.55), transparent 60%),
-    radial-gradient(90% 70% at 100% 100%, oklch(0.4 0.1 200 / 0.25), transparent 60%);
-  --gradient-ember: linear-gradient(120deg, oklch(0.72 0.17 285), oklch(0.8 0.12 200));
-  --shadow-glow: 0 0 0 1px oklch(0.62 0.19 285 / 0.35), 0 20px 60px -20px oklch(0.62 0.19 285 / 0.55);
+  --gradient-forge: radial-gradient(120% 80% at 15% 0%, oklch(0.56 0.11 178 / 0.1), transparent 60%),
+    radial-gradient(90% 70% at 100% 100%, oklch(0.75 0.13 75 / 0.12), transparent 60%);
+  --gradient-ember: linear-gradient(120deg, oklch(0.56 0.11 178), oklch(0.68 0.13 75));
+  --shadow-glow: 0 0 0 1px oklch(0.56 0.11 178 / 0.25), 0 20px 60px -20px oklch(0.56 0.11 178 / 0.3);
 }
 
 @layer base {
@@ -168,8 +175,8 @@
 
 @utility grid-lines {
   background-image:
-    linear-gradient(to right, oklch(1 0 0 / 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, oklch(1 0 0 / 0.04) 1px, transparent 1px);
+    linear-gradient(to right, oklch(0.3 0.01 60 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, oklch(0.3 0.01 60 / 0.05) 1px, transparent 1px);
   background-size: 44px 44px;
 }
 
@@ -196,21 +203,21 @@
 
 /* ---------- Marketing landing page (scoped so the Studio and sign-in keep their look) ---------- */
 .landing {
-  --background: oklch(0.13 0.008 285); /* #0a0a0f */
-  --surface: oklch(0.22 0.04 285); /* #1a1a2e */
-  --card: oklch(0.19 0.03 285);
-  --card-foreground: oklch(0.92 0.005 286);
-  --foreground: oklch(0.92 0.005 286); /* #e4e4e7 */
-  --muted: oklch(0.2 0.02 285);
-  --muted-foreground: oklch(0.7 0.015 286);
-  --primary: oklch(0.585 0.233 277); /* #6366f1 */
-  --primary-glow: oklch(0.606 0.25 292); /* #8b5cf6 */
-  --primary-foreground: oklch(0.99 0.005 285);
-  --border: oklch(0.27 0.03 285);
-  --input: oklch(0.3 0.03 285);
-  --ring: oklch(0.606 0.25 292);
-  --accent: oklch(0.24 0.05 285);
-  --accent-foreground: oklch(0.92 0.005 286);
+  --background: oklch(0.975 0.008 75); /* warm paper */
+  --surface: oklch(0.96 0.008 75);
+  --card: oklch(0.995 0.004 75);
+  --card-foreground: oklch(0.27 0.012 60);
+  --foreground: oklch(0.27 0.012 60);
+  --muted: oklch(0.94 0.01 75);
+  --muted-foreground: oklch(0.52 0.012 60);
+  --primary: oklch(0.56 0.11 178); /* teal — the one signal color */
+  --primary-glow: oklch(0.5 0.11 178);
+  --primary-foreground: oklch(0.99 0.004 75);
+  --border: oklch(0.88 0.01 75);
+  --input: oklch(0.82 0.012 75);
+  --ring: oklch(0.56 0.11 178);
+  --accent: oklch(0.92 0.015 75);
+  --accent-foreground: oklch(0.3 0.012 60);
   --star: oklch(0.82 0.15 85);
   --ex-sushi: oklch(0.6 0.19 25);
   --ex-sushi-soft: oklch(0.95 0.02 60);
@@ -218,9 +225,8 @@
   --ex-plumb-soft: oklch(0.96 0.015 240);
   --ex-boutique: oklch(0.45 0.05 40);
   --ex-boutique-soft: oklch(0.94 0.025 70);
-  --gradient-accent: linear-gradient(135deg, var(--primary), var(--primary-glow));
-  --shadow-accent: 0 0 0 1px color-mix(in oklab, var(--primary-glow) 40%, transparent),
-    0 10px 40px -10px color-mix(in oklab, var(--primary-glow) 60%, transparent);
+  --shadow-accent: 0 0 0 1px color-mix(in oklab, var(--primary) 30%, transparent),
+    0 10px 40px -10px color-mix(in oklab, var(--primary) 30%, transparent);
   background-color: var(--background);
   color: var(--foreground);
   font-family: var(--font-inter);
@@ -232,15 +238,14 @@
   font-family: var(--font-display);
 }
 
+/* "Accent gradient" is now a solid signal color: the old purple/indigo
+   gradient is gone. The class names stay so landing markup is unchanged. */
 @utility bg-accent-gradient {
-  background-image: var(--gradient-accent);
+  background-color: var(--primary);
 }
 
 @utility text-accent-gradient {
-  background-image: var(--gradient-accent);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--primary);
 }
 
 @utility glow-hover {

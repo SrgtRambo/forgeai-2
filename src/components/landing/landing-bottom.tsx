@@ -216,7 +216,7 @@ export function LandingFooter() {
         <nav aria-label="Footer" className="grid grid-cols-2 gap-x-10 gap-y-3 sm:grid-cols-3">
           <a href="#features" className={linkClass}>Features</a>
           <a href="#pricing" className={linkClass}>Pricing</a>
-          <a href="#how-it-works" className={linkClass}>How It Works</a>
+          <a href="#how-it-works" className={linkClass}>How it works</a>
           <Link to="/auth" className={linkClass}>Sign In</Link>
           <Link to="/privacy" className={linkClass}>Privacy</Link>
           <Link to="/terms" className={linkClass}>Terms</Link>

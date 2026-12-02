@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WebsiteBuilder } from "@/components/studio/website-builder";
 import { backend } from "@/lib/backend";
-import { getBusinessProfile, saveBusinessProfile, saveProject, updateProjectDraft, editDraft } from "@/lib/api";
+import { getBusinessProfile, getProjectDeployState, saveBusinessProfile, saveProject, updateProjectDraft, editDraft } from "@/lib/api";
 import { cleanPlan } from "@/lib/site-plan";
 import { emptyRequest, sampleWebsiteRequest, type WebsiteRequest } from "@/lib/website-request";
 
@@ -245,7 +245,7 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
     vi.mocked(updateProjectDraft).mockResolvedValue({ id: "saved-project" } as never);
     const { setPlan, onSaved } = renderBuilder({ request, plan, savedId: "saved-project", initialStep: 4 });
 
-    expect(screen.getByText("Ask ForgeAI to edit")).toBeInTheDocument();
+    expect(screen.getByText("Ask Forge AI to change the draft")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Ask for an edit"), { target: { value: "Shorten the hero headline." } });
     fireEvent.click(screen.getByRole("button", { name: "Send edit request" }));
 
@@ -349,7 +349,55 @@ describe("WebsiteBuilder edit chat after generation", () => {
     expect(plan).not.toBeNull();
     renderBuilder({ request, plan, savedId: "saved-project", initialStep: 4 });
     const html = document.body.innerHTML;
-    expect(html.indexOf("Ask ForgeAI to edit")).toBeGreaterThan(-1);
-    expect(html.indexOf("Ask ForgeAI to edit")).toBeLessThan(html.indexOf("Preview width"));
+    expect(html.indexOf("Ask Forge AI to change the draft")).toBeGreaterThan(-1);
+    expect(html.indexOf("Ask Forge AI to change the draft")).toBeLessThan(html.indexOf("Preview width"));
+  });
+});
+
+describe("WebsiteBuilder stepper and primary action (redesign 2026-12-02)", () => {
+  it("names the steps in plain language and shows Step N of 4 with what comes next", () => {
+    const request = { ...emptyRequest(), name: "Northside Bike Works", description: "Bicycle repair for local commuters." };
+    renderBuilder({ request });
+    expect(screen.getByText("Your business")).toBeInTheDocument();
+    expect(screen.getByText("Pages & features")).toBeInTheDocument();
+    expect(screen.getByText("Look & feel")).toBeInTheDocument();
+    expect(screen.getByText("Review & build")).toBeInTheDocument();
+    expect(screen.getByText(/Step 1 of 4/)).toBeInTheDocument();
+    expect(screen.getByText(/Next: pick the pages and features/)).toBeInTheDocument();
+  });
+
+  it("shows exactly one primary action in the workspace: save, then approve, then deploy", async () => {
+    const request: WebsiteRequest = {
+      ...emptyRequest(),
+      name: "Northside Bike Works",
+      description: "Bicycle repair for local commuters.",
+    };
+    const plan = cleanPlan({
+      businessName: request.name,
+      request,
+      pages: [{
+        key: "home",
+        label: "Home",
+        sections: [{ type: "hero", title: "Back on the road today", body: "Same-day repairs.", items: [], cta: "Book a repair" }],
+      }],
+    });
+    expect(plan).not.toBeNull();
+    const first = renderBuilder({ request, plan, savedId: null, initialStep: 4 });
+    expect(screen.getByText("Next step:")).toBeInTheDocument();
+    expect(screen.getByText("More actions:")).toBeInTheDocument();
+    // The forge variant is the only button with the glow shadow.
+    const nextRow = screen.getByText("Next step:").parentElement!;
+    expect(nextRow.querySelectorAll(".shadow-glow")).toHaveLength(1);
+    expect(nextRow.querySelector(".shadow-glow")).toHaveTextContent("Save draft");
+    first.unmount();
+
+    // Saved + approved: the single primary action becomes Deploy.
+    vi.mocked(getProjectDeployState).mockResolvedValue({ approved: true, liveUrl: null, vercelProjectId: null });
+    const second = renderBuilder({ request, plan, savedId: "saved-project", initialStep: 4 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled());
+    const deployRow = screen.getByText("Next step:").parentElement!;
+    expect(deployRow.querySelectorAll(".shadow-glow")).toHaveLength(1);
+    expect(deployRow.querySelector(".shadow-glow")).toHaveTextContent("Deploy");
+    second.unmount();
   });
 });

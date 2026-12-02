@@ -31,41 +31,41 @@ function ProjectsPage() {
   return (
     <div className="mx-auto max-w-6xl p-6 text-foreground">
       <div className="mb-6 flex items-center justify-between">
-        <h1 className="text-2xl font-bold">My Projects</h1>
+        <h1 className="text-2xl font-bold">Your projects</h1>
         <Button asChild variant="forge"><Link to="/studio">Open Studio</Link></Button>
       </div>
       <div className="mb-6 flex flex-wrap gap-3">
-        <input type="text" aria-label="Search projects" placeholder="Search projects..." value={search} onChange={(e) => setSearch(e.target.value)}
+        <input type="text" aria-label="Search projects" placeholder="Search your projects…" value={search} onChange={(e) => setSearch(e.target.value)}
           className="min-w-[200px] flex-1 rounded-md border bg-background px-3 py-2 text-sm" />
         <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value as "updated" | "name")} className="rounded-md border bg-background px-3 py-2 text-sm">
-          <option value="updated">Last updated</option>
+          <option value="updated">Last changed</option>
           <option value="name">Name</option>
         </select>
         <select aria-label="Type" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} className="rounded-md border bg-background px-3 py-2 text-sm">
-          <option value="all">All types</option>
-          <option value="website">Website drafts</option>
-          <option value="workflow">Workflow specs</option>
+          <option value="all">Everything</option>
+          <option value="website">Websites</option>
+          <option value="workflow">Workflows</option>
         </select>
       </div>
       {isLoading && <p className="text-sm text-muted-foreground">Loading your projects…</p>}
       {error && <p className="text-sm text-destructive" role="alert">Could not load projects: {(error as Error).message}</p>}
       {!isLoading && !error && filtered.length === 0 && (
         <div className="py-16 text-center text-muted-foreground">
-          <p className="mb-2 text-lg">No projects found</p>
-          <p className="text-sm">Create your first draft in the Studio.</p>
+          <p className="mb-2 text-lg">Nothing here yet</p>
+          <p className="text-sm">Start your first website in the Studio.</p>
         </div>
       )}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {filtered.map((p) => (
           <div key={p.id} className="rounded-lg border p-4" data-testid="project-card">
             <h2 className="mb-2 truncate font-semibold">{p.name}</h2>
-            <Badge variant="outline" className="mb-2">{p.category === "workflow" ? "Workflow spec" : "Website draft"}</Badge>
+            <Badge variant="outline" className="mb-2">{p.category === "workflow" ? "Workflow" : "Website"}</Badge>
             <p className="mb-1 text-xs text-muted-foreground">
               {p.category === "workflow"
-                ? `Specification · ${p.plan.request.actions.filter((a) => a.name.trim()).length} actions · ${p.plan.request.triggers.filter((t) => t.detail.trim()).length} triggers`
-                : `Stage: ${p.stage} · ${p.plan.sections.length} sections`}
+                ? `${p.plan.request.actions.filter((a) => a.name.trim()).length} actions · ${p.plan.request.triggers.filter((t) => t.detail.trim()).length} triggers`
+                : `${p.stage === "approved" ? "Approved" : "Draft"} · ${p.plan.sections.length} sections`}
             </p>
-            <p className="mb-3 text-xs text-muted-foreground">Updated {new Date(p.updated_at).toLocaleDateString()}</p>
+            <p className="mb-3 text-xs text-muted-foreground">Changed {new Date(p.updated_at).toLocaleDateString()}</p>
             <div className="flex gap-2">
               <Button asChild size="sm" variant="outline"><Link to="/studio" search={{ project: p.id }}>Open</Link></Button>
               {p.category === "website" && (

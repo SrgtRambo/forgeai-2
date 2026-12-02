@@ -206,7 +206,7 @@ describe("WebsiteBuilder Approve & deploy", () => {
     );
     // Change the composition (a radio in the single-select toggle group):
     // the draft is now dirty.
-    fireEvent.click(screen.getByRole("radio", { name: "Showcase composition" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Photos-first layout" }));
     expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));

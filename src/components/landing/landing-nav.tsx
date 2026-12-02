@@ -5,7 +5,7 @@ import { useState } from "react";
 const SECTIONS = [
   { href: "#features", label: "Features" },
   { href: "#pricing", label: "Pricing" },
-  { href: "#how-it-works", label: "How It Works" },
+  { href: "#how-it-works", label: "How it works" },
 ];
 
 export function LandingLogo() {

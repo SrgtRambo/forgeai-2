@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, Check, CircleAlert, Download, ExternalLink, Inbox, Laptop, Loader2, Monitor, Pencil, Rocket, Smartphone, Tablet, Wand2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Download, ExternalLink, Inbox, Loader2, Monitor, Pencil, Rocket, Smartphone, Tablet, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,14 @@ import {
   reconcile,
 } from "@/lib/website-request";
 
-const STEPS = ["Business", "Goals & pages", "Style", "Review"] as const;
+const STEPS = ["Your business", "Pages & features", "Look & feel", "Review & build"] as const;
+// Plain-language line under the stepper: where you are, and what comes next.
+const STEP_GUIDE: { doing: string; next: string }[] = [
+  { doing: "Tell Forge about the business.", next: "Next: pick the pages and features." },
+  { doing: "Pick what the site needs to do.", next: "Next: choose how it should look." },
+  { doing: "Choose the look and feel.", next: "Next: check everything, then build it." },
+  { doing: "Check everything, then build the draft.", next: "After this: preview it, save it, then put it live." },
+];
 // 10 minutes: the worst-case chain is three slow provider attempts at the
 // 120s server cap each (360s), and the client must outlive the server or
 // it aborts mid-run and reports a mystery "timed out" with no
@@ -754,23 +761,28 @@ export function WebsiteBuilder(props: {
   }
 
   const stepper = (
-    <ol className="flex flex-wrap items-center gap-2 text-sm" aria-label="Steps">
-      {STEPS.map((label, i) => {
-        const state = i === Math.min(step, 3) ? "current" : i < step ? "done" : "todo";
-        return (
-          <li key={label} className="flex items-center gap-2">
-            <button type="button" disabled={busy || (i > 0 && !step1Ok) || (i > 1 && !step2Ok)} onClick={() => setStep(i)} aria-current={state === "current" ? "step" : undefined}
-              className={`flex items-center gap-2 rounded-full px-3 py-1.5 transition-colors disabled:opacity-50 ${state === "current" ? "bg-primary/15 text-foreground ring-1 ring-primary/50" : "text-muted-foreground hover:text-foreground"}`}>
-              <span className={`flex size-5 items-center justify-center rounded-full text-[11px] font-semibold ${state === "done" ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
-                {state === "done" ? <Check className="size-3" aria-hidden /> : i + 1}
-              </span>
-              {label}
-            </button>
-            {i < STEPS.length - 1 && <span className="h-px w-4 bg-border" aria-hidden />}
-          </li>
-        );
-      })}
-    </ol>
+    <div>
+      <ol className="flex flex-wrap items-center gap-2 text-sm" aria-label="Steps">
+        {STEPS.map((label, i) => {
+          const state = i === Math.min(step, 3) ? "current" : i < step ? "done" : "todo";
+          return (
+            <li key={label} className="flex items-center gap-2">
+              <button type="button" disabled={busy || (i > 0 && !step1Ok) || (i > 1 && !step2Ok)} onClick={() => setStep(i)} aria-current={state === "current" ? "step" : undefined}
+                className={`flex items-center gap-2 rounded-full px-3 py-1.5 transition-colors disabled:opacity-50 ${state === "current" ? "bg-primary/15 text-foreground ring-1 ring-primary/50" : "text-muted-foreground hover:text-foreground"}`}>
+                <span className={`flex size-5 items-center justify-center rounded-full text-[11px] font-semibold ${state === "done" ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"}`}>
+                  {state === "done" ? <Check className="size-3" aria-hidden /> : i + 1}
+                </span>
+                {label}
+              </button>
+              {i < STEPS.length - 1 && <span className="h-px w-4 bg-border" aria-hidden />}
+            </li>
+          );
+        })}
+      </ol>
+      <p className="mt-2 text-sm text-muted-foreground" aria-live="polite">
+        Step {Math.min(step, 3) + 1} of 4 — {STEP_GUIDE[Math.min(step, 3)]!.doing} {STEP_GUIDE[Math.min(step, 3)]!.next}
+      </p>
+    </div>
   );
 
   const nav = (canNext: boolean, next: () => void, nextLabel = "Continue") => (
@@ -793,7 +805,7 @@ export function WebsiteBuilder(props: {
           {stages.map((s) => (
             <li key={s.id} className="flex gap-3 text-sm">
               {s.state === "active" ? <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary" aria-hidden />
-                : s.state === "warn" ? <CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-400" aria-hidden />
+                : s.state === "warn" ? <CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
                 : <Check className="mt-0.5 size-4 shrink-0 text-success" aria-hidden />}
               <div>
                 <p className="font-medium">{s.label}</p>
@@ -820,6 +832,11 @@ export function WebsiteBuilder(props: {
   // Step 4 with a draft: the project workspace.
   if (step === 4 && plan) {
     const frame = width === "phone" ? "max-w-[390px]" : width === "tablet" ? "max-w-[768px]" : "max-w-none";
+    // One primary action at a time: save the draft, then approve it,
+    // then put it live. The other two publish steps stay visible as
+    // quieter buttons, and everything else moves to "More actions",
+    // so the next step is never a guessing game.
+    const nextStep = !savedId || dirty ? "save" : !approved ? "approve" : "deploy";
     return (
       <div>
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -831,29 +848,35 @@ export function WebsiteBuilder(props: {
                 : <Badge variant="outline">Preview · not published</Badge>}
               {approved && <Badge className="bg-success/15 text-success hover:bg-success/15">Approved</Badge>}
               {plan.demoMode && <Badge className="border-amber-400/50 bg-amber-400/15 text-amber-900 hover:bg-amber-400/15">Demo mode · fictional content</Badge>}
-              {savedId && !dirty ? <Badge className="bg-success/15 text-success hover:bg-success/15">Saved</Badge> : <Badge variant="outline" className="border-amber-400/50 text-amber-300">Unsaved</Badge>}
+              {savedId && !dirty ? <Badge className="bg-success/15 text-success hover:bg-success/15">Saved</Badge> : <Badge variant="outline" className="border-amber-400/50 text-amber-700">Unsaved</Badge>}
             </div>
             <p className="mt-1 text-sm text-muted-foreground">{plan.pages.length} {plan.pages.length === 1 ? "page" : "pages"} · {plan.sections.length} sections · {STYLE_OPTIONS.find((s) => s.id === plan.style)?.label}</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => setStep(3)}><Pencil aria-hidden /> Edit requirements</Button>
-            <Button variant="outline" onClick={() => void generate()} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
-            <Button variant="outline" onClick={openPreview}><ExternalLink aria-hidden /> Open preview</Button>
-            <Button variant="outline" onClick={() => void downloadZip()} disabled={!savedId || downloading} title={savedId ? "Download this site as a ZIP file" : "Save the draft first — the download needs a saved project"}><Download aria-hidden /> {downloading ? "Preparing…" : "Download ZIP"}</Button>
-            {savedId && (
-              <Button variant="outline" asChild>
-                <Link to="/inbox/$projectId" params={{ projectId: savedId }}><Inbox aria-hidden /> Inbox</Link>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium">Next step:</span>
+              <Button variant={nextStep === "save" ? "forge" : "outline"} onClick={() => void save()} disabled={saving || (!!savedId && !dirty)}>{saving ? "Saving…" : savedId ? (dirty ? "Save changes" : "Saved") : "Save draft"}</Button>
+              <Button variant={nextStep === "approve" ? "forge" : "outline"} onClick={() => void approve()} disabled={!savedId || dirty || approved || approving || !deployStateLoaded}
+                title={!savedId ? "Save the draft first — approval covers a saved draft" : dirty ? "Save your changes first — approval covers the saved draft" : approved ? "This draft is approved and can be deployed" : "Approve this draft so it can be deployed to Vercel"}>
+                <Check aria-hidden /> {approved ? "Approved" : approving ? "Approving…" : "Approve"}
               </Button>
-            )}
-            <Button variant="outline" onClick={() => void approve()} disabled={!savedId || dirty || approved || approving || !deployStateLoaded}
-              title={!savedId ? "Save the draft first — approval covers a saved draft" : dirty ? "Save your changes first — approval covers the saved draft" : approved ? "This draft is approved and can be deployed" : "Approve this draft so it can be deployed to Vercel"}>
-              <Check aria-hidden /> {approved ? "Approved" : approving ? "Approving…" : "Approve"}
-            </Button>
-            <Button variant="forge" onClick={() => void deploy()} disabled={!savedId || !approved || dirty || deploying || !deployStateLoaded}
-              title={!savedId ? "Save the draft first — only a saved draft can be deployed" : dirty ? "Save your changes first — the deploy uses the saved draft" : !approved ? "Approve the draft first — only approved drafts can go live" : "Deploy this approved draft to Vercel"}>
-              <Rocket aria-hidden /> {deploying ? "Deploying…" : liveUrl ? "Deploy again" : "Deploy"}
-            </Button>
-            <Button variant="forge" onClick={() => void save()} disabled={saving || (!!savedId && !dirty)}>{saving ? "Saving…" : savedId ? (dirty ? "Save changes" : "Saved") : "Save draft"}</Button>
+              <Button variant={nextStep === "deploy" ? "forge" : "outline"} onClick={() => void deploy()} disabled={!savedId || !approved || dirty || deploying || !deployStateLoaded}
+                title={!savedId ? "Save the draft first — only a saved draft can be deployed" : dirty ? "Save your changes first — the deploy uses the saved draft" : !approved ? "Approve the draft first — only approved drafts can go live" : "Deploy this approved draft to Vercel"}>
+                <Rocket aria-hidden /> {deploying ? "Deploying…" : liveUrl ? "Deploy again" : "Deploy"}
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">More actions:</span>
+              <Button variant="ghost" size="sm" onClick={() => setStep(3)}><Pencil aria-hidden /> Edit requirements</Button>
+              <Button variant="ghost" size="sm" onClick={() => void generate()} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
+              <Button variant="ghost" size="sm" onClick={openPreview}><ExternalLink aria-hidden /> Open preview</Button>
+              <Button variant="ghost" size="sm" onClick={() => void downloadZip()} disabled={!savedId || downloading} title={savedId ? "Download this site as a ZIP file" : "Save the draft first — the download needs a saved project"}><Download aria-hidden /> {downloading ? "Preparing…" : "Download ZIP"}</Button>
+              {savedId && (
+                <Button variant="ghost" size="sm" asChild>
+                  <Link to="/inbox/$projectId" params={{ projectId: savedId }}><Inbox aria-hidden /> Inbox</Link>
+                </Button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -869,7 +892,7 @@ export function WebsiteBuilder(props: {
 
         {savedId && (
           <div className="mt-6 rounded-xl border border-border bg-card/60 p-4">
-            <h3 className="text-sm font-semibold">Form notifications</h3>
+            <h3 className="text-sm font-semibold">New-enquiry emails</h3>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               Get an email each time a visitor submits the contact or booking form on this site. The email
               replies to the visitor and links to your inbox. Leave it blank to turn notifications off.
@@ -904,7 +927,7 @@ export function WebsiteBuilder(props: {
 
         {savedId && (
           <div className="mt-6 rounded-xl border border-border bg-card/60 p-4">
-            <h3 className="text-sm font-semibold">Analytics &amp; search</h3>
+            <h3 className="text-sm font-semibold">Visitors &amp; search</h3>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               Track visits with your own Google Analytics 4 property — find the id in GA4 → Admin →
               Data Streams. The site verification string is from Google Search Console. Leave both
@@ -953,7 +976,7 @@ export function WebsiteBuilder(props: {
 
         {savedId && (
           <div className="mt-6 rounded-xl border border-border bg-card/60 p-4">
-            <h3 className="text-sm font-semibold">Stripe payments (test mode)</h3>
+            <h3 className="text-sm font-semibold">Take payments (test mode)</h3>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               Take payments on this site with your own Stripe account. Paste a test secret key
               (sk_test_…) — test mode only for now, so no real money moves. The key is stored
@@ -998,7 +1021,7 @@ export function WebsiteBuilder(props: {
 
         {savedId && (
           <div className="mt-6 rounded-xl border border-border bg-card/60 p-4">
-            <h3 className="text-sm font-semibold">Connected apps</h3>
+            <h3 className="text-sm font-semibold">Your Google apps</h3>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               Connect the Google account you run this business on. These connect your own
               accounts; nothing of them is stored here.
@@ -1081,7 +1104,7 @@ export function WebsiteBuilder(props: {
 
         <div className="mt-6 rounded-xl border border-border bg-card/60 p-4 sm:flex sm:items-center sm:justify-between sm:gap-4">
           <div>
-            <h3 id="website-composition-label" className="text-sm font-semibold">Page composition</h3>
+            <h3 id="website-composition-label" className="text-sm font-semibold">How the pages are laid out</h3>
             <p className="mt-1 text-xs text-muted-foreground">Switch layouts without rewriting or losing your draft.</p>
           </div>
           <ToggleGroup
@@ -1095,8 +1118,8 @@ export function WebsiteBuilder(props: {
             }}
             className="mt-3 grid grid-cols-2 sm:mt-0"
           >
-            <ToggleGroupItem value="editorial" aria-label="Editorial composition">Editorial</ToggleGroupItem>
-            <ToggleGroupItem value="showcase" aria-label="Showcase composition">Showcase</ToggleGroupItem>
+            <ToggleGroupItem value="editorial" aria-label="Story-first layout">Story first</ToggleGroupItem>
+            <ToggleGroupItem value="showcase" aria-label="Photos-first layout">Photos first</ToggleGroupItem>
           </ToggleGroup>
         </div>
 
@@ -1139,7 +1162,7 @@ export function WebsiteBuilder(props: {
 
           <aside className="space-y-4 xl:col-start-2 xl:row-start-2">
             <div className="rounded-xl border border-border bg-card/70 p-4">
-              <h3 className="text-sm font-semibold">Search listing</h3>
+              <h3 className="text-sm font-semibold">How it will look in search</h3>
               <p className="mt-2 text-sm text-primary">{plan.seo.title}</p>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{plan.seo.description}</p>
             </div>
@@ -1313,7 +1336,7 @@ export function WebsiteBuilder(props: {
 
       {step === 2 && (
         <section className="mt-8" aria-labelledby="s3">
-          <h2 id="s3" className="text-xl font-semibold">Design and preferences</h2>
+          <h2 id="s3" className="text-xl font-semibold">How it should look</h2>
           <div className="mt-6 space-y-7">
             <div className="space-y-2">
               <Label id="w-style">Visual style</Label>
@@ -1364,13 +1387,13 @@ export function WebsiteBuilder(props: {
 
       {(step === 3 || (step === 4 && !plan)) && (
         <section className="mt-8" aria-labelledby="s4">
-          <h2 id="s4" className="text-xl font-semibold">Review before generating</h2>
+          <h2 id="s4" className="text-xl font-semibold">Check everything, then build it</h2>
           <p className="mt-1 text-sm text-muted-foreground">ForgeAI will create a {r.layout === "multi" ? `${r.pages.length + 1}-page` : "one-page"} website draft for {r.name || "your business"}.</p>
           <dl className="mt-6 grid gap-4 md:grid-cols-3">
             {[
-              { t: "Business", s: 0, v: [r.name, r.industry, r.audience, r.personality.join(", ")].filter(Boolean).join(" · ") + (r.sourceSite ? ` · Improved from ${r.sourceSite.url}` : "") },
-              { t: "Goals & pages", s: 1, v: `${GOALS.find((g) => g.id === r.goal)?.label} · Home, ${r.pages.map((p) => PAGE_OPTIONS.find((o) => o.id === p)?.label).join(", ")}${r.features.length ? ` · ${r.features.map((f) => FEATURE_OPTIONS.find((o) => o.id === f)?.label).join(", ")}` : ""}${r.noPrices ? " · No prices" : ""}` },
-              { t: "Style", s: 2, v: `${STYLE_OPTIONS.find((s) => s.id === r.style)?.label} · ${COLOR_OPTIONS.find((c) => c.id === r.accent)?.label} · ${r.layout === "multi" ? "Multi-page" : "One page"} · ${r.density}${r.demoMode ? " · Demo mode" : ""}` },
+              { t: "Your business", s: 0, v: [r.name, r.industry, r.audience, r.personality.join(", ")].filter(Boolean).join(" · ") + (r.sourceSite ? ` · Improved from ${r.sourceSite.url}` : "") },
+              { t: "Pages & features", s: 1, v: `${GOALS.find((g) => g.id === r.goal)?.label} · Home, ${r.pages.map((p) => PAGE_OPTIONS.find((o) => o.id === p)?.label).join(", ")}${r.features.length ? ` · ${r.features.map((f) => FEATURE_OPTIONS.find((o) => o.id === f)?.label).join(", ")}` : ""}${r.noPrices ? " · No prices" : ""}` },
+              { t: "Look & feel", s: 2, v: `${STYLE_OPTIONS.find((s) => s.id === r.style)?.label} · ${COLOR_OPTIONS.find((c) => c.id === r.accent)?.label} · ${r.layout === "multi" ? "Multi-page" : "One page"} · ${r.density}${r.demoMode ? " · Demo mode" : ""}` },
             ].map((b) => (
               <div key={b.t} className="rounded-xl border border-border bg-background/40 p-4">
                 <dt className="flex items-center justify-between text-sm font-semibold">{b.t}
@@ -1406,11 +1429,11 @@ export function WebsiteBuilder(props: {
             </div>
           )}
           <p className="mt-4 text-xs text-muted-foreground">
-            Starts with OpenRouter, a paid provider, when its key is configured. If it is unavailable, rate-limited, or returns a draft that fails checks, generation tries Groq next, then OpenAI. OpenRouter and OpenAI usage may incur charges. {words}/4000 characters of brief.
+            Forge tries its AI providers in order until one writes a good draft. The paid ones can cost a little each time. {words}/4000 characters of brief.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
             <Button variant="ghost" onClick={() => (plan ? setStep(4) : setStep(2))}><ArrowLeft aria-hidden /> {plan ? "Back to preview" : "Back"}</Button>
-            <Button variant="forge" size="lg" disabled={!step1Ok || !step2Ok || busy} onClick={() => void generate()}><Laptop aria-hidden /> {plan ? "Generate new draft" : "Generate website"}</Button>
+            <Button variant="forge" size="lg" disabled={!step1Ok || !step2Ok || busy} onClick={() => void generate()}><Wand2 aria-hidden /> {plan ? "Generate new draft" : "Generate website"}</Button>
           </div>
         </section>
       )}

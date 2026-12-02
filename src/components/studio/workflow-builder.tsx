@@ -18,7 +18,7 @@ import {
   type WfAction, type WorkflowPlan, type WorkflowRequest,
 } from "@/lib/workflow-spec";
 
-const STEPS = ["Overview", "Triggers", "Conditions", "Actions", "Failure handling", "Review"] as const;
+const STEPS = ["Overview", "Triggers", "Conditions", "Actions", "If something goes wrong", "Review"] as const;
 const box = "rounded-xl border border-border bg-background/40 p-4";
 
 function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
@@ -96,7 +96,7 @@ export function WorkflowBuilder(props: {
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-semibold">{r.name || "Untitled workflow"}</h2>
               <Badge variant="outline">Specification · not executable</Badge>
-              {savedId && !dirty ? <Badge className="bg-success/15 text-success hover:bg-success/15">Saved</Badge> : <Badge variant="outline" className="border-amber-400/50 text-amber-300">Unsaved</Badge>}
+              {savedId && !dirty ? <Badge className="bg-success/15 text-success hover:bg-success/15">Saved</Badge> : <Badge variant="outline" className="border-amber-400/50 text-amber-700">Unsaved</Badge>}
               {plan.edited && <Badge variant="outline">Edited by hand</Badge>}
             </div>
             <p className="mt-1 max-w-prose text-sm text-muted-foreground">Compiled from your answers, with no AI call. It describes the workflow to build; nothing here runs or connects to your apps.</p>
@@ -152,6 +152,9 @@ export function WorkflowBuilder(props: {
           );
         })}
       </ol>
+      <p className="mt-2 text-sm text-muted-foreground" aria-live="polite">
+        Step {step + 1} of 6 — {STEPS[step]}.
+      </p>
 
       {step === 0 && (
         <section className="mt-8" aria-labelledby="wf1">
@@ -305,7 +308,7 @@ export function WorkflowBuilder(props: {
 
       {step === 5 && (
         <section className="mt-8" aria-labelledby="wf6">
-          <h2 id="wf6" className="text-xl font-semibold">Review before generating</h2>
+          <h2 id="wf6" className="text-xl font-semibold">Check everything, then build it</h2>
           <p className="mt-1 text-sm text-muted-foreground">ForgeAI will compile a Markdown specification for “{r.name || "your workflow"}”. It is a document to build from, not a running automation.</p>
           <dl className="mt-6 grid gap-4 md:grid-cols-2">
             {[
@@ -313,7 +316,7 @@ export function WorkflowBuilder(props: {
               { t: "Triggers", s: 1, v: r.triggers.filter((x) => x.detail.trim()).map((x) => `${TRIGGER_KINDS.find((k) => k.id === x.kind)?.label}: ${x.detail}`).join(" · ") || "None yet" },
               { t: "Conditions", s: 2, v: r.conditions.filter((c) => c.when.trim()).map((c) => `If ${c.when}`).join(" · ") || "None: every run does all actions" },
               { t: "Actions", s: 3, v: named.map((a, i) => `${i + 1}. ${a.name}${a.system ? ` (${a.system})` : ""}`).join(" · ") || "None yet" },
-              { t: "Failure handling", s: 4, v: [r.alertWho && `Alert: ${r.alertWho}`, `${r.timeoutMinutes} min limit`, r.fallback && "Manual fallback set", r.idempotency && "Duplicate protection set"].filter(Boolean).join(" · ") },
+              { t: "If something goes wrong", s: 4, v: [r.alertWho && `Alert: ${r.alertWho}`, `${r.timeoutMinutes} min limit`, r.fallback && "Manual fallback set", r.idempotency && "Duplicate protection set"].filter(Boolean).join(" · ") },
             ].map((b) => (
               <div key={b.t} className={box}>
                 <dt className="flex items-center justify-between text-sm font-semibold">{b.t}
