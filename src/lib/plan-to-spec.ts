@@ -15,6 +15,7 @@ import {
   presetDesign,
   type SpecDesign,
 } from "../../backend/src/site/design/presets.js";
+import { pickMotionEffects } from "./motion";
 import { COLOR_OPTIONS } from "./website-request";
 import type { PhotoImage } from "./site-images";
 import type { PlanItem, PlanSection, SitePlan } from "./site-plan";
@@ -103,6 +104,38 @@ const heroHeading = (title: string, fallback: string): string => {
   return w.length <= 9 ? w.join(" ") : fallback;
 };
 
+// Price anchoring (Charles Liu "Psychology Principles" reel,
+// 2026-12-02): when a services/menu section carries two or more real
+// prices, the body gains one honest line — "Prices from $X." — so the
+// first price a visitor sees anchors the rest. Only prices already in
+// the plan (checkPlan strips invented ones upstream), never invented;
+// mixed currencies skip the line rather than guessing one.
+const PRICE_RE = /([€£$¥]?)\s*([\d,]+(?:\.\d+)?)/;
+function priceRangeLine(items: PlanItem[]): string {
+  const parsed: Array<{ symbol: string; value: number; decimals: number }> = [];
+  for (const item of items) {
+    if (!item.price) continue;
+    const m = PRICE_RE.exec(item.price);
+    if (!m) continue;
+    const value = Number(m[2]!.replace(/,/g, ""));
+    if (!Number.isFinite(value)) continue;
+    parsed.push({ symbol: m[1] ?? "", value, decimals: (m[2]!.split(".")[1] ?? "").length });
+  }
+  if (parsed.length < 2) return "";
+  if (new Set(parsed.map((p) => p.symbol)).size !== 1) return "";
+  const symbol = parsed[0]!.symbol;
+  const min = Math.min(...parsed.map((p) => p.value));
+  const decimals = parsed.some((p) => p.decimals > 0);
+  const formatted = min.toLocaleString("en-US", {
+    minimumFractionDigits: decimals ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+  return ` Prices from ${symbol}${formatted}.`;
+}
+/** The anchoring line for a section, or "" when it does not apply. */
+const anchorLine = (body: string, items: PlanItem[]): string =>
+  /prices from/i.test(body) ? "" : priceRangeLine(items);
+
 // ── Business type ───────────────────────────────────────────────────────
 const BUSINESS_KEYWORDS: Array<[RegExp, string]> = [
   [/restaurant|caf[eé]|bakery|coffee|pizza|food|diner|bistro/i, "restaurant"],
@@ -157,6 +190,10 @@ function resolveDesign(plan: SitePlan, businessType: string): SpecDesign {
   // it here, as before.
   design.density = plan.density === "compact" ? "compact" : "airy";
   design.motion = "subtle";
+  // Curated motion vocabulary for this site (src/lib/motion.ts):
+  // picked deterministically from the plan, so two businesses never
+  // move the same way and the gate can verify the pick landed.
+  design.motionEffects = pickMotionEffects(plan);
   // The plan's accent colours the preset. The accent role is never
   // contrast-checked; the brand role is, so a light accent on a light
   // ground keeps the preset brand instead of failing validation.
@@ -332,7 +369,7 @@ function mapSection(section: PlanSection, ctx: MapCtx): Section | null {
         variant: pickVariant("services", "grid-cards", ctx.recent),
         content: {
           heading: title || "Our services",
-          body,
+          body: body + anchorLine(body, section.items),
           items: section.items
             .filter((i) => i.title || i.text)
             .map((i) => ({
@@ -348,7 +385,7 @@ function mapSection(section: PlanSection, ctx: MapCtx): Section | null {
         variant: pickVariant("menu", "two-column-list", ctx.recent),
         content: {
           heading: title || "Menu",
-          body,
+          body: body + anchorLine(body, section.items),
           items: section.items
             .filter((i) => i.title || i.text)
             .map((i) => ({ name: i.title, price: i.price ?? "", description: i.text })),

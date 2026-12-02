@@ -117,12 +117,20 @@ function renderFields(fields, id) {
           : "";
       const tag =
         field.type === "textarea" ? "textarea" : field.type === "select" ? "select" : "input";
+      // enterkeyhint="send" on the last field (mobile-hacks reel): the
+      // phone keyboard shows Send instead of Return on the final
+      // field, and tapping it submits. Selects don't take an enter
+      // key, so the hint only goes on inputs and textareas.
+      const enterKeyHint =
+        i === list.length - 1 && (tag === "input" || tag === "textarea")
+          ? ` enterkeyhint="send"`
+          : "";
       const inputHtml =
         field.type === "textarea"
-          ? `<textarea id="${fieldId}" name="${esc(field.name)}"${required}>${esc(field.value || "")}</textarea>`
+          ? `<textarea id="${fieldId}" name="${esc(field.name)}"${required}${enterKeyHint}>${esc(field.value || "")}</textarea>`
           : field.type === "select"
             ? `<select id="${fieldId}" name="${esc(field.name)}"${required}>${options}</select>`
-            : `<input type="${esc(field.type)}" id="${fieldId}" name="${esc(field.name)}"${required}>`;
+            : `<input type="${esc(field.type)}" id="${fieldId}" name="${esc(field.name)}"${required}${enterKeyHint}>`;
       return `<div class="form-field"><label for="${fieldId}">${esc(field.label)}</label>${inputHtml}</div>`;
     })
     .join("");

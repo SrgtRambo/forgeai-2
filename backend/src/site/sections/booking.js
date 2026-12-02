@@ -67,7 +67,7 @@ export const variants = {
               <h2 id="${id}-modal-heading">${heading}</h2>
               <form id="${id}-form" data-form-type="booking"${ctx.siteKey ? ` data-site-key="${esc(ctx.siteKey)}"` : ""} novalidate>
                 ${fields
-                  .map((f) => {
+                  .map((f, i) => {
                     const options =
                       f.type === "select" && Array.isArray(f.options)
                         ? f.options.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("")
@@ -80,7 +80,11 @@ export const variants = {
                       f.name === "bookingTime" && ctx.siteKey
                         ? `<p id="${id}-form-availability" class="availability-hint" role="status" aria-live="polite" hidden></p>`
                         : "";
-                    return `<div class="form-field"><label for="${id}-${f.name}">${esc(f.label)}</label>${f.type === "select" ? `<select id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>${options}</select>` : `<input type="${f.type}" id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>`}</div>${availabilityHint}`;
+                    // enterkeyhint="send" on the last field (mobile-hacks
+                    // reel): the phone keyboard shows Send instead of
+                    // Return on the final field, and tapping it submits.
+                    const enterKeyHint = i === fields.length - 1 ? ` enterkeyhint="send"` : "";
+                    return `<div class="form-field"><label for="${id}-${f.name}">${esc(f.label)}</label>${f.type === "select" ? `<select id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}>${options}</select>` : `<input type="${f.type}" id="${id}-${f.name}" name="${f.name}"${f.required ? " required" : ""}${enterKeyHint}>`}</div>${availabilityHint}`;
                   })
                   .join("")}
                 ${honeypotFieldHtml(id)}
@@ -101,16 +105,26 @@ export const variants = {
       .booking-body { font-family:var(--font-body); margin:0 auto calc(var(--space-unit) * 2); font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:var(--ink); max-width:60ch; text-align:center; }
       .booking-band { text-align:center; }
       .booking-band .btn { width:auto; min-width:220px; }
-      .booking.inline-form > dialog.booking-modal { max-width:560px; width:calc(100% - 2rem); padding:calc(var(--space-unit) * 1.5); border:none; border-radius:var(--radius); background:var(--bg); color:var(--ink); box-shadow:0 24px 64px rgba(0,0,0,0.35); }
+      .booking.inline-form > dialog.booking-modal { max-width:560px; width:calc(100% - 2rem); padding:calc(var(--space-unit) * 1.5); border:none; border-radius:var(--radius); background:var(--bg); color:var(--ink); box-shadow:0 24px 64px rgba(0,0,0,0.35); overscroll-behavior:contain; transform-origin:var(--fx-origin-x, 50%) var(--fx-origin-y, 50%); }
+      /* Origin-aware (design-terms reel): the dialog grows from the
+         button that was tapped — app.js sets --fx-origin-x/y from
+         the click point (centre when the keyboard opened it). The
+         one shared spring is Cudic's overshoot, never a custom ease.
+         overscroll-behavior: contain (mobile-hacks reel) keeps the
+         page behind the dialog from scrolling while the dialog does. */
+      dialog.booking-modal[open] { animation:fx-modal-in 380ms var(--spring-touch); }
       .booking-modal::backdrop { background:rgba(0,0,0,0.55); }
       .booking-modal-inner { position:relative; }
       .booking-modal h2 { padding-right:2.5rem; }
       .booking-modal-close { position:absolute; top:0; right:0; width:44px; height:44px; padding:0; border:none; border-radius:50%; background:transparent; color:var(--ink); font-size:1.5rem; line-height:1; cursor:pointer; }
-      .booking-modal-close:hover { background:var(--surface); }
+      @media (hover: hover) { .booking-modal-close:hover { background:var(--surface); } }
       .booking form { background:var(--surface); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 1.5); max-width:520px; margin:0 auto; }
       .form-field { display:flex; flex-direction:column; gap:calc(var(--space-unit) * 0.35); margin-bottom:calc(var(--space-unit) * 1); }
       .form-field label { font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); color:var(--ink); }
-      .form-field input, .form-field select { font:inherit; padding:0.55rem; border:1px solid var(--muted); border-radius:var(--radius); background:var(--bg); color:var(--ink); font-size:clamp(0.95rem,1vw + 0.4rem,1rem); }
+      /* 16px, always (mobile-hacks reel): below 16px an iPhone zooms
+         the page the moment a field is focused, and the visitor has
+         to pinch back out. */
+      .form-field input, .form-field select { font:inherit; padding:0.55rem; border:1px solid var(--muted); border-radius:var(--radius); background:var(--bg); color:var(--ink); font-size:16px; }
       .form-field input:focus-visible, .form-field select:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
       .form-message { font-family:var(--font-body); font-size:clamp(0.9rem,1vw + 0.3rem,1rem); margin-top:calc(var(--space-unit) * 0.75); min-height:1.2em; }
       .availability-hint { font-family:var(--font-body); font-size:clamp(0.85rem,1vw + 0.3rem,0.95rem); line-height:1.5; color:var(--ink); margin-top:calc(var(--space-unit) * -0.5); margin-bottom:calc(var(--space-unit) * 1); }

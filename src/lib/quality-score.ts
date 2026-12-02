@@ -9,6 +9,7 @@
 // a draft with no real photo fails it — no generated site ships
 // photo-less.
 import { auditBuiltFiles } from "../../backend/src/site/cta-targets.js";
+import { pickMotionEffects } from "./motion";
 import { countMismatch } from "./site-validate";
 import { COLOR_OPTIONS, PAGE_OPTIONS, personText, refusesPrices, type WebsiteRequest } from "./website-request";
 import type { PlanSection, SitePlan } from "./site-plan";
@@ -412,6 +413,170 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
       ].filter(Boolean).join("; ") || "interlude with photo and review present in index.html",
     });
   }
+
+  // Curated motion vocabulary (2026-12-02): the converter picks the
+  // site's effects from the plan, and build.js must land them in the
+  // built files — a pick that never ships is the same failure as the
+  // 2026-12-01 motionless site. Each effect is verified by its marker
+  // in the built output, only when the plan carries the section that
+  // picks it. The depth hero moves on its own data-depth layers
+  // instead of data-parallax, so either counts for parallax.
+  const fxCss = String(files["css/fx.css"] ?? "");
+  const appJs = String(files["js/app.js"] ?? "");
+  const allHtml = htmlFiles.map(([, content]) => String(content)).join("\n");
+  const heroPhotoRendered = /<section[^>]*class="[^"]*\bhero\b[^"]*"[\s\S]*?<img\b/.test(homeHtml);
+  const effects = pickMotionEffects(plan);
+  const motionFailures: string[] = [];
+  for (const effect of effects) {
+    switch (effect) {
+      case "kinetic-type":
+        if (!/\.hero h1 \.w/.test(css)) motionFailures.push("kinetic-type: no word-split hero headline rule in site.css");
+        break;
+      case "parallax":
+        if (heroPhotoRendered && !/data-parallax/.test(homeHtml) && !/data-depth/.test(homeHtml)) {
+          motionFailures.push("parallax: hero photo renders but neither data-parallax nor data-depth is present");
+        }
+        break;
+      case "mask-reveal":
+        if (heroPhotoRendered && (!/fx-mask-reveal/.test(homeHtml) || !/\.fx-mask-reveal/.test(fxCss))) {
+          motionFailures.push("mask-reveal: section class or kit rule missing");
+        }
+        break;
+      case "count-up":
+        if (!/data-count/.test(allHtml)) motionFailures.push("count-up: no data-count value in the built pages");
+        break;
+      case "pop-in":
+        if (!/fx-pop-in/.test(allHtml) || !/\.fx-pop-in/.test(fxCss)) {
+          motionFailures.push("pop-in: section class or kit rule missing");
+        }
+        break;
+      case "light-sweep":
+        if (!/fx-sweep/.test(allHtml) || !/\.fx-sweep/.test(fxCss)) {
+          motionFailures.push("light-sweep: main class or kit rule missing");
+        }
+        break;
+      case "line-draw":
+        if (!/fx-line-draw/.test(allHtml) || !/\.fx-line-draw/.test(fxCss)) {
+          motionFailures.push("line-draw: section class or kit rule missing");
+        }
+        break;
+      case "stagger":
+        if (!/fx-stagger/.test(allHtml) || !/\.fx-stagger/.test(fxCss)) {
+          motionFailures.push("stagger: section class or kit rule missing");
+        }
+        break;
+      case "overshoot":
+        if (!/--spring-touch/.test(fxCss)) motionFailures.push("overshoot: no shared spring in the kit");
+        break;
+    }
+  }
+  checks.push({
+    id: "built-motion-effects", label: "Built site ships the motion vocabulary picked for it", weight: 5,
+    passed: motionFailures.length === 0,
+    detail: motionFailures.length ? motionFailures.slice(0, 3).join("; ") : `${effects.length} effect(s) picked and present: ${effects.join(", ")}`,
+  });
+
+  // Design rules (2026-12-02, design-terms reel): the template's
+  // promises, checked against the built output — 65ch body copy,
+  // 44px buttons, tabular figures, reserved image space, a process
+  // that shows its progress, and a dialog that grows from the tap.
+  // Each rule is checked only when the component it governs exists
+  // in the built output.
+  const designFailures: string[] = [];
+  if (!/max-width:\s*65ch/.test(css)) designFailures.push("no 65ch body-copy rule in site.css");
+  if (!/\.btn\s*\{[^}]*min-height:\s*44px/.test(css)) designFailures.push("no 44px min-height on .btn");
+  const hasServicesOrMenu = plan.sections.some((s) => s.type === "services" || s.type === "menu");
+  if (hasServicesOrMenu && !/\.services p,\s*\.menu li\s*\{[^}]*font-variant-numeric:\s*tabular-nums/.test(css)) {
+    designFailures.push("no tabular figures for services/menu prices");
+  }
+  const hasGallerySection = plan.sections.some((s) => s.type === "gallery" || s.type === "portfolio");
+  if (hasGallerySection && !/\.gallery-item img\s*\{[^}]*aspect-ratio:\s*4\s*\/\s*3/.test(css)) {
+    designFailures.push("gallery images reserve no aspect-ratio");
+  }
+  const hasProcessSection = plan.sections.some((s) => s.type === "process");
+  if (hasProcessSection && !/Step 1 of/.test(allHtml)) {
+    designFailures.push('no "Step 1 of" progress label in the built pages');
+  }
+  if (/booking-modal/.test(allHtml)) {
+    if (!/transform-origin:\s*var\(--fx-origin-x,\s*50%\)\s*var\(--fx-origin-y,\s*50%\)/.test(css)) {
+      designFailures.push("booking dialog has no tap-point transform-origin");
+    }
+    if (!/--fx-origin-x/.test(appJs)) designFailures.push("app.js never sets the dialog origin from the tap");
+  }
+  checks.push({
+    id: "built-design-rules", label: "Built site follows the design rules — 65ch, 44px targets, tabular figures, reserved space, step progress, origin-aware dialog", weight: 5,
+    passed: designFailures.length === 0,
+    detail: designFailures.length ? designFailures.slice(0, 3).join("; ") : "65ch copy, 44px buttons, tabular figures, reserved gallery space, step progress and dialog origin present",
+  });
+
+  // Mobile hacks (2026-12-02, mobile-hacks reel): the checkable ones
+  // — 16px fields so iPhones never zoom, no tap flash, no double-tap
+  // zoom delay, hover only where a pointer exists, the right keyboard
+  // per field, Send on the last field, a dialog that traps its own
+  // scroll, and scroll-snap on the scroll carousels. Bare :hover
+  // rules are found by stripping every @media (hover: hover) block
+  // (brace-matched) and counting what is left.
+  const mobileFailures: string[] = [];
+  if (!/-webkit-tap-highlight-color:\s*transparent/.test(css)) {
+    mobileFailures.push("no -webkit-tap-highlight-color: transparent rule");
+  }
+  if (!/a,\s*button\s*\{\s*touch-action:\s*manipulation/.test(css)) {
+    mobileFailures.push("no touch-action: manipulation on links and buttons");
+  }
+  if (!/@media \(hover: hover\)/.test(css + fxCss)) {
+    mobileFailures.push("no @media (hover: hover) block in the built CSS");
+  }
+  const stripHoverMediaBlocks = (text: string): string => {
+    let out = "";
+    let i = 0;
+    while (i < text.length) {
+      const at = text.indexOf("@media (hover: hover)", i);
+      if (at === -1) {
+        out += text.slice(i);
+        break;
+      }
+      out += text.slice(i, at);
+      const open = text.indexOf("{", at);
+      if (open === -1) {
+        out += text.slice(at);
+        break;
+      }
+      let depth = 0;
+      let j = open;
+      for (; j < text.length; j++) {
+        if (text[j] === "{") depth++;
+        else if (text[j] === "}") {
+          depth--;
+          if (depth === 0) break;
+        }
+      }
+      i = j + 1;
+    }
+    return out;
+  };
+  const bareHovers = (stripHoverMediaBlocks(css + "\n" + fxCss).match(/:hover/g) ?? []).length;
+  if (bareHovers > 0) mobileFailures.push(`${bareHovers} bare :hover rule(s) outside @media (hover: hover)`);
+  if (!/\.form-field input,\s*\.form-field select,\s*\.form-field textarea\s*\{[^}]*font-size:\s*16px/.test(css)) {
+    mobileFailures.push("no 16px form-field rule in site.css");
+  }
+  const hasContactSection = plan.sections.some((s) => s.type === "contact");
+  if (hasContactSection && !/type="email"/.test(allHtml)) {
+    mobileFailures.push("contact form has no type=email field");
+  }
+  if (/data-form-type="(booking|contact)"/.test(allHtml) && !/enterkeyhint="send"/.test(allHtml)) {
+    mobileFailures.push("no enterkeyhint=send on the last form field");
+  }
+  if (/booking-modal/.test(allHtml) && !/overscroll-behavior:\s*contain/.test(css)) {
+    mobileFailures.push("booking dialog lacks overscroll-behavior: contain");
+  }
+  if (/gallery-carousel|hscroll-static/.test(allHtml) && !/scroll-snap-type:\s*x mandatory/.test(css)) {
+    mobileFailures.push("scroll carousel lacks scroll-snap-type: x mandatory");
+  }
+  checks.push({
+    id: "built-mobile", label: "Built site follows the mobile rules — 16px fields, no tap flash, hover gated, right keyboards, Send on the last field, contained dialog scroll, snap carousels", weight: 5,
+    passed: mobileFailures.length === 0,
+    detail: mobileFailures.length ? mobileFailures.slice(0, 3).join("; ") : "16px fields, tap highlight off, touch-action set, hover gated, email keyboard, enterkeyhint send, dialog scroll contained, carousels snap",
+  });
 
   return combine(checks);
 }

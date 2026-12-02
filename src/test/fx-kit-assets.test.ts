@@ -41,4 +41,37 @@ describe("effects-kit assets", () => {
     expect(buildFxCss(spec)).toContain("--fx-accent");
     expect(specForAvailableKit(spec, buildFxJs(spec))).toBe(spec);
   });
+  it("ships the curated motion vocabulary (2026-12-02) — one rule per picked effect", () => {
+    // The picker (src/lib/motion.ts) only chooses among these; the
+    // kit must own every one, or a pick ships as a dead class.
+    const css = readFileSync("backend/src/site/fx-kit.css", "utf8");
+    expect(css).toContain(".fx-mask-reveal");
+    expect(css).toContain(".fx-pop-in");
+    expect(css).toContain(".fx-stagger");
+    expect(css).toContain(".fx-sweep");
+    expect(css).toContain(".fx-line-draw");
+    expect(css).toContain("@keyframes fx-sweep");
+    // All of them are scoped under html.motion-ready — never present
+    // under prefers-reduced-motion, where the base state is the
+    // finished, readable state.
+    expect(css).toContain("html.motion-ready .fx-mask-reveal");
+    expect(css).toContain("html.motion-ready .fx-pop-in");
+    expect(css).toContain("html.motion-ready .fx-stagger");
+    expect(css).toContain("html.motion-ready main.fx-sweep section.revealed .btn::after");
+    expect(css).toContain("html.motion-ready main section.revealed.fx-line-draw h2::after");
+  });
+  it("gates every hover rule behind @media (hover: hover) and keeps carousel targets at 44px", () => {
+    // Mobile-hacks + design-terms reels (2026-12-02): a :hover rule
+    // on a phone sticks after the tap, so hover lives only where a
+    // pointer exists; carousel controls are thumb-sized.
+    const css = readFileSync("backend/src/site/fx-kit.css", "utf8");
+    expect(css).toContain("@media (hover: hover)");
+    expect(css).not.toMatch(/^\.fx-marquee:hover/m);
+    expect(css).not.toMatch(/^\.fx-carousel-btn:hover/m);
+    expect(css).toContain("width: 44px;");
+    expect(css).toContain("height: 44px;");
+    // The 10px dot keeps a 44px-tall invisible hit area.
+    expect(css).toContain(".fx-carousel-dot::after");
+    expect(css).toContain("inset: -17px 0;");
+  });
 });

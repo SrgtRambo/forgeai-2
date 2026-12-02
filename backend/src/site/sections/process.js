@@ -30,7 +30,7 @@ export const variants = {
                 (step, i) => `
               <li class="step">
                 <span class="step-num">${i + 1}</span>
-                <div class="step-text"><h3>${esc(step.heading || step.title || `Step ${i + 1}`)}</h3><p>${esc(step.body || step.description || "")}</p></div>
+                <div class="step-text"><span class="step-of micro-label">Step ${i + 1} of ${steps.length}</span><h3>${esc(step.heading || step.title || `Step ${i + 1}`)}</h3><p>${esc(step.body || step.description || "")}</p></div>
               </li>
             `,
               )
@@ -46,6 +46,10 @@ export const variants = {
       .steps { display:flex; flex-wrap:wrap; justify-content:center; gap:calc(var(--space-unit) * 1.5); list-style:none; margin:0; padding:0; }
       .step { text-align:center; min-width:180px; }
       .step-num { font-family:var(--font-display); font-weight:700; font-size:clamp(1.5rem,2vw,2rem); color:var(--brand); display:block; margin-bottom:calc(var(--space-unit) * 0.75); }
+      /* Endowed progress (psychology reel): "Step 1 of 3" — the visitor
+         sees where they are in the process, not just a number. The
+         mono micro-label is the Cudic signature label. */
+      .step-of { display:block; margin-bottom:calc(var(--space-unit) * 0.5); }
       .step h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.5); font-size:clamp(1.1rem,1.25vw + 0.4rem,1.25rem); color:var(--ink); }
       .step p { font-family:var(--font-body); margin:0; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); line-height:1.5; color:var(--ink); }
     `,
@@ -65,7 +69,7 @@ export const variants = {
                 (step, i) => `
               <li class="step-vert">
                 <span class="step-num">${i + 1}</span>
-                <div class="step-text"><h3>${esc(step.heading || step.title || `Step ${i + 1}`)}</h3><p>${esc(step.body || step.description || "")}</p></div>
+                <div class="step-text"><span class="step-of micro-label">Step ${i + 1} of ${steps.length}</span><h3>${esc(step.heading || step.title || `Step ${i + 1}`)}</h3><p>${esc(step.body || step.description || "")}</p></div>
               </li>
             `,
               )
@@ -81,6 +85,7 @@ export const variants = {
       .steps-vert { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:calc(var(--space-unit) * 1.5); }
       .step-vert { display:flex; gap:calc(var(--space-unit) * 1.25); align-items:flex-start; border-bottom:1px solid var(--muted); padding-bottom:calc(var(--space-unit) * 1); }
       .step-num { font-family:var(--font-display); font-weight:700; font-size:clamp(1.5rem,2vw,2rem); color:var(--brand); min-width:2rem; flex-shrink:0; }
+      .step-of { display:block; margin-bottom:calc(var(--space-unit) * 0.5); }
       .step-vert h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.5); font-size:clamp(1.1rem,1.25vw + 0.4rem,1.25rem); color:var(--ink); }
       .step-vert p { font-family:var(--font-body); margin:0; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); line-height:1.5; color:var(--ink); }
     `,
@@ -105,6 +110,7 @@ export const variants = {
                 (step, i) => `
               <article class="fx-stack-card">
                 <span class="step-num">${i + 1}</span>
+                <span class="step-of micro-label">Step ${i + 1} of ${steps.length}</span>
                 <h3>${esc(step.heading || step.title || `Step ${i + 1}`)}</h3>
                 <p>${esc(step.body || step.description || "")}</p>
               </article>
@@ -122,6 +128,7 @@ export const variants = {
       .process.steps-stacked .fx-stack { display:flex; flex-direction:column; gap:calc(var(--space-unit) * 2); }
       .process.steps-stacked .fx-stack-card { background:var(--surface); border:1px solid var(--muted); border-radius:var(--radius); padding:calc(var(--space-unit) * 2); min-height:220px; }
       .process.steps-stacked .step-num { font-family:var(--font-display); font-weight:700; font-size:clamp(1.5rem,2vw,2rem); color:var(--brand); display:block; margin-bottom:calc(var(--space-unit) * 0.75); }
+      .process.steps-stacked .step-of { display:block; margin-bottom:calc(var(--space-unit) * 0.5); }
       .process.steps-stacked h3 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.5); font-size:clamp(1.1rem,1.25vw + 0.4rem,1.25rem); color:var(--ink); }
       .process.steps-stacked p { font-family:var(--font-body); margin:0; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); line-height:1.5; color:var(--ink); }
     `,

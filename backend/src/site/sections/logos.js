@@ -45,7 +45,7 @@ export const variants = {
       .logos.marquee { padding:calc(var(--space-unit) * 2) 0; background:var(--surface); color:var(--ink); overflow:hidden; }
       .logos-label { font-family:var(--font-body); font-size:0.85rem; font-weight:600; letter-spacing:0.12em; text-transform:uppercase; text-align:center; color:var(--muted); margin:0 0 calc(var(--space-unit) * 1.25); padding:0 var(--space-unit); }
       .logos-track { display:flex; width:max-content; animation:logos-scroll 30s linear infinite; }
-      .logos.marquee:hover .logos-track { animation-play-state:paused; }
+      @media (hover: hover) { .logos.marquee:hover .logos-track { animation-play-state:paused; } }
       .logos-list { display:flex; flex-shrink:0; align-items:center; gap:calc(var(--space-unit) * 2.5); padding-right:calc(var(--space-unit) * 2.5); }
       .logos-item { display:flex; flex-direction:column; white-space:nowrap; }
       .logos-name { font-family:var(--font-display); font-weight:700; font-size:clamp(1.05rem,1.5vw + 0.5rem,1.35rem); color:var(--ink); opacity:0.55; }

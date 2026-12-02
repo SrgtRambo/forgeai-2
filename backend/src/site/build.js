@@ -183,6 +183,11 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
     labels: { primary: heroContent.primaryCtaLabel, secondary: heroContent.secondaryCtaLabel },
   });
 
+  // Curated motion vocabulary (src/lib/motion.ts): the light sweep
+  // rides on <main> so every primary button shines once when its
+  // section reveals; the per-section effects land on the sections
+  // themselves in the render loop below.
+  const motionEffects = spec.design.motionEffects || [];
   const head = [
     `<!doctype html>`,
     `<html lang="${esc(spec.meta.locale || "en")}">`,
@@ -224,7 +229,7 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
     `</head>`,
     `<body>`,
     `<a href="#main" class="sr-only focus:not-sr-only" style="position:absolute;top:0;left:0;padding:0.5rem;background:var(--brand);color:#fff;z-index:999;">Skip to content</a>`,
-    `<main id="main">`,
+    `<main id="main"${motionEffects.includes("light-sweep") ? ` class="fx-sweep"` : ""}>`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -277,6 +282,15 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
       if (!rendered) return "";
       let out = rendered;
       const classPrefix = [];
+      // Curated motion vocabulary (src/lib/motion.ts): the picked
+      // effects land as classes on their sections; fx-kit.css owns
+      // what each class does. Mask reveal and parallax both ride on
+      // the hero photo; pop-in on gallery photos; stagger on
+      // testimonial cards; line draw on the process heading.
+      if (motionEffects.includes("mask-reveal") && section.type === "hero") classPrefix.push("fx-mask-reveal");
+      if (motionEffects.includes("pop-in") && section.type === "gallery") classPrefix.push("fx-pop-in");
+      if (motionEffects.includes("stagger") && section.type === "testimonials") classPrefix.push("fx-stagger");
+      if (motionEffects.includes("line-draw") && section.type === "process") classPrefix.push("fx-line-draw");
       if (["brand", "accent", "dark", "surface"].includes(section.tone)) {
         classPrefix.push(`tone-${section.tone}`);
       }
@@ -360,7 +374,27 @@ function buildCss(spec, usedSections) {
   lines.push("");
   lines.push("/** Base reset */");
   lines.push("*, *::before, *::after { box-sizing: border-box; }");
-  lines.push("html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }");
+  // Mobile hacks (Charles Liu "10 Niche Mobile Hacks" reel, 2026-12-02):
+  // no tap-highlight flash, and no double-tap zoom delay on links and
+  // buttons — the tap answers at once instead of waiting to see if a
+  // second tap is coming.
+  lines.push("html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }");
+  lines.push("a, button { touch-action: manipulation; }");
+  // Form fields are 16px, always: below 16px an iPhone zooms the page
+  // the moment a field is focused, and the visitor has to pinch back
+  // out. Section rules that set a smaller size are overridden by this
+  // base rule only when they come first — booking.js sets 16px too,
+  // so no variant can shrink a field below the zoom line again.
+  lines.push(".form-field input, .form-field select, .form-field textarea { font-size: 16px; }");
+  // Line length (Charles Liu "20 Design Terms" reel): body copy reads
+  // at about 65 characters a line. Sections with their own tighter
+  // cap (hero 56–60ch, booking/contact 60ch) win by specificity; this
+  // is the backstop for the rest.
+  lines.push("main section p { max-width: 65ch; }");
+  // Prices and stats use tabular figures so a column holds still as
+  // values change (menu prices already did; services prices ride in
+  // the item body text, so the rule covers them too).
+  lines.push(".services p, .menu li { font-variant-numeric: tabular-nums; }");
   lines.push("header { position: sticky; top: 0; z-index: 50; backdrop-filter: blur(8px); }");
   lines.push(
     "body { margin: 0; font-family: var(--font-body); color: var(--ink); background: var(--bg); line-height: 1.65; -webkit-font-smoothing: antialiased; }",
@@ -384,7 +418,10 @@ function buildCss(spec, usedSections) {
     "@media (max-width: 768px) { .nav-toggle { display:inline-flex; } }",
   );
   lines.push("a { color: var(--brand); text-decoration: none; transition: color 0.2s ease; }");
-  lines.push("a:hover { color: var(--brand-dark, var(--brand)); }");
+  // Hover styles live inside @media (hover: hover) (mobile-hacks reel):
+  // on a phone a :hover rule sticks after the tap, so the button keeps
+  // looking pressed. Pointer-only devices get the hover; touch never does.
+  lines.push("@media (hover: hover) { a:hover { color: var(--brand-dark, var(--brand)); } }");
   lines.push(
     "a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: var(--radius-sm); }",
   );
@@ -480,12 +517,14 @@ function buildCss(spec, usedSections) {
   lines.push(".hero-ctas { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: calc(var(--space-unit) * 1.5); }");
   lines.push(".hero-ctas-center { justify-content: center; }");
   lines.push(".hero-ctas .btn-secondary { background: transparent; border: 1px solid currentColor; color: inherit; }");
-  lines.push(".hero-ctas .btn-secondary:hover { filter: none; background: color-mix(in srgb, currentColor 10%, transparent); }");
+  lines.push("@media (hover: hover) { .hero-ctas .btn-secondary:hover { filter: none; background: color-mix(in srgb, currentColor 10%, transparent); } }");
   lines.push(
-    `.btn { display: inline-block; background: var(--brand); color: ${btnText}; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; transition: filter 0.15s ease, transform 0.15s ease-out; }`,
+    // Touch target (design-terms reel): a button is at least 44px tall,
+    // so a thumb lands on it first time. The nav toggle already is.
+    `.btn { display: inline-block; background: var(--brand); color: ${btnText}; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; min-height: 44px; transition: filter 0.15s ease, transform 0.15s ease-out; }`,
   );
   lines.push(".btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }");
-  lines.push(".btn:hover { filter: brightness(1.08); transform: translateY(-1px); }");
+  lines.push("@media (hover: hover) { .btn:hover { filter: brightness(1.08); transform: translateY(-1px); } }");
   lines.push("/** Micro-interactions — the 10 niche animation hacks (reel: Charles Liu).");
   lines.push("    Shared by every generated site; the export template owns them, the");
   lines.push("    generator never invents its own. Entrances and slides use the Cudic");
@@ -818,10 +857,23 @@ function buildJs(spec) {
   // on this page it opens in place and focuses the first field;
   // cross-page links navigate away first, and a page with no booking
   // dialog falls back to the old scroll + focus behaviour.
-  function openBookingModal() {
+  // Origin-aware (design-terms reel): the dialog grows from the
+  // button that was tapped — the click point becomes the dialog's
+  // transform origin, so the modal reads as coming from the tap
+  // instead of from nowhere. Keyboard opens keep the centre origin.
+  function openBookingModal(event) {
     var dialog = document.getElementById('booking-modal');
     if (!dialog || typeof dialog.showModal !== 'function') return false;
     if (!dialog.open) dialog.showModal();
+    if (event && typeof event.clientX === 'number' && typeof event.clientY === 'number') {
+      var rect = dialog.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        var x = Math.max(0, Math.min(100, ((event.clientX - rect.left) / rect.width) * 100));
+        var y = Math.max(0, Math.min(100, ((event.clientY - rect.top) / rect.height) * 100));
+        dialog.style.setProperty('--fx-origin-x', x.toFixed(1) + '%');
+        dialog.style.setProperty('--fx-origin-y', y.toFixed(1) + '%');
+      }
+    }
     var field = dialog.querySelector('input, select, textarea');
     if (field) field.focus({ preventScroll: true });
     return true;
@@ -830,7 +882,7 @@ function buildJs(spec) {
     link.addEventListener('click', (event) => {
       const href = link.getAttribute('href') || '';
       if (href.indexOf('.html') >= 0) return;
-      if (openBookingModal()) event.preventDefault();
+      if (openBookingModal(event)) event.preventDefault();
     });
   });
   // Hero CTA links that target a form section focus the form's first

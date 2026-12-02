@@ -358,3 +358,93 @@ describe("planToSpec — style to preset mapping", () => {
     expect(home2.sections.find((s) => s.type === "hero")!.variant).toBe("centered");
   });
 });
+
+describe("planToSpec — motion vocabulary, price anchoring, booking first step (2026-12-02)", () => {
+  it("carries the picked motion effects on spec.design.motionEffects, deterministically", () => {
+    const { spec } = planToSpec(northsidePlan(), PROJECT_ID);
+    const design = spec.design as { motionEffects: string[] };
+    // Northside is bold, with a hero photo, countable hours, 3
+    // gallery/portfolio photos, a process section and 3+ quotes.
+    expect(design.motionEffects).toEqual([
+      "kinetic-type",
+      "parallax",
+      "mask-reveal",
+      "count-up",
+      "pop-in",
+      "light-sweep",
+      "line-draw",
+      "stagger",
+      "overshoot",
+    ]);
+    const again = planToSpec(northsidePlan(), PROJECT_ID).spec.design as { motionEffects: string[] };
+    expect(again.motionEffects).toEqual(design.motionEffects);
+  });
+
+  it("adds a 'Prices from $X.' anchoring line to a services body with two or more real prices", () => {
+    const priced = northsidePlan();
+    const services = priced.pages.flatMap((p) => p.sections).find((s) => s.type === "services")!;
+    services.items[0]!.price = "$40";
+    services.items[1]!.price = "$65";
+    services.items[2]!.price = "$25";
+    const { spec } = planToSpec(priced, PROJECT_ID);
+    const pages = spec.pages as Array<{
+      sections: Array<{ type: string; content: { body: string } }>;
+    }>;
+    const body = pages
+      .flatMap((p) => p.sections)
+      .find((s) => s.type === "services")!.content.body;
+    expect(body).toContain("Prices from $25.");
+    expect(body).toBe("Everything below is checked over before your bike leaves the stand. Prices from $25.");
+  });
+
+  it("skips the anchoring line for a single price, mixed currencies, or a body that already says it", () => {
+    const single = northsidePlan();
+    const s1 = single.pages.flatMap((p) => p.sections).find((s) => s.type === "services")!;
+    s1.items[0]!.price = "$40";
+    const body1 = (planToSpec(single, PROJECT_ID).spec.pages as Array<{
+      sections: Array<{ type: string; content: { body: string } }>;
+    }>)
+      .flatMap((p) => p.sections)
+      .find((s) => s.type === "services")!.content.body;
+    expect(body1).not.toContain("Prices from");
+
+    const mixed = northsidePlan();
+    const s2 = mixed.pages.flatMap((p) => p.sections).find((s) => s.type === "services")!;
+    s2.items[0]!.price = "$40";
+    s2.items[1]!.price = "€65";
+    const body2 = (planToSpec(mixed, PROJECT_ID).spec.pages as Array<{
+      sections: Array<{ type: string; content: { body: string } }>;
+    }>)
+      .flatMap((p) => p.sections)
+      .find((s) => s.type === "services")!.content.body;
+    expect(body2).not.toContain("Prices from");
+
+    const already = northsidePlan();
+    const s3 = already.pages.flatMap((p) => p.sections).find((s) => s.type === "services")!;
+    s3.body = "Everything below is checked over. Prices from $40.";
+    s3.items[0]!.price = "$40";
+    s3.items[1]!.price = "$65";
+    const body3 = (planToSpec(already, PROJECT_ID).spec.pages as Array<{
+      sections: Array<{ type: string; content: { body: string } }>;
+    }>)
+      .flatMap((p) => p.sections)
+      .find((s) => s.type === "services")!.content.body;
+    expect(body3).toBe("Everything below is checked over. Prices from $40.");
+  });
+
+  it("booking form asks for a date first and shows Send on the last field", async () => {
+    // Commitment, small first step (psychology reel): the first thing
+    // a booking asks for is the date, not a name or contact details.
+    // The last field's keyboard shows Send (mobile-hacks reel).
+    const { files } = await buildConverted();
+    const bookingHtml = Object.values(files)
+      .map(String)
+      .find((html) => html.includes('data-form-type="booking"'))!;
+    expect(bookingHtml).toBeDefined();
+    const firstField = bookingHtml.match(/<div class="form-field">[\s\S]*?<input[^>]*>/)![0];
+    expect(firstField).toContain('name="bookingDate"');
+    expect(firstField).toContain('type="date"');
+    expect(bookingHtml).toContain('name="customerContact"');
+    expect(bookingHtml).toContain('enterkeyhint="send"');
+  });
+});

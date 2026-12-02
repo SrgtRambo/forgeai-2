@@ -258,4 +258,74 @@ describe("generation quality gate", () => {
     expect(score.checks.find((c) => c.id === "built-mobile-nav")!.detail).toContain("nav-toggle");
     expect(score.score).toBeLessThan(QUALITY_MINIMUM);
   });
+
+  it("northside: a built hero without its mask-reveal class fails built-motion-effects", async () => {
+    // The converter picked mask-reveal for the hero photo; a build
+    // that drops the class ships the pick as a dead promise.
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = { ...files, "index.html": String(files["index.html"]).replace("fx-mask-reveal ", "") };
+    expect(String(files["index.html"])).toContain("fx-mask-reveal");
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-motion-effects");
+    expect(score.checks.find((c) => c.id === "built-motion-effects")!.detail).toContain("mask-reveal");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built site without the 65ch body-copy rule fails built-design-rules", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = {
+      ...files,
+      "css/site.css": String(files["css/site.css"]).replace("main section p { max-width: 65ch; }", ""),
+    };
+    expect(String(files["css/site.css"])).toContain("max-width: 65ch");
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-design-rules");
+    expect(score.checks.find((c) => c.id === "built-design-rules")!.detail).toContain("65ch");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built process without its step-progress labels fails built-design-rules", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = Object.fromEntries(
+      Object.entries(files).map(([path, content]) => [
+        path,
+        typeof content === "string" ? content.replace(/Step 1 of/g, "Step 1") : content,
+      ]),
+    );
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-design-rules");
+    expect(score.checks.find((c) => c.id === "built-design-rules")!.detail).toContain("Step 1 of");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built site without the 16px form-field rule fails built-mobile", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = {
+      ...files,
+      "css/site.css": String(files["css/site.css"]).replace(
+        ".form-field input, .form-field select, .form-field textarea { font-size: 16px; }",
+        "",
+      ),
+    };
+    expect(String(files["css/site.css"])).toContain("font-size: 16px");
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-mobile");
+    expect(score.checks.find((c) => c.id === "built-mobile")!.detail).toContain("16px");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a bare :hover rule outside @media (hover: hover) fails built-mobile", async () => {
+    // The scan strips every @media (hover: hover) block first, so a
+    // hover rule that survives the strip is a real violation — and a
+    // hover rule inside the media block must not trip it.
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = {
+      ...files,
+      "css/site.css": String(files["css/site.css"]) + "\n.x:hover { color: red; }\n",
+    };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-mobile");
+    expect(score.checks.find((c) => c.id === "built-mobile")!.detail).toContain("bare :hover");
+    expect(score.score).toBeLessThan(100);
+  });
 });

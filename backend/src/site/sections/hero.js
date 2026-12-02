@@ -45,7 +45,7 @@ export const variants = {
           <h1 id="hero-heading">${heading}</h1>
           ${body ? `<p class="hero-body">${body}</p>` : ""}
           ${ctaRow(ctx, true)}
-          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
         </section>
       `;
     },
@@ -72,7 +72,7 @@ export const variants = {
           <h1 id="hero-heading">${heading}</h1>
           ${body ? `<p class="hero-body">${body}</p>` : ""}
           ${ctaRow(ctx)}
-          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
         </section>
       `;
     },
@@ -175,7 +175,7 @@ export const variants = {
           ${body ? `<p class="hero-body">${body}</p>` : ""}
           ${stat ? `<div class="hero-stat"><strong>${stat}</strong><span>${statLabel}</span></div>` : ""}
           ${ctaRow(ctx)}
-          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
         </section>
       `;
     },

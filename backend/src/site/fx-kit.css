@@ -105,8 +105,13 @@
   gap: 2.5rem;
   padding-right: 2.5rem;
 }
-.fx-marquee:hover .fx-marquee-track {
-  animation-play-state: paused;
+/* Hover pause lives inside @media (hover: hover) (mobile-hacks reel):
+   on a phone there is no hover to pause with, and a stuck :hover
+   would freeze the marquee after a tap. */
+@media (hover: hover) {
+  .fx-marquee:hover .fx-marquee-track {
+    animation-play-state: paused;
+  }
 }
 @keyframes fx-marquee {
   from { transform: translateX(0); }
@@ -139,6 +144,7 @@
   user-select: none;
 }
 .fx-carousel-dot {
+  position: relative;
   height: 10px;
   width: 10px;
   border-radius: 999px;
@@ -148,6 +154,14 @@
   background: #cbd5d3;
   transition: width 0.25s var(--spring-follow, cubic-bezier(0.34, 1.3, 0.4, 1)), background 0.25s var(--spring-follow, cubic-bezier(0.34, 1.3, 0.4, 1));
 }
+/* The dot is 10px to look at but 44px tall to tap (design-terms
+   reel): the invisible hit area extends 17px above and below, so a
+   thumb lands on it first time without fattening the visible dot. */
+.fx-carousel-dot::after {
+  content: "";
+  position: absolute;
+  inset: -17px 0;
+}
 .fx-carousel-dot[aria-current="true"] {
   width: 32px;
   background: var(--fx-accent);
@@ -156,8 +170,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  /* 44px touch target (design-terms reel) — was 40px. */
+  width: 44px;
+  height: 44px;
   border-radius: 999px;
   border: 1px solid #cbd5d3;
   background: #fff;
@@ -170,8 +185,109 @@
 .fx-carousel-btn:active {
   transform: scale(0.97);
 }
-.fx-carousel-btn:hover {
-  background: var(--fx-accent-soft);
+/* Hover fill lives inside @media (hover: hover) (mobile-hacks reel). */
+@media (hover: hover) {
+  .fx-carousel-btn:hover {
+    background: var(--fx-accent-soft);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 6. Curated motion vocabulary (src/lib/motion.ts) — Charles Liu    */
+/*    reels, 2026-12-02. Each effect is a class build.js adds to its */
+/*    section when the picker chose it; the base state is always the  */
+/*    finished, readable state, and every rule below is scoped under  */
+/*    html.motion-ready, which app.js only adds when motion is        */
+/*    allowed (never under prefers-reduced-motion). The entrance      */
+/*    rides the Cudic overshoot spring; nothing here loops, so a      */
+/*    repeat visitor is not re-annoyed.                               */
+/* ------------------------------------------------------------------ */
+
+/* Mask reveal (.fx-mask-reveal on the hero): the hero photo opens in
+   a growing circle as the section reveals. */
+html.motion-ready .fx-mask-reveal :is(.hero-image, .hero-bg, .display-image, .shader-image) img {
+  clip-path: circle(0% at 50% 50%);
+  transition: clip-path 800ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1)) 100ms;
+}
+html.motion-ready main section.revealed.fx-mask-reveal :is(.hero-image, .hero-bg, .display-image, .shader-image) img {
+  clip-path: circle(75% at 50% 50%);
+}
+
+/* Pop-in (.fx-pop-in on a gallery): photos arrive at a small scale
+   as the section reveals. The arc gallery is excluded — its items
+   already carry their own fan transforms, which a pop-in would
+   flatten when the section reveals. */
+html.motion-ready .fx-pop-in:not(.arc) :is(.gallery-item, .gallery-slide) {
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity 500ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1)), transform 500ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1));
+}
+html.motion-ready main section.revealed.fx-pop-in:not(.arc) :is(.gallery-item, .gallery-slide) {
+  opacity: 1;
+  transform: none;
+}
+
+/* Stagger (.fx-stagger on testimonials): cards arrive one after
+   another, 90ms apart. The carousel variant is transform-driven by
+   fx-kit.js, so its slides are not staggered — only the card and
+   quote layouts are. */
+html.motion-ready .fx-stagger :is(.testimonial-card, .rating-card, .quote) {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 500ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1)), transform 500ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1));
+}
+html.motion-ready main section.revealed.fx-stagger :is(.testimonial-card, .rating-card, .quote) {
+  opacity: 1;
+  transform: none;
+}
+html.motion-ready .fx-stagger :is(.testimonial-card, .rating-card, .quote):nth-child(2) { transition-delay: 90ms; }
+html.motion-ready .fx-stagger :is(.testimonial-card, .rating-card, .quote):nth-child(3) { transition-delay: 180ms; }
+html.motion-ready .fx-stagger :is(.testimonial-card, .rating-card, .quote):nth-child(4) { transition-delay: 270ms; }
+html.motion-ready .fx-stagger :is(.testimonial-card, .rating-card, .quote):nth-child(5) { transition-delay: 360ms; }
+html.motion-ready .fx-stagger :is(.testimonial-card, .rating-card, .quote):nth-child(n+6) { transition-delay: 450ms; }
+
+/* Light sweep (.fx-sweep on <main>): a single shine crosses the
+   primary button once, when its section reveals. One pass, never a
+   loop — a repeat visitor sees the button, not the show. */
+main.fx-sweep .btn {
+  position: relative;
+  overflow: hidden;
+}
+main.fx-sweep .btn::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 40%, rgba(255, 255, 255, 0.35) 50%, transparent 60%);
+  transform: translateX(-120%);
+  pointer-events: none;
+}
+@keyframes fx-sweep {
+  to { transform: translateX(120%); }
+}
+html.motion-ready main.fx-sweep section.revealed .btn::after {
+  animation: fx-sweep 900ms ease-out 250ms 1 both;
+}
+
+/* Line draw (.fx-line-draw on a process section): a rule under the
+   heading draws itself in as the section reveals. The vertical
+   variant's heading is left-aligned, so its rule starts at the left
+   instead of centring. */
+.fx-line-draw h2::after {
+  content: "";
+  display: block;
+  width: 64px;
+  height: 3px;
+  margin: 0.75rem auto 0;
+  background: var(--brand);
+  border-radius: 2px;
+  transform: scaleX(0);
+  transition: transform 600ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1)) 150ms;
+}
+html.motion-ready main section.revealed.fx-line-draw h2::after {
+  transform: scaleX(1);
+}
+.fx-line-draw.steps-vertical h2::after {
+  margin-left: 0;
 }
 
 /* ------------------------------------------------------------------ */

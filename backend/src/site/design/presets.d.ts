@@ -31,6 +31,9 @@ export interface SpecDesign {
   motion: "none" | "subtle";
   imageStyle: "natural" | "warm" | "bright" | "moody" | "monochrome";
   texture?: string;
+  /** Curated motion vocabulary picked for this site (see src/lib/motion.ts);
+   *  build.js adds the section classes, the gate verifies they landed. */
+  motionEffects?: string[];
 }
 export const DESIGN_PRESETS: Record<string, DesignPreset>;
 export const PRESET_IDS: string[];
