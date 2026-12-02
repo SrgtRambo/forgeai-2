@@ -122,6 +122,23 @@ describe("forge generation", () => {
     expect(sent.temperature).toBe(0.2);
     expect(sent.seed).toBe(42);
   });
+  it("tells the model a gallery title must describe the same photo its imageQuery describes", async () => {
+    // Live 2026-12-02: the Northside draft titled gallery items "Bike on
+    // lift" and "Tool wall" while their photo queries asked for something
+    // plainer, so the captions promised scenes the photos never showed.
+    // No text check can prove a caption matches a photo — a word-overlap
+    // rule false-positives on good golden titles ("Morning bake",
+    // "One-to-one session", "Study corner", "Exam plan" share no word
+    // with their queries) — so the rule lives in the prompt the model
+    // reads, where the title and the query are written together.
+    const { d, seen } = mk();
+    const r = await handleGenerate(req(), d);
+    expect(r.status).toBe(200);
+    const sent = JSON.parse(seen[0]!.init.body as string);
+    expect(sent.messages[0].role).toBe("system");
+    expect(sent.messages[0].content).toContain("must describe the same photo its imageQuery describes");
+    expect(sent.messages[0].content).toContain("never promise a specific scene in the title");
+  });
   it("tries OpenRouter after a Regolo failure and names Regolo in the diagnostics", async () => {
     // Every provider fails, so the final 503 carries the per-provider
     // diagnostics: Regolo's failure must be named, and the chain must
