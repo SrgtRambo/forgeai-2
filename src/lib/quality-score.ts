@@ -485,6 +485,16 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
   const designFailures: string[] = [];
   if (!/max-width:\s*65ch/.test(css)) designFailures.push("no 65ch body-copy rule in site.css");
   if (!/\.btn\s*\{[^}]*min-height:\s*44px/.test(css)) designFailures.push("no 44px min-height on .btn");
+  // Press (Jones 2026-12-02): every button shrinks when pressed, and
+  // a raised button carries a shadow at rest that shrinks with it.
+  if (!/\.btn\s*\{[^}]*box-shadow:/.test(css)) designFailures.push("no resting shadow on .btn");
+  const btnActive = /\.btn:active\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  if (!/transform:\s*scale\(0\.97\)/.test(btnActive) || !/box-shadow:/.test(btnActive)) {
+    designFailures.push(".btn:active has no press shrink + shadow");
+  }
+  if (!/button:active\s*\{[^}]*transform:\s*scale\(0\.97\)/.test(css)) {
+    designFailures.push("no press scale on every button");
+  }
   const hasServicesOrMenu = plan.sections.some((s) => s.type === "services" || s.type === "menu");
   if (hasServicesOrMenu && !/\.services p,\s*\.menu li\s*\{[^}]*font-variant-numeric:\s*tabular-nums/.test(css)) {
     designFailures.push("no tabular figures for services/menu prices");
@@ -504,9 +514,9 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     if (!/--fx-origin-x/.test(appJs)) designFailures.push("app.js never sets the dialog origin from the tap");
   }
   checks.push({
-    id: "built-design-rules", label: "Built site follows the design rules — 65ch, 44px targets, tabular figures, reserved space, step progress, origin-aware dialog", weight: 5,
+    id: "built-design-rules", label: "Built site follows the design rules — 65ch, 44px targets, tabular figures, reserved space, step progress, origin-aware dialog, pressable buttons", weight: 5,
     passed: designFailures.length === 0,
-    detail: designFailures.length ? designFailures.slice(0, 3).join("; ") : "65ch copy, 44px buttons, tabular figures, reserved gallery space, step progress and dialog origin present",
+    detail: designFailures.length ? designFailures.slice(0, 3).join("; ") : "65ch copy, 44px buttons, tabular figures, reserved gallery space, step progress, dialog origin and button press present",
   });
 
   // Mobile hacks (2026-12-02, mobile-hacks reel): the checkable ones

@@ -521,10 +521,10 @@ function buildCss(spec, usedSections) {
   lines.push(
     // Touch target (design-terms reel): a button is at least 44px tall,
     // so a thumb lands on it first time. The nav toggle already is.
-    `.btn { display: inline-block; background: var(--brand); color: ${btnText}; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; min-height: 44px; transition: filter 0.15s ease, transform 0.15s ease-out; }`,
+    `.btn { display: inline-block; background: var(--brand); color: ${btnText}; text-decoration: none; padding: 0.6rem calc(var(--space-unit) * 1.5); border-radius: var(--radius); font-family: var(--font-body); font-weight: 600; font-size: clamp(0.9rem, 1vw + 0.3rem, 1rem); border: none; cursor: pointer; min-height: 44px; box-shadow: 0 10px 24px -10px var(--glow); transition: filter 0.15s ease, transform 0.15s ease-out, box-shadow 0.15s ease; }`,
   );
   lines.push(".btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }");
-  lines.push("@media (hover: hover) { .btn:hover { filter: brightness(1.08); transform: translateY(-1px); } }");
+  lines.push("@media (hover: hover) { .btn:hover { filter: brightness(1.08); transform: translateY(-1px); box-shadow: 0 14px 30px -10px var(--glow); } }");
   lines.push("/** Micro-interactions — the 10 niche animation hacks (reel: Charles Liu).");
   lines.push("    Shared by every generated site; the export template owns them, the");
   lines.push("    generator never invents its own. Entrances and slides use the Cudic");
@@ -553,8 +553,14 @@ function buildCss(spec, usedSections) {
   lines.push("@keyframes fx-modal-in { from { opacity: 0; transform: translateY(22px) scale(0.97); } to { opacity: 1; transform: translateY(0) scale(1); } }");
   lines.push(".fx-modal { animation: fx-modal-in 380ms var(--spring-touch); }");
   lines.push(".fx-modal-backdrop { animation: fx-fade-in 260ms ease-out; background: rgba(0, 0, 0, 0.5); }");
-  // 2. Button press: scale to 0.97 while pressed.
-  lines.push(".btn:active { transform: scale(0.97); }");
+  // 2. Button press: every button shrinks to 0.97 while pressed; a
+  // raised button's shadow shrinks with it, so it reads as pressed
+  // down. .btn carries the shadow; the generic button rule below
+  // covers every other native button (nav toggle, tabs, FAQ, dots,
+  // dialog close) so no button is ever flat on press.
+  lines.push(".btn:active { transform: scale(0.97); box-shadow: 0 3px 10px -4px var(--glow); }");
+  lines.push("button { transition: transform 0.15s ease-out, box-shadow 0.15s ease; }");
+  lines.push("button:active { transform: scale(0.97); }");
   // 3. Error shake: the form handler adds .error to the field on failed submit.
   lines.push("@keyframes fx-shake { 10%, 90% { transform: translateX(-1px); } 20%, 80% { transform: translateX(2px); } 30%, 50%, 70% { transform: translateX(-3px); } 40%, 60% { transform: translateX(3px); } }");
   lines.push("input.error, select.error, textarea.error { border-color: #b3261e; animation: fx-shake 350ms ease; }");

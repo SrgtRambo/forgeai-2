@@ -180,10 +180,12 @@
   font-size: 18px;
   line-height: 1;
   color: inherit;
-  transition: background 0.2s ease, transform 150ms ease-out;
+  transition: background 0.2s ease, transform 150ms ease-out, box-shadow 150ms ease;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
 }
 .fx-carousel-btn:active {
   transform: scale(0.97);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
 }
 /* Hover fill lives inside @media (hover: hover) (mobile-hacks reel). */
 @media (hover: hover) {

@@ -284,6 +284,32 @@ describe("generation quality gate", () => {
     expect(score.score).toBeLessThan(100);
   });
 
+  it("northside: a built site without the resting shadow on .btn fails built-design-rules", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = {
+      ...files,
+      "css/site.css": String(files["css/site.css"]).replace("box-shadow: 0 10px 24px -10px var(--glow);", ""),
+    };
+    expect(String(files["css/site.css"])).toContain("box-shadow: 0 10px 24px -10px var(--glow);");
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-design-rules");
+    expect(score.checks.find((c) => c.id === "built-design-rules")!.detail).toContain("resting shadow");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built site without the press scale on every button fails built-design-rules", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = {
+      ...files,
+      "css/site.css": String(files["css/site.css"]).replace("button:active { transform: scale(0.97); }", ""),
+    };
+    expect(String(files["css/site.css"])).toContain("button:active { transform: scale(0.97); }");
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-design-rules");
+    expect(score.checks.find((c) => c.id === "built-design-rules")!.detail).toContain("press scale");
+    expect(score.score).toBeLessThan(100);
+  });
+
   it("northside: a built process without its step-progress labels fails built-design-rules", async () => {
     const { brief, plan, files } = await buildGolden("northside");
     const broken = Object.fromEntries(
