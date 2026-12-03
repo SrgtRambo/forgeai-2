@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { ArrowLeft, Download, FileJson, LoaderCircle, Sparkles } from "lucide-react";
+import { ArrowLeft, Download, FileJson, LoaderCircle, Sparkles, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { backend } from "@/lib/backend";
 import { saveProductProject, type ProductPlan } from "@/lib/api";
+import { mergeProductSample } from "@/lib/product-samples";
 import { downloadProduct } from "@/lib/product-artifacts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -71,6 +72,13 @@ export function ProductBuilder({
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<"preview" | "data">("preview");
+
+  const [sampleNotice, setSampleNotice] = useState<string | null>(null);
+  function fillSample() {
+    const { next, filled, kept } = mergeProductSample(kind, { name, description, audience, goals, constraints });
+    setName(next.name); setDescription(next.description); setAudience(next.audience); setGoals(next.goals); setConstraints(next.constraints);
+    setSampleNotice(`Sample answers filled (${filled} fields). ${kept ? `Kept ${kept} of your own answers. ` : ""}Edit anything; nothing is generated or saved.`);
+  }
 
   async function generate() {
     if (name.trim().length < 2 || description.trim().length < 20) {
@@ -149,6 +157,11 @@ export function ProductBuilder({
               The more specific the brief, the more useful the result.
             </p>
           </div>
+          <div className="flex flex-col gap-2 rounded-xl border border-border bg-background/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-muted-foreground">Not sure what to write? Fill every field that is still empty with a fictional {detail.title} brief. Your own answers are kept. It does not generate or save.</p>
+            <Button type="button" variant="outline" onClick={fillSample} className="shrink-0"><Wand2 className="size-4" aria-hidden /> Fill sample answers</Button>
+          </div>
+          {sampleNotice && <p className="text-sm text-muted-foreground" role="status">{sampleNotice}</p>}
           <div className="space-y-2">
             <Label htmlFor="product-name">Business or product name</Label>
             <Input

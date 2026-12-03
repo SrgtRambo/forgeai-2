@@ -521,7 +521,7 @@ export async function readAiVideoSound(file: Blob, seconds: number, signal: Abor
     if (signal.aborted) throw signal.reason;
     if (error instanceof Unread && error.code === "no_audio") return "none";
     // WebKit refuses a sound it cannot decode with null, not an error.
-    console.warn("Foundable AI: this video's sound could not be read here.", error instanceof Unread ? error.code : error);
+    console.warn("Foundable AI: this video's sound could not be read here.", error instanceof Unread ? error.code : "decode");
     return "unread";
   }
 }

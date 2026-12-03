@@ -15,7 +15,8 @@ import { APICallError, RetryError, ToolLoopAgent, createAgentUIStreamResponse, i
   type ToolSet, type UIMessage } from "ai";
 // TanStack Start's types, which give every route's createFileRoute its server handlers; types only, nothing loads at run time.
 import type {} from "@tanstack/react-start";
-import { aiVisitorMessage, files, model } from "../ai.server";
+import { files, model } from "../ai.server";
+import { aiFailureMessage } from "./failure.server";
 import { clearConversation, loadConversation, newest, pressedMessage, questionMessage, saveConversation, saveConversationIfUnchanged,
   textMessages, withDecisions, withQuestion } from "./conversations.server";
 import { drawPicture, type AiPictureSetup } from "./picture.server";
@@ -96,22 +97,9 @@ const refuse = (status: number, error: string) => Response.json({ error } satisf
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
- * A failed call's sentence for the visitor, and one line for the website's log first: the provider's status and the code
- * it named (Foundable AI's own refusals among them), each null where the failure had none. Build's verify reads that line
- * to tell Foundable AI refusing a try from the feature failing, since the visitor's sentence reads the same for both.
- */
-function failed(error: unknown): string {
-  const failure = RetryError.isInstance(error) ? error.lastError : error;
-  const call = APICallError.isInstance(failure) ? failure : null;
-  const code = (call?.data as { error?: { code?: unknown } } | undefined)?.error?.code;
-  console.error("Foundable AI: the call failed " + JSON.stringify({ status: call?.statusCode ?? null, code: typeof code === "string" ? code : null }));
-  return aiVisitorMessage(error);
-}
-
-/**
  * A feature's route: POST asks it (a stream of the answer, which opens at once whatever the feature's kind, since a live
  * preview's door gives up on an answer not begun in 55 s, or a refusal's sentence), GET answers a signed-in visitor's
- * conversation with it and DELETE clears that. Every failure is a sentence for the visitor; its cause goes to the website's log.
+ * conversation with it and DELETE clears that. A failure returns a sentence for the visitor and reports bounded diagnostics.
  */
 export function aiFeature(definition: string, setup: AiFeatureSetup): (request: Request) => Promise<Response> {
   const feature = readFeature(definition);
@@ -127,8 +115,7 @@ export function aiFeature(definition: string, setup: AiFeatureSetup): (request: 
       if (request.method === "GET" || request.method === "DELETE") return await conversation(feature, request);
       return refuse(405, aiTurnWords.method);
     } catch (error) {
-      console.error("Foundable AI:", error);
-      return refuse(503, failed(error));
+      return refuse(503, aiFailureMessage(error));
     }
   };
 }
@@ -188,10 +175,10 @@ async function kept(feature: Feature, visitor: Visitor, request: Request, bytes:
     const code = (call?.data as { error?: { code?: unknown } } | undefined)?.error?.code;
     if (call?.statusCode === 413) return refuse(413, aiTurnWords.fileTooBig);
     if (call?.statusCode === 400 && code === "unsupported_value") return refuse(400, aiTurnWords.fileType);
-    if (call?.statusCode === 400) return refuse(400, failed(error));
+    if (call?.statusCode === 400) return refuse(400, aiFailureMessage(error));
     const wait = call?.statusCode === 429 ? call.responseHeaders?.["retry-after"] : undefined;
-    if (wait !== undefined) return Response.json({ error: failed(error) } satisfies AiRefusal, { status: 429, headers: { "retry-after": wait } });
-    return refuse(503, failed(error));
+    if (wait !== undefined) return Response.json({ error: aiFailureMessage(error) } satisfies AiRefusal, { status: 429, headers: { "retry-after": wait } });
+    return refuse(503, aiFailureMessage(error));
   }
 }
 
@@ -229,7 +216,7 @@ async function video(feature: Feature, request: Request): Promise<Response> {
   const refused = (error: unknown): AiVideoRefusal => {
     const failure = RetryError.isInstance(error) ? error.lastError : error;
     const wait = APICallError.isInstance(failure) && failure.statusCode === 429 ? Number(failure.responseHeaders?.["retry-after"]) : NaN;
-    return { error: failed(error), ...(wait > 0 ? { retryAfter: wait } : {}) };
+    return { error: aiFailureMessage(error), ...(wait > 0 ? { retryAfter: wait } : {}) };
   };
   if ("sound" in named) {
     const bytes = await bytesOf(request, aiVideoSoundBytes);
@@ -275,7 +262,7 @@ async function answer(feature: Feature, setup: AiFeatureSetup, request: Request)
   const { turn } = read;
   // A feature that makes pictures draws one from the person's words: it keeps nothing, has no tools and takes no press.
   if (feature.makes.includes(pictures))
-    return "question" in turn ? drawPicture(feature, setup, turn.question.text, failed, aiCallHeaders(visitor)) : refuse(400, aiTurnWords.malformed);
+    return "question" in turn ? drawPicture(feature, setup, turn.question.text, aiFailureMessage, aiCallHeaders(visitor)) : refuse(400, aiTurnWords.malformed);
   const turnId = crypto.randomUUID(), web = feature.knows.includes(theWeb);
   // A feature that knows the web searches it with the kit's tool, a read that any visitor may run, made for this turn.
   const own = setup.tools?.(visitor) ?? {};
@@ -306,7 +293,12 @@ async function answer(feature: Feature, setup: AiFeatureSetup, request: Request)
   if (store && "question" in turn) await saveConversation(store, feature.id, messages);
   else if (store && (!readAt || !await saveConversationIfUnchanged(store, feature.id, messages, readAt))) return refuse(409, aiTurnWords.movedOn);
   const lastStep = limits.steps - 1, answering = Object.keys(tools).length > 0;
+  // The UI stream reports terminal errors through aiFailureMessage. The model stream has its own raw-error logger:
+  // seed 7.0.127 takes its override from prepareCall, newer SDKs take it from the agent settings.
+  const streamErrors = { onError: () => {} };
   const agent = new ToolLoopAgent({
+    ...streamErrors,
+    prepareCall: options => ({ ...options, ...streamErrors }),
     model: model(feature.model, visitor.userId),
     instructions: [setup.instructions, facts(visitor), await pageLine(setup, visitor, turn.page)].filter(Boolean).join("\n\n"),
     tools,
@@ -328,11 +320,11 @@ async function answer(feature: Feature, setup: AiFeatureSetup, request: Request)
     // The answer opens at once with an SSE comment and says it is still there each `aiStreamKeepAliveMs` it is silent, so neither
     // a live preview's door nor a load balancer cuts it while the model thinks or a tool runs.
     keepAliveMs: aiStreamKeepAliveMs,
-    onError: failed,
+    onError: aiFailureMessage,
     onEnd: async ({ messages: answered }) => {
       if (!store) return;
       try { await saveConversation(store, feature.id, newest(answered, earlier - 1, aiTurnBodyBytes)); }
-      catch (error) { console.error("Foundable AI:", error); }
+      catch { console.error("Foundable AI: the conversation could not be saved."); }
     },
   });
 }
@@ -361,7 +353,7 @@ async function savedConversation(db: NonNullable<Visitor["db"]>, feature: string
   if (!messages.length) return { messages: [], updatedAt };
   const checked = await safeValidateUIMessages({ messages, tools });
   if (checked.success) return { messages: checked.data, updatedAt };
-  console.error("Foundable AI: a saved conversation no longer fits this feature's tools, so it starts again.", checked.error);
+  console.error("Foundable AI: a saved conversation no longer fits this feature's tools, so it starts again.");
   return { messages: [], updatedAt };
 }
 
@@ -387,8 +379,8 @@ function facts(visitor: Visitor): string {
 async function pageLine(setup: AiFeatureSetup, visitor: Visitor, page: AiPage): Promise<string | undefined> {
   if (!setup.context || !Object.keys(page).length) return undefined;
   try { return (await setup.context(visitor, page)) || undefined; }
-  catch (error) {
-    console.error("Foundable AI: the page's context could not be read.", error);
+  catch {
+    console.error("Foundable AI: the page's context could not be read.");
     return undefined;
   }
 }

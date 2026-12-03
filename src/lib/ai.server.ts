@@ -4,6 +4,9 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { APICallError, RetryError, defaultSettingsMiddleware, wrapLanguageModel } from "ai";
 
+// Provider warnings can quote parts of a request or answer, including reasoning. Disable the SDK's free-form warning logger.
+globalThis.AI_SDK_LOG_WARNINGS = false;
+
 // Both names are read as a call is made, never as this module loads: their values arrive with each request.
 function provider() {
   return createOpenAI({ baseURL: process.env.OPENAI_BASE_URL, apiKey: process.env.OPENAI_API_KEY });
@@ -17,8 +20,8 @@ function viaFoundable() {
 
 /**
  * A model on OpenAI's Responses API, which runs tools at every reasoning effort: "default" for this website's model,
- * which its owner picks and changes with no rebuild, or a model Foundable AI serves by its name. Nothing is stored at OpenAI
- * (store: false), so each call carries the whole conversation, its tool calls and its reasoning, which every later step of a
+ * which its owner picks and changes with no rebuild, or a model Foundable AI serves by its name. Each call disables Responses API storage
+ * (store: false) and carries the whole conversation, its tool calls and its reasoning, which every later step of a
  * tool loop and every later turn of a chat needs. It reasons at low effort unless a call's
  * providerOptions.openai.reasoningEffort asks for more, and passes the signed-in user's id, when there is one, as OpenAI's
  * safety identifier.

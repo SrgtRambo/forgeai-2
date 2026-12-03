@@ -3,6 +3,7 @@
 // kit changes, so never edit it. Foundable sets PERPLEXITY_BASE_URL and PERPLEXITY_API_KEY for the published site and its live
 // preview, so a search needs no key and the owner's credits pay for each one; a key of the owner's own reaches Perplexity directly.
 import { jsonSchema, tool, type Tool } from "ai";
+import { logAiFailure } from "./failure.server";
 
 /** What the model reads where no search came back, so the visitor's answer goes on without it. */
 const unavailable = "Web search is unavailable right now, so answer without it and say you could not look it up.";
@@ -72,13 +73,13 @@ export function webSearch(feature: string, turn: string, options: WebSearchOptio
           ...(options.recency ? { search_recency_filter: options.recency } : {}), ...(options.country ? { country: options.country } : {}) }) });
       } catch (error) {
         if (abortSignal?.aborted) throw error;
-        console.error("Foundable AI: the call failed " + JSON.stringify({ status: null, code: null }));
+        logAiFailure(null, null);
         return unavailable;
       }
       if (!answer.ok) {
         const code = await answer.json().then((body: unknown) => record(body) && record(body.error) && typeof body.error.code === "string" ? body.error.code : null,
           () => null);
-        console.error("Foundable AI: the call failed " + JSON.stringify({ status: answer.status, code }));
+        logAiFailure(answer.status, code);
         return unavailable;
       }
       const body: unknown = await answer.json().catch(() => null);

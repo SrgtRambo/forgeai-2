@@ -7,6 +7,8 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { embed, embedMany } from "ai";
 import { embedding } from "../ai.server";
+// Search is also used without a feature route. Apply the managed kit's SDK warning opt-out there too.
+import "./failure.server";
 import { aiCallHeaders, isServerKey, type Visitor } from "./visitor.server";
 
 /** The setup's vector size: Foundable AI's embedding model shortened by OpenAI, which keeps its vectors normalized. */
@@ -74,8 +76,8 @@ function database(visitor: Visitor): SupabaseClient {
 export async function queryEmbedding(query: string, call: SearchCall = {}, visitor?: Visitor): Promise<number[] | null> {
   try {
     return (await embed({ model: embedding(), value: query, providerOptions: { openai }, ...callHeaders(call, visitor) })).embedding;
-  } catch (error) {
-    console.error("Foundable AI: the question's embedding failed, so this search goes by words alone.", error);
+  } catch {
+    console.error("Foundable AI: the question's embedding failed, so this search goes by words alone.");
     return null;
   }
 }
@@ -90,8 +92,8 @@ export async function queryEmbedding(query: string, call: SearchCall = {}, visit
 export async function search<Row = Record<string, unknown>>(visitor: Visitor, table: string, query: string, columns: string,
   options: SearchCall & { count?: number; refresh?: boolean } = {}): Promise<Row[]> {
   const db = database(visitor), name = tableName(table);
-  const refreshed = options.refresh === false ? undefined : refreshEmbeddings(name, options, visitor).then(() => undefined, (error: unknown) => {
-    console.error(`Foundable AI: ${name}'s embeddings could not be refreshed before this search.`, error);
+  const refreshed = options.refresh === false ? undefined : refreshEmbeddings(name, options, visitor).catch(() => {
+    console.error("Foundable AI: the table's embeddings could not be refreshed before this search.");
   });
   const [query_embedding] = await Promise.all([queryEmbedding(query, options, visitor), refreshed]);
   const { data, error } = await db.rpc(`search_${name}`, { query, query_embedding, ...asked(options.count) }).select(columns);

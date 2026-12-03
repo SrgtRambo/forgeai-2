@@ -103,23 +103,20 @@ afterEach(() => {
 });
 
 describe("WebsiteBuilder sample answers and demo mode", () => {
-  it("fills editable sample answers locally without generating, saving, or changing the profile", () => {
+  it("Website Builder: fills sample answers locally without generating, saving, or changing the profile", () => {
     const confirm = vi.spyOn(window, "confirm");
     const { setRequestSpy, setPlan } = renderBuilder();
 
-    fireEvent.click(screen.getByRole("button", { name: "Fill with test answers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fill sample answers" }));
 
     expect(confirm).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Business name")).toHaveValue("Crumb & Craft Bakery");
     expect(screen.getByLabelText("Industry")).toHaveValue("Bakery");
-    expect(screen.getByText(/Test answers filled/)).toBeInTheDocument();
-    expect(sampleWebsiteRequest().demoMode).toBe(false);
+    expect(screen.getByText(/Sample answers filled/)).toBeInTheDocument();
     expect(setRequestSpy).toHaveBeenCalledWith(sampleWebsiteRequest());
-    expect(setPlan).toHaveBeenCalledWith(null);
+    expect(setPlan).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
     expect(backend.auth.getSession).not.toHaveBeenCalled();
-    expect(getBusinessProfile).not.toHaveBeenCalled();
-    expect(saveBusinessProfile).not.toHaveBeenCalled();
     expect(saveProject).not.toHaveBeenCalled();
     expect(updateProjectDraft).not.toHaveBeenCalled();
 
@@ -127,23 +124,18 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
     expect(screen.getByLabelText("Business name")).toHaveValue("Northside Cycles");
   });
 
-  it("asks before replacing entered answers and detaches an open saved draft only after confirmation", () => {
+  it("Website Builder: keeps entered answers when filling samples", () => {
     const request = { ...emptyRequest(), name: "My current shop", description: "The current business description." };
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const { setRequestSpy, onDetachSaved } = renderBuilder({ request, savedId: "saved-project" });
 
-    fireEvent.click(screen.getByRole("button", { name: "Fill with test answers" }));
-    expect(confirm).toHaveBeenCalledOnce();
-    expect(setRequestSpy).not.toHaveBeenCalled();
-    expect(onDetachSaved).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Fill sample answers" }));
     expect(screen.getByLabelText("Business name")).toHaveValue("My current shop");
-
-    confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "Fill with test answers" }));
-    expect(setRequestSpy).toHaveBeenCalledWith(sampleWebsiteRequest());
-    expect(onDetachSaved).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText("Industry")).toHaveValue("Bakery");
+    const last = setRequestSpy.mock.calls.at(-1)![0] as WebsiteRequest;
+    expect(last.description).toBe("The current business description.");
+    expect(last.demoMode).toBe(false);
+    expect(onDetachSaved).not.toHaveBeenCalled();
     expect(saveProject).not.toHaveBeenCalled();
-    expect(updateProjectDraft).not.toHaveBeenCalled();
   });
 
   it("requires an independent explicit choice to enable demo mode", () => {

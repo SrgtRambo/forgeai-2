@@ -124,6 +124,24 @@ export const sampleWebsiteRequest = (): WebsiteRequest => {
   };
 };
 
+/** Fill sample answers without overwriting anything the person typed or chose: text only where empty,
+ *  choices only where untouched this session. Never turns Demo mode on. */
+export function mergeSampleWebsite(r: WebsiteRequest, touched: ReadonlySet<string>): { next: WebsiteRequest; filled: number; kept: number } {
+  const s = sampleWebsiteRequest();
+  const next: WebsiteRequest = { ...r };
+  let filled = 0, kept = 0;
+  const textKeys = ["name", "industry", "description", "audience", "references", "facts", "mustInclude"] as const;
+  for (const k of textKeys) { if (r[k].trim()) kept++; else { next[k] = s[k]; filled++; } }
+  if (r.personality.length) kept++; else { next.personality = s.personality; filled++; }
+  if (r.mustAvoid.trim()) kept++;
+  const choice = <K extends "goal" | "pages" | "features" | "noPrices" | "style" | "accent" | "layout" | "density">(k: K) => {
+    if (touched.has(k)) kept++; else { next[k] = s[k]; filled++; }
+  };
+  (["goal", "pages", "features", "noPrices", "style", "accent", "layout", "density"] as const).forEach(choice);
+  if (!r.mustAvoid.trim()) { next.mustAvoid = deriveMustAvoid(next.features, next.noPrices); filled++; }
+  return { next, filled, kept };
+}
+
 const txt = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/<[^>]*>/g, "").trim().slice(0, max) : "");
 const pick = <T extends { id: string }>(opts: readonly T[], v: unknown, fallback: string) =>
   opts.find((o) => o.id === v)?.id ?? fallback;
