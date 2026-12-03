@@ -1,6 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, ArrowRight, Check, Download, FileText, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Download, FileText, Pencil, Plus, Trash2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProfilePrefill, prefillWorkflow } from "@/components/studio/profile-prefill";
 import { saveWorkflow } from "@/lib/api";
 import {
-  FAILURE_MODES, MAX_ITEMS, TRIGGER_KINDS, WF_LIMITS, compileWorkflow, newId, specFileName, workflowProblems,
+  FAILURE_MODES, MAX_ITEMS, TRIGGER_KINDS, WF_LIMITS, compileWorkflow, mergeSampleWorkflow, newId, specFileName, workflowProblems,
   type WfAction, type WorkflowPlan, type WorkflowRequest,
 } from "@/lib/workflow-spec";
 
@@ -42,6 +42,12 @@ export function WorkflowBuilder(props: {
   const [saving, setSaving] = useState(false);
   const touched = useRef(new Set<string>());
   const set = <K extends keyof WorkflowRequest>(k: K, v: WorkflowRequest[K]) => { touched.current.add(k); setRequest({ ...r, [k]: v }); };
+  const [sampleNotice, setSampleNotice] = useState<string | null>(null);
+  const fillSample = () => {
+    const { next, filled, kept } = mergeSampleWorkflow(r, touched.current);
+    setRequest(next);
+    setSampleNotice(`Sample answers filled (${filled} groups). ${kept ? `Kept ${kept} of your own answers. ` : ""}Edit anything; nothing is generated or saved.`);
+  };
   const problems = workflowProblems(r);
   const overviewOk = r.name.trim().length > 0 && r.purpose.trim().length >= 10;
 
@@ -160,6 +166,14 @@ export function WorkflowBuilder(props: {
         <section className="mt-8" aria-labelledby="wf1">
           <h2 id="wf1" className="text-xl font-semibold">What should this workflow achieve?</h2>
           <p className="mt-1 text-sm text-muted-foreground">You will get a written specification to build from. ForgeAI does not run the automation.</p>
+          <div className="mt-5 flex flex-col gap-2 rounded-xl border border-border bg-background/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium">Not sure what to write? Use a sample workflow</p>
+              <p className="mt-1 text-xs text-muted-foreground">Fills every step that is still empty with a fictional repair-shop workflow. Your own answers are kept. It does not generate or save.</p>
+            </div>
+            <Button type="button" variant="outline" onClick={fillSample} className="shrink-0"><Wand2 aria-hidden /> Fill sample answers</Button>
+          </div>
+          {sampleNotice && <p className="mt-3 text-sm text-muted-foreground" role="status">{sampleNotice}</p>}
           <div className="mt-5"><ProfilePrefill onApply={(p) => { const { next, filled } = prefillWorkflow(r, p, touched.current); setRequest(next); return filled; }} /></div>
           <div className="mt-6 grid gap-5 md:grid-cols-2">
             <Field id="wf-name" label="Workflow name"><Input id="wf-name" maxLength={WF_LIMITS.name} value={r.name} onChange={(e) => set("name", e.target.value)} placeholder="New repair booking follow-up" /></Field>

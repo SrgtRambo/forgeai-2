@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Download, FileJson, LoaderCircle, Sparkles } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Circle, Download, FileJson, FileSpreadsheet, LoaderCircle, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { backend } from "@/lib/backend";
 import { saveProductProject, type ProductPlan } from "@/lib/api";
+import { mergeProductSample } from "@/lib/product-samples";
 import { downloadProduct, softwareAppHtml } from "@/lib/product-artifacts";
+import { ARCHETYPE_LABEL, buildSpec, detectArchetype, type Archetype } from "@/lib/workbook/workbook-spec";
+import { buildWorkbook } from "@/lib/workbook/workbook-build";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -88,6 +91,35 @@ export function ProductBuilder({
     [appPreviewUrl],
   );
 
+  const [sampleNotice, setSampleNotice] = useState<string | null>(null);
+  function fillSample() {
+    const { next, filled, kept } = mergeProductSample(kind, { name, description, audience, goals, constraints });
+    setName(next.name); setDescription(next.description); setAudience(next.audience); setGoals(next.goals); setConstraints(next.constraints);
+    setSampleNotice(`Sample answers filled (${filled} fields). ${kept ? `Kept ${kept} of your own answers. ` : ""}Edit anything; nothing is generated or saved.`);
+  }
+
+  const briefSig = JSON.stringify([name, description, audience, goals, constraints]);
+  const [productSig, setProductSig] = useState<string | null>(initialPlan ? JSON.stringify([initialPlan.request.name ?? "", initialPlan.request.description ?? "", initialPlan.request.audience ?? "", initialPlan.request.goals ?? "", initialPlan.request.constraints ?? ""]) : null);
+
+  async function requestDraft(): Promise<Product> {
+    const { data } = await backend.auth.getSession();
+    const token = data.session?.access_token;
+    if (!token) throw new Error("Please sign in again before generating.");
+    const response = await fetch("/api/ai/forge-product", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ kind, name, description, audience, goals, constraints }),
+    });
+    const body = (await response.json()) as { error?: string; product?: Product };
+    if (!response.ok || !body.product)
+      throw new Error(body.error || "The product could not be generated.");
+    setProduct(body.product);
+    setProductSig(briefSig);
+    setSaved(false);
+    setView("preview");
+    return body.product;
+  }
+
   async function generate() {
     if (name.trim().length < 2 || description.trim().length < 20) {
       toast.error("Add a name and describe what you need in at least 20 characters.");
@@ -95,19 +127,7 @@ export function ProductBuilder({
     }
     setBusy(true);
     try {
-      const { data } = await backend.auth.getSession();
-      const token = data.session?.access_token;
-      if (!token) throw new Error("Please sign in again before generating.");
-      const response = await fetch("/api/ai/forge-product", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ kind, name, description, audience, goals, constraints }),
-      });
-      const body = (await response.json()) as { error?: string; product?: Product };
-      if (!response.ok || !body.product)
-        throw new Error(body.error || "The product could not be generated.");
-      setProduct(body.product);
-      setSaved(false);
+      await requestDraft();
       setView(kind === "software" ? "app" : "preview");
       toast.success("Your product draft is ready.");
     } catch (error) {
@@ -116,6 +136,56 @@ export function ProductBuilder({
       setBusy(false);
     }
   }
+
+  // ---- Spreadsheet Builder: real, downloadable .xlsx
+  type BuildStep = "brief" | "draft" | "spec" | "write" | "done";
+  const [archetypeChoice, setArchetypeChoice] = useState<Archetype | "auto">("auto");
+  const [buildStep, setBuildStep] = useState<BuildStep | null>(null);
+  const [buildError, setBuildError] = useState<string | null>(null);
+  const [built, setBuilt] = useState<{ url: string; filename: string; size: number; sheets: string[]; type: Archetype; sig: string } | null>(null);
+  const detected = detectArchetype({ name, description, audience, goals, constraints }).archetype;
+  const building = buildStep !== null && buildStep !== "done";
+  const pause = (ms = 220) => new Promise((r) => setTimeout(r, ms));
+
+  async function build() {
+    setBuildError(null);
+    if (built) URL.revokeObjectURL(built.url);
+    setBuilt(null);
+    try {
+      setBuildStep("brief");
+      await pause();
+      const brief = { name, description, audience, goals, constraints };
+      const type = archetypeChoice === "auto" ? detected : archetypeChoice;
+      let draft: Product | null = product && productSig === briefSig ? product : null;
+      if (type === "custom" && !draft) {
+        const early = buildSpec(brief, null, "custom").problems.filter((p) => p.field !== "draft");
+        if (early.length) throw new Error(early.map((p) => p.message).join(" "));
+        setBuildStep("draft");
+        draft = await requestDraft();
+      }
+      setBuildStep("spec");
+      await pause();
+      const { spec, problems } = buildSpec(brief, draft, type);
+      if (!spec) throw new Error(problems.map((p) => p.message).join(" "));
+      setBuildStep("write");
+      await pause();
+      const { bytes, sheets } = await buildWorkbook(spec);
+      const blob = new Blob([bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      const slug = (name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").replace(/-workbook$/, "").slice(0, 48) || "forge-ai") + "-workbook.xlsx";
+      setBuilt({ url: URL.createObjectURL(blob), filename: slug, size: blob.size, sheets, type, sig: briefSig });
+      setBuildStep("done");
+      toast.success("Your workbook is ready to download.");
+    } catch (error) {
+      setBuildStep(null);
+      setBuildError(error instanceof Error ? error.message : "The workbook could not be built. Check the brief and try again.");
+    }
+  }
+  const BUILD_STEPS: [BuildStep, string][] = [
+    ["brief", "Reading your brief"],
+    ["draft", "Generating the draft structure"],
+    ["spec", "Validating the workbook specification"],
+    ["write", "Writing formulas, tables, charts and checks"],
+  ];
 
   const sections = product
     ? Object.entries(product).filter(([key]) => !["title", "summary"].includes(key))
@@ -165,6 +235,11 @@ export function ProductBuilder({
               The more specific the brief, the more useful the result.
             </p>
           </div>
+          <div className="flex flex-col gap-2 rounded-xl border border-border bg-background/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-muted-foreground">Not sure what to write? Fill every field that is still empty with a fictional {detail.title} brief. Your own answers are kept. It does not generate or save.</p>
+            <Button type="button" variant="outline" onClick={fillSample} className="shrink-0"><Wand2 className="size-4" aria-hidden /> Fill sample answers</Button>
+          </div>
+          {sampleNotice && <p className="text-sm text-muted-foreground" role="status">{sampleNotice}</p>}
           <div className="space-y-2">
             <Label htmlFor="product-name">Business or product name</Label>
             <Input
@@ -247,6 +322,66 @@ export function ProductBuilder({
             Generation uses the AI model configured for this Forge AI deployment. AI usage may be
             subject to your Foundable plan or provider limits.
           </p>
+          {kind === "spreadsheet" && (
+            <div className="space-y-3 rounded-xl border border-border bg-background/40 p-4" data-testid="build-panel">
+              <div>
+                <h4 className="font-semibold">Build the workbook</h4>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Turns this brief into a real, editable .xlsx with a guide, input sheets, tables, formulas,
+                  a dashboard and native charts. Recipe and job workbooks are built without AI credits;
+                  a custom tracker uses your generated draft.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Workbook type">
+                {(["auto", "recipe", "jobs", "custom"] as const).map((t) => (
+                  <Button key={t} type="button" size="sm" variant={archetypeChoice === t ? "secondary" : "outline"} aria-pressed={archetypeChoice === t} onClick={() => setArchetypeChoice(t)} disabled={building}>
+                    {t === "auto" ? "Auto-detect" : ARCHETYPE_LABEL[t]}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground" data-testid="build-detected">
+                {archetypeChoice === "auto" ? `Detected from your brief: ${ARCHETYPE_LABEL[detected]}.` : `Using: ${ARCHETYPE_LABEL[archetypeChoice]}.`}
+              </p>
+              <Button type="button" className="w-full" size="lg" variant="forge" onClick={() => void build()} disabled={building} data-testid="build-button">
+                {building ? (<><LoaderCircle className="size-4 animate-spin" /> Building workbook…</>) : (<><FileSpreadsheet className="size-4" /> Build workbook</>)}
+              </Button>
+              {buildStep && (
+                <ol className="space-y-1.5 text-sm" role="status" aria-live="polite" data-testid="build-progress">
+                  {BUILD_STEPS.filter(([id]) => id !== "draft" || (archetypeChoice === "auto" ? detected : archetypeChoice) === "custom").map(([id, label]) => {
+                    const order = ["brief", "draft", "spec", "write", "done"];
+                    const state = buildStep === "done" || order.indexOf(buildStep) > order.indexOf(id) ? "done" : buildStep === id ? "active" : "todo";
+                    return (
+                      <li key={id} className={`flex items-center gap-2 ${state === "todo" ? "text-muted-foreground" : ""}`}>
+                        {state === "done" ? <CheckCircle2 className="size-4 text-primary" aria-hidden /> : state === "active" ? <LoaderCircle className="size-4 animate-spin" aria-hidden /> : <Circle className="size-4" aria-hidden />}
+                        {label}
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+              {buildError && (
+                <div role="alert" className="flex gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm" data-testid="build-error">
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden />
+                  <div>
+                    <p className="font-medium">The workbook was not built</p>
+                    <p className="text-muted-foreground">{buildError}</p>
+                  </div>
+                </div>
+              )}
+              {built && (
+                <div className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm" data-testid="build-result">
+                  <p className="font-medium">
+                    Ready: {ARCHETYPE_LABEL[built.type]} · {built.sheets.length} sheets · {(built.size / 1024).toFixed(0)} KB
+                  </p>
+                  <p className="text-xs text-muted-foreground">Sheets: {built.sheets.join(", ")}. Sample data is labelled; replace it with your own, then edit freely in Excel or Google Sheets.</p>
+                  {built.sig !== briefSig && <p className="text-xs text-amber-600">You changed the brief after building. Build again to include the changes.</p>}
+                  <Button asChild variant="forge" size="sm">
+                    <a href={built.url} download={built.filename} data-testid="build-download"><Download className="size-4" /> Download {built.filename}</a>
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         <section className="min-h-[520px] rounded-2xl border border-border bg-card/70 p-5 sm:p-6">

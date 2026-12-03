@@ -21,7 +21,7 @@ import { isValidEmailAddress } from "@/lib/site-submissions";
 import { validateGa4MeasurementId, validateGoogleSiteVerification } from "@/lib/site-analytics";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import {
-  COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, findClarifications, requestToMessage, sampleWebsiteRequest, type Clarification, type WebsiteRequest,
+  COLOR_OPTIONS, FEATURE_OPTIONS, GOALS, PAGE_OPTIONS, PERSONALITIES, STYLE_OPTIONS, TEXT_LIMITS, emptyRequest, findClarifications, requestToMessage, mergeSampleWebsite, type Clarification, type WebsiteRequest,
   reconcile,
 } from "@/lib/website-request";
 
@@ -68,13 +68,6 @@ function Field({ id, label, hint, children }: { id: string; label: string; hint?
       {children}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
-  );
-}
-
-function hasWebsiteAnswers(request: WebsiteRequest): boolean {
-  const blank = emptyRequest();
-  return (Object.keys(blank) as (keyof WebsiteRequest)[]).some((key) =>
-    JSON.stringify(request[key]) !== JSON.stringify(blank[key]),
   );
 }
 
@@ -255,20 +248,9 @@ export function WebsiteBuilder(props: {
     setRequest(fixed ? fixed.request : next);
   };
   const fillTestAnswers = () => {
-    if ((hasWebsiteAnswers(r) || plan || savedId) &&
-      !window.confirm("Replace the current answers and draft in this session with fictional test answers? This does not generate, save, or delete a stored project.")) return;
-    setRequest(sampleWebsiteRequest());
-    setPlan(null);
-    setDirty(false);
-    setReport(null);
-    setErrorText(null);
-    setErrorDetails(null);
-    setStages([]);
-    setDismissedQuestions([]);
-    touched.current.clear();
-    if (savedId) props.onDetachSaved();
-    setSampleNotice("Test answers filled. Edit any answer; Demo mode remains off until you choose it.");
-    setStep(0);
+    const { next, filled, kept } = mergeSampleWebsite(r, touched.current);
+    setRequest(next);
+    setSampleNotice(`Sample answers filled (${filled} fields). ${kept ? `Kept ${kept} of your own answers. ` : ""}Edit any answer; nothing is generated or saved, and Demo mode stays as you set it.`);
   };
   // "Improve my existing website": read the owner's live site and show
   // what was found before anything is generated. Read-only — the fetch
@@ -1205,10 +1187,10 @@ export function WebsiteBuilder(props: {
           <p className="mt-1 text-sm text-muted-foreground">The draft is written only from what you give here. Nothing is made up.</p>
           <div className="mt-5 flex flex-col gap-2 rounded-xl border border-border bg-background/40 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="text-sm font-medium">Try the builder with a fictional business</p>
-              <p className="mt-1 text-xs text-muted-foreground">Fills every step locally. It does not generate, save, or turn on Demo mode.</p>
+              <p className="text-sm font-medium">Not sure what to write? Use a sample brief</p>
+              <p className="mt-1 text-xs text-muted-foreground">Fills every step that is still empty with a fictional business. Your own answers are kept. It does not generate or save.</p>
             </div>
-            <Button type="button" variant="outline" onClick={fillTestAnswers} className="shrink-0"><Wand2 aria-hidden /> Fill with test answers</Button>
+            <Button type="button" variant="outline" onClick={fillTestAnswers} className="shrink-0"><Wand2 aria-hidden /> Fill sample answers</Button>
           </div>
           {sampleNotice && <p className="mt-3 text-sm text-muted-foreground" role="status">{sampleNotice}</p>}
           <div className="mt-5 flex flex-col gap-2 rounded-xl border border-border bg-background/40 p-4">

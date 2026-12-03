@@ -219,3 +219,50 @@ function openQuestions(r: WorkflowRequest, steps: WfAction[], triggers: WfTrigge
 }
 
 export const specFileName = (name: string) => `${(name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "workflow").slice(0, 60)}-workflow-spec.md`;
+
+
+/** A coherent fictional brief covering every Workflow Automation step, including conditions, systems and failure handling. */
+export const sampleWorkflow = (): WorkflowRequest => ({
+  name: "New repair booking follow-up",
+  purpose: "Confirm every repair booking within minutes, reserve a mechanic slot and remind the customer the day before drop-off.",
+  owner: "Workshop manager",
+  context: "Spoke & Chain Cycles is a small fictional bicycle repair shop with three mechanics. Bookings arrive through the website form and need a confirmed slot before the bike is dropped off.",
+  triggers: [
+    { id: "t1", kind: "form", detail: "Repair booking form on the website is submitted" },
+    { id: "t2", kind: "email", detail: "Customer replies to the booking confirmation asking to change the time" },
+  ],
+  conditions: [
+    { id: "c1", when: "The bike is an e-bike", then: "Assign the e-bike certified mechanic", otherwise: "Assign the next free mechanic" },
+  ],
+  actions: [
+    { id: "a1", name: "Reserve mechanic slot", system: "Google Calendar", detail: "Create a calendar event on the workshop calendar for the requested drop-off time", dependsOn: [], onFailure: "retry", retries: 2 },
+    { id: "a2", name: "Send confirmation email", system: "Gmail", detail: "Email the customer their drop-off time and booking reference", dependsOn: ["a1"], onFailure: "retry", retries: 3 },
+    { id: "a3", name: "Log the booking", system: "Google Sheets", detail: "Add a row with customer, bike, issue and slot to the bookings sheet", dependsOn: ["a1"], onFailure: "skip", retries: 0 },
+    { id: "a4", name: "Send day-before reminder", system: "Gmail", detail: "Email a reminder the afternoon before drop-off", dependsOn: ["a2"], onFailure: "manual", retries: 0 },
+  ],
+  dependencies: [
+    { id: "d1", system: "Google Calendar", access: "Edit access to the Workshop calendar" },
+    { id: "d2", system: "Gmail", access: "Permission to send from bookings@spokechain.example" },
+    { id: "d3", system: "Google Sheets", access: "Edit access to the Bookings sheet" },
+  ],
+  alertWho: "Workshop manager, by text message",
+  fallback: "Front desk phones the customer and writes the booking in the paper diary.",
+  timeoutMinutes: 15,
+  idempotency: "Skip if a booking with the same reference already has a calendar slot.",
+});
+
+/** Fills only what is still empty; every answer the person typed or chose stays as it is. */
+export function mergeSampleWorkflow(r: WorkflowRequest, touched: ReadonlySet<string>): { next: WorkflowRequest; filled: number; kept: number } {
+  const s = sampleWorkflow();
+  const next: WorkflowRequest = { ...r };
+  let filled = 0, kept = 0;
+  for (const k of ["name", "purpose", "owner", "context", "alertWho", "fallback", "idempotency"] as const) {
+    if (r[k].trim()) kept++; else { next[k] = s[k]; filled++; }
+  }
+  if (r.triggers.some((x) => x.detail.trim())) kept++; else { next.triggers = s.triggers; filled++; }
+  if (r.conditions.some((x) => x.when.trim())) kept++; else { next.conditions = s.conditions; filled++; }
+  if (r.actions.some((x) => x.name.trim())) kept++; else { next.actions = s.actions; filled++; }
+  if (r.dependencies.some((x) => x.system.trim())) kept++; else { next.dependencies = s.dependencies; filled++; }
+  if (touched.has("timeoutMinutes")) kept++; else { next.timeoutMinutes = s.timeoutMinutes; filled++; }
+  return { next, filled, kept };
+}
