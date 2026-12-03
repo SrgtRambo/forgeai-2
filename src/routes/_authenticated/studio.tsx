@@ -5,7 +5,8 @@ import { CATEGORIES, CategoryDashboard } from "@/components/studio/category-dash
 import { Button } from "@/components/ui/button";
 import { WebsiteBuilder } from "@/components/studio/website-builder";
 import { WorkflowBuilder } from "@/components/studio/workflow-builder";
-import { getAnyProject } from "@/lib/api";
+import { ProductBuilder } from "@/components/studio/product-builder";
+import { getAnyProject, type ProductCategory, type ProductPlan } from "@/lib/api";
 import { emptyWorkflow, type WorkflowPlan, type WorkflowRequest } from "@/lib/workflow-spec";
 import type { SitePlan } from "@/lib/site-plan";
 import { emptyRequest, requestFromBrief, type WebsiteRequest } from "@/lib/website-request";
@@ -35,6 +36,7 @@ function StudioPage() {
   const [session, setSession] = useState(0);
   const [wfRequest, setWfRequest] = useState<WorkflowRequest>(emptyWorkflow);
   const [wfPlan, setWfPlan] = useState<WorkflowPlan | null>(null);
+  const [productPlan, setProductPlan] = useState<ProductPlan | null>(null);
 
   useEffect(() => {
     if (!projectId) return;
@@ -47,8 +49,31 @@ function StudioPage() {
           setWfRequest(p.plan.request); setWfPlan(p.plan); setSavedId(p.id); setCategory("workflow"); setBuilding(true); setSession((n) => n + 1);
           return;
         }
-        setRequest(p.plan.request ?? requestFromBrief(p.name, p.brief || p.plan.tagline || p.name));
-        setPlan(p.plan); setSavedId(p.id); setCategory("website"); setBuilding(true); setSession((n) => n + 1);
+        if (
+          p.category === "software" ||
+          p.category === "spreadsheet" ||
+          p.category === "social" ||
+          p.category === "dashboards"
+        ) {
+          setProductPlan(p.plan);
+          setSavedId(p.id);
+          setCategory(p.category);
+          setBuilding(true);
+          setSession((n) => n + 1);
+          return;
+        }
+        if (p.category === "website") {
+          setRequest(
+            p.plan.request ?? requestFromBrief(p.name, p.brief || p.plan.tagline || p.name),
+          );
+          setPlan(p.plan);
+          setSavedId(p.id);
+          setCategory("website");
+          setBuilding(true);
+          setSession((n) => n + 1);
+          return;
+        }
+        setLoadError("That project could not be opened.");
       })
       .catch((e: Error) => setLoadError(e.message))
       .finally(() => setLoading(false));
@@ -69,7 +94,14 @@ function StudioPage() {
   }, [building]);
 
   function newProject() {
-    setRequest(emptyRequest()); setPlan(null); setWfRequest(emptyWorkflow()); setWfPlan(null); setSavedId(null); setBuilding(false); setSession((n) => n + 1);
+    setRequest(emptyRequest());
+    setPlan(null);
+    setWfRequest(emptyWorkflow());
+    setWfPlan(null);
+    setProductPlan(null);
+    setSavedId(null);
+    setBuilding(false);
+    setSession((n) => n + 1);
     if (projectId) void navigate({ to: "/studio", search: {}, replace: true });
   }
 
@@ -84,13 +116,23 @@ function StudioPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Studio</p>
-          <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{building ? (category === "workflow" ? "Workflow Automation" : "Website Builder") : "What would you like to build today?"}</h1>
+          <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
+            {building
+              ? category === "workflow"
+                ? "Workflow Automation"
+                : category === "website"
+                  ? "Website Builder"
+                  : (CATEGORIES.find((c) => c.id === category)?.name ?? "Product Builder")
+              : "What would you like to build today?"}
+          </h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
             {building && category === "workflow"
               ? "Describe triggers, conditions, actions and failure handling, review them, then get a private, editable workflow specification. Nothing runs or connects to your apps."
-              : building
-              ? "Answer a short brief, review it, then preview and save a private draft. Nothing is published."
-              : "Pick a category to see what it makes. Website Builder walks you through a guided brief so the draft fits your business."}
+              : building && category === "website"
+                ? "Answer a short brief, review it, then preview and save a private draft. Nothing is published."
+                : building
+                  ? "Describe the outcome you need. Forge AI will generate a specialized product draft and an exportable starter artifact."
+                  : "Pick a category to see what it makes. Website Builder walks you through a guided brief so the draft fits your business."}
           </p>
         </div>
         {building && (
@@ -114,7 +156,7 @@ function StudioPage() {
             onSaved={(id) => { setSavedId(id); void navigate({ to: "/studio", search: { project: id }, replace: true }); }}
             onBack={() => setBuilding(false)}
           />
-        ) : (
+        ) : category === "website" ? (
           <WebsiteBuilder
             key={session}
             request={request} setRequest={setRequest}
@@ -123,6 +165,18 @@ function StudioPage() {
             onSaved={(id) => { setSavedId(id); void navigate({ to: "/studio", search: { project: id }, replace: true }); }}
             onBack={() => setBuilding(false)}
             onDetachSaved={detachSavedProject}
+          />
+        ) : (
+          <ProductBuilder
+            key={`${session}-${category}`}
+            kind={category as ProductCategory}
+            initialPlan={productPlan}
+            savedId={savedId}
+            onSaved={(id) => {
+              setSavedId(id);
+              void navigate({ to: "/studio", search: { project: id }, replace: true });
+            }}
+            onBack={() => setBuilding(false)}
           />
         )}
       </div>

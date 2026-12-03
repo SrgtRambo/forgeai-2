@@ -31,15 +31,50 @@ export async function listProjects(): Promise<ApiProject[]> {
 }
 
 // ── Every saved project, website drafts and workflow specifications alike ──
+export interface ProductPlan {
+  kind: "product";
+  productKind: "software" | "spreadsheet" | "social" | "dashboards";
+  request: {
+    name: string;
+    description: string;
+    audience: string;
+    goals: string;
+    constraints: string;
+  };
+  product: Record<string, unknown>;
+}
+export type ProductCategory = ProductPlan["productKind"];
 export type AnyProject =
   | (ApiProject & { category: "website" })
-  | (Omit<ApiProject, "plan"> & { category: "workflow"; plan: WorkflowPlan });
+  | (Omit<ApiProject, "plan"> & { category: "workflow"; plan: WorkflowPlan })
+  | (Omit<ApiProject, "plan"> & {
+      category: ProductCategory;
+      plan: ProductPlan;
+    });
 
 const ALL_COLS = `${COLS},category`;
 function asAny(row: Record<string, unknown>): AnyProject | null {
   if (row.category === "workflow") {
     const plan = cleanWorkflowPlan(row.plan);
     return plan ? ({ ...(row as unknown as ApiProject), category: "workflow", plan }) : null;
+  }
+  if (["software", "spreadsheet", "social", "dashboards"].includes(String(row.category))) {
+    const raw = row.plan as Record<string, unknown> | null;
+    if (
+      !raw ||
+      raw.kind !== "product" ||
+      raw.productKind !== row.category ||
+      !raw.request ||
+      typeof raw.request !== "object" ||
+      !raw.product ||
+      typeof raw.product !== "object"
+    )
+      return null;
+    return {
+      ...(row as unknown as ApiProject),
+      category: row.category as ProductCategory,
+      plan: raw as unknown as ProductPlan,
+    };
   }
   const plan = cleanPlan(row.plan);
   return plan ? { ...(row as unknown as ApiProject), category: "website", plan } : null;
@@ -57,6 +92,31 @@ export async function getAnyProject(id: string): Promise<AnyProject | null> {
   return data ? asAny(data as Record<string, unknown>) : null;
 }
 
+export async function saveProductProject(
+  id: string | null,
+  input: {
+    name: string;
+    brief: string;
+    category: ProductCategory;
+    plan: ProductPlan;
+  },
+): Promise<string> {
+  const payload = {
+    name: input.name,
+    brief: input.brief,
+    category: input.category,
+    plan: input.plan,
+    stage: "draft",
+    updated_at: new Date().toISOString(),
+  };
+  const q = id
+    ? backend.from("forge_projects").update(payload).eq("id", id).eq("category", input.category)
+    : backend.from("forge_projects").insert(payload);
+  const { data, error } = await q.select("id").single();
+  if (error) throw new Error(error.message);
+  return (data as { id: string }).id;
+}
+
 export async function saveWorkflow(id: string | null, input: { name: string; brief: string; plan: WorkflowPlan }): Promise<string> {
   const q = id
     ? backend.from("forge_projects").update({ ...input, updated_at: new Date().toISOString() }).eq("id", id).eq("category", "workflow")
@@ -64,6 +124,70 @@ export async function saveWorkflow(id: string | null, input: { name: string; bri
   const { data, error } = await q.select("id").single();
   if (error) throw new Error(error.message);
   return (data as { id: string }).id;
+}
+
+// ── Read-only, revocable project links ───────────────────────────────────
+// Links expire after 14 days by default and show a read-only preview only.
+// The share table needs supabase/migrations/20261202_forge_project_sharing.sql
+// applied before these calls work; without it they fail with a database error.
+export interface ProjectShare {
+  id: string;
+  project_id: string;
+  token: string;
+  created_at: string;
+  expires_at: string | null;
+  revoked_at: string | null;
+}
+
+function createShareToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function createProjectShare(projectId: string, expiresInDays = 14): Promise<string> {
+  if (!Number.isInteger(expiresInDays) || expiresInDays < 1 || expiresInDays > 90) {
+    throw new Error("Choose an expiry between 1 and 90 days.");
+  }
+  const { data: userData, error: userError } = await backend.auth.getUser();
+  if (userError || !userData.user) throw new Error("Please sign in again before sharing.");
+  const token = createShareToken();
+  const expiresAt = new Date(Date.now() + expiresInDays * 24 * 60 * 60 * 1000).toISOString();
+  const { error } = await backend.from("forge_project_shares").insert({
+    project_id: projectId,
+    owner_id: userData.user.id,
+    token,
+    expires_at: expiresAt,
+  });
+  if (error) throw new Error(error.message);
+  return `${window.location.origin}/share/${token}`;
+}
+
+export async function revokeProjectShares(projectId: string): Promise<void> {
+  const { error } = await backend
+    .from("forge_project_shares")
+    .update({ revoked_at: new Date().toISOString() })
+    .eq("project_id", projectId)
+    .is("revoked_at", null);
+  if (error) throw new Error(error.message);
+}
+
+export interface SharedProjectPayload {
+  id: string;
+  name: string;
+  brief: string;
+  category: string;
+  stage: string;
+  plan: Record<string, unknown>;
+  created_at: string;
+  shared_at: string;
+  expires_at: string | null;
+}
+
+export async function getSharedProject(token: string): Promise<SharedProjectPayload | null> {
+  const { data, error } = await backend.rpc("get_forge_shared_project", { p_token: token });
+  if (error) throw new Error(error.message);
+  return (data as SharedProjectPayload | null) ?? null;
 }
 
 // ── The signed-in person's private business profile: one row, theirs alone ──

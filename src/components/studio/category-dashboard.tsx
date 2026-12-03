@@ -7,18 +7,54 @@ import { Badge } from "@/components/ui/badge";
 export interface Category { id: string; name: string; icon: LucideIcon; text: string; examples: string[]; available: boolean }
 
 export const CATEGORIES: Category[] = [
-  { id: "website", name: "Website Builder", icon: Globe, available: true,
-    text: "Professional business websites, landing pages, portfolios and multi-page service sites.", examples: ["Service business site", "Portfolio", "Landing page"] },
-  { id: "software", name: "Custom Software & Applications", icon: Blocks, available: false,
-    text: "Business applications such as CRMs, inventory, scheduling and customer portals.", examples: ["CRM", "Job tracker", "Customer portal"] },
-  { id: "spreadsheet", name: "Spreadsheet Builder", icon: Sheet, available: false,
-    text: "Excel workbooks with formulas, dashboards, charts and data validation.", examples: ["Budget workbook", "Stock tracker", "Quote calculator"] },
-  { id: "social", name: "Social Media Studio", icon: Megaphone, available: false,
-    text: "Strategies, content calendars, captions and post concepts for your brand.", examples: ["30-day calendar", "Caption kit", "Content pillars"] },
-  { id: "workflow", name: "Workflow Automation", icon: Workflow, available: true,
-    text: "Workflow specifications with triggers, conditions, actions, dependencies and failure handling, as a Markdown document.", examples: ["Lead follow-up", "Order handling", "Onboarding"] },
-  { id: "dashboards", name: "Business Dashboards", icon: BarChart3, available: false,
-    text: "Reporting dashboards, KPI trackers and operational overviews.", examples: ["Sales KPIs", "Ops overview", "Marketing report"] },
+  {
+    id: "website",
+    name: "Website Builder",
+    icon: Globe,
+    available: true,
+    text: "Professional business websites, landing pages, portfolios and multi-page service sites.",
+    examples: ["Service business site", "Portfolio", "Landing page"],
+  },
+  {
+    id: "software",
+    name: "Custom Software & Applications",
+    icon: Blocks,
+    available: true,
+    text: "Purpose-built business apps, record systems, customer portals and internal tools.",
+    examples: ["CRM", "Job tracker", "Customer portal"],
+  },
+  {
+    id: "spreadsheet",
+    name: "Spreadsheet Builder",
+    icon: Sheet,
+    available: true,
+    text: "Multi-sheet Excel workbooks with formulas, sample data, validations and KPI summaries.",
+    examples: ["Budget workbook", "Stock tracker", "Quote calculator"],
+  },
+  {
+    id: "social",
+    name: "Social Media Studio",
+    icon: Megaphone,
+    available: true,
+    text: "Brand voice, profile copy, platform-specific posts and a practical content calendar.",
+    examples: ["30-day calendar", "Caption kit", "Content pillars"],
+  },
+  {
+    id: "workflow",
+    name: "Workflow Automation",
+    icon: Workflow,
+    available: true,
+    text: "Workflow specifications with triggers, conditions, actions, dependencies and failure handling, as a Markdown document.",
+    examples: ["Lead follow-up", "Order handling", "Onboarding"],
+  },
+  {
+    id: "dashboards",
+    name: "Work Management Systems",
+    icon: BarChart3,
+    available: true,
+    text: "Team workspaces for projects, task ownership, deadlines, statuses, handoffs and reporting.",
+    examples: ["Project board", "Team task tracker", "Operations workspace"],
+  },
 ];
 
 export function CategoryDashboard({ selected, onSelect, onStart }: { selected: string; onSelect: (id: string) => void; onStart: () => void }) {
@@ -65,7 +101,10 @@ export function CategoryDashboard({ selected, onSelect, onStart }: { selected: s
         {current?.available ? (
           <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{current.name}</span> selected. {current.id === "workflow"
             ? "Six guided steps, a review, then a Markdown specification you can edit, download and save. It describes the automation; it does not run it."
-            : "A guided brief in four short steps, then a draft you can preview at phone, tablet and desktop widths and save."}</p>
+              : current.id === "website"
+                ? "A guided brief in four short steps, then a draft you can preview at phone, tablet and desktop widths and save."
+                : "Complete a guided product brief, generate a structured draft and export a usable starter artifact."}
+          </p>
         ) : current ? (
           <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{current.name}</span> is not available yet, so nothing is generated for it. Website Builder and Workflow Automation are ready today.</p>
         ) : (

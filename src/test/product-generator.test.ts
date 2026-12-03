@@ -1,0 +1,282 @@
+import { describe, expect, it } from "vitest";
+import { validProduct } from "../lib/product-generator.server";
+
+// The product generator validates every AI draft before it reaches the
+// Studio. These fixtures pin the minimum shape per kind — and the social
+// calendar key the prompt actually asks for (`calendar`, not
+// `contentCalendar`; the source draft validated the wrong key, so every
+// social generation would have failed its own quality check).
+
+const software = {
+  title: "Job tracker",
+  summary: "Track jobs from quote to invoice.",
+  entities: [
+    { name: "Job", fields: [{ name: "Title", type: "text", required: true }] },
+    { name: "Customer", fields: [{ name: "Name", type: "text", required: true }] },
+  ],
+  screens: [
+    { name: "Jobs", purpose: "List jobs", components: ["Table"] },
+    { name: "Job detail", purpose: "One job", components: ["Form"] },
+    { name: "Customers", purpose: "List customers", components: ["Table"] },
+  ],
+  workflows: [
+    { name: "Quote job", steps: ["Enter details", "Send quote"] },
+    { name: "Start job", steps: ["Confirm", "Schedule"] },
+    { name: "Invoice job", steps: ["Mark done", "Send invoice"] },
+  ],
+  sampleRecords: [{ job: "Fix tap" }, { job: "Fit boiler" }],
+  acceptanceCriteria: [
+    "Create a job",
+    "Edit a job",
+    "Delete a job",
+    "Search jobs",
+    "Filter by status",
+  ],
+};
+
+const spreadsheet = {
+  title: "Budget workbook",
+  summary: "Monthly budget with a dashboard.",
+  sheets: [
+    {
+      name: "Read Me",
+      purpose: "How to use it",
+      columns: [{ header: "Step" }, { header: "Detail" }],
+      sampleRows: [{ Step: "Enter income" }],
+      formulas: [],
+    },
+    {
+      name: "Dashboard",
+      purpose: "KPIs",
+      columns: [{ header: "Metric" }, { header: "Value" }],
+      sampleRows: [{ Metric: "Total" }],
+      formulas: [{ cell: "B2", formula: "=SUM(Income!B2:B10)", explanation: "Total income" }],
+    },
+    {
+      name: "Income",
+      purpose: "Income rows",
+      columns: [{ header: "Source" }, { header: "Amount" }],
+      sampleRows: [{ Source: "Job 1", Amount: 100 }],
+      formulas: [
+        { cell: "B5", formula: "=SUM(B2:B4)", explanation: "Subtotal" },
+        { cell: "B6", formula: "=B5*0.2", explanation: "Tax" },
+      ],
+    },
+  ],
+  validations: [{ sheet: "Income", range: "A2:A50", rule: "list:Cash,Bank,Card" }],
+  dashboardMetrics: [
+    { label: "Total income", formula: "=SUM(Income!B2:B10)", meaning: "All income" },
+    { label: "Tax", formula: "=B6", meaning: "Tax due" },
+    { label: "Net", formula: "=B5-B6", meaning: "After tax" },
+  ],
+  instructions: [
+    "Open the Read Me sheet",
+    "Enter income rows",
+    "Check the dashboard",
+    "Review the formulas",
+    "Save a copy",
+  ],
+};
+
+const social = {
+  title: "Plumbing social kit",
+  summary: "Two weeks of posts for a plumbing business.",
+  audience: "Homeowners",
+  positioning: "Friendly local plumber",
+  voice: { tone: "Friendly", do: ["Be helpful"], avoid: ["Jargon"] },
+  contentPillars: [
+    { name: "Tips", purpose: "Helpful advice", example: "Stop a leak" },
+    { name: "Jobs", purpose: "Show work", example: "Before and after" },
+    { name: "Trust", purpose: "Reviews", example: "Customer quote" },
+  ],
+  profileCopy: {
+    instagram: { bio: "Local plumber", CTA: "Book a visit" },
+    facebook: { bio: "Local plumber", CTA: "Message us" },
+    linkedin: { bio: "Plumbing business", CTA: "Connect" },
+  },
+  posts: Array.from({ length: 8 }, (_, i) => ({
+    platform: "instagram",
+    format: "post",
+    objective: "Reach",
+    hook: `Tip ${i + 1}`,
+    caption: "Fix it fast",
+    visualBrief: "Photo of tools",
+    CTA: "Book",
+    hashtags: ["plumbing"],
+  })),
+  calendar: Array.from({ length: 14 }, (_, i) => ({
+    day: i + 1,
+    platform: "instagram",
+    pillar: "Tips",
+    format: "post",
+  })),
+};
+
+const dashboards = {
+  title: "Team workspace",
+  summary: "Projects, tasks and reporting for a small team.",
+  audience: "Office and field team",
+  workspaces: [{ name: "Operations", purpose: "Day-to-day work" }],
+  projectTypes: [
+    {
+      name: "Install",
+      lifecycleStages: ["Quoted", "Scheduled", "Done"],
+      requiredFields: ["Customer", "Due date"],
+    },
+    {
+      name: "Repair",
+      lifecycleStages: ["Reported", "Assigned", "Done"],
+      requiredFields: ["Customer", "Priority"],
+    },
+  ],
+  taskFields: [
+    { name: "Title", type: "text", purpose: "What to do", required: true },
+    { name: "Owner", type: "person", purpose: "Who does it", required: true },
+    { name: "Status", type: "status", purpose: "Where it is", required: true },
+    { name: "Due date", type: "date", purpose: "When it is due", required: true },
+    { name: "Priority", type: "choice", purpose: "How urgent", required: true },
+    { name: "Project", type: "link", purpose: "Which job", required: true },
+    { name: "Notes", type: "text", purpose: "Detail", required: false },
+    { name: "Blocked by", type: "link", purpose: "Blocker", required: false },
+  ],
+  statuses: [
+    { name: "Backlog", meaning: "Not started", allowedNext: ["In progress"] },
+    { name: "In progress", meaning: "Being done", allowedNext: ["Blocked", "Review"] },
+    { name: "Blocked", meaning: "Waiting", allowedNext: ["In progress"] },
+    { name: "Review", meaning: "Check it", allowedNext: ["Done", "In progress"] },
+    { name: "Done", meaning: "Finished", allowedNext: [] },
+  ],
+  roles: [
+    { name: "Owner", permissions: ["Manage everything"] },
+    { name: "Manager", permissions: ["Assign tasks", "View reports"] },
+    { name: "Technician", permissions: ["Update own tasks"] },
+  ],
+  views: [
+    { name: "Board", purpose: "By status", filters: ["Status"], visibleFields: ["Title", "Owner"] },
+    { name: "My tasks", purpose: "Mine", filters: ["Owner"], visibleFields: ["Title", "Due date"] },
+    {
+      name: "Overdue",
+      purpose: "Late work",
+      filters: ["Due date"],
+      visibleFields: ["Title", "Owner"],
+    },
+    {
+      name: "By project",
+      purpose: "Per job",
+      filters: ["Project"],
+      visibleFields: ["Title", "Status"],
+    },
+  ],
+  workflows: [
+    {
+      trigger: "Task created",
+      conditions: ["No owner"],
+      actions: ["Notify manager"],
+      humanApproval: false,
+    },
+    {
+      trigger: "Task blocked",
+      conditions: ["Blocked over 2 days"],
+      actions: ["Escalate"],
+      humanApproval: true,
+    },
+    {
+      trigger: "Task done",
+      conditions: ["Review passed"],
+      actions: ["Close project"],
+      humanApproval: false,
+    },
+  ],
+  reports: [
+    {
+      name: "Open tasks",
+      metric: "Count open",
+      calculation: "Count status != Done",
+      cadence: "Weekly",
+    },
+    { name: "Overdue", metric: "Count overdue", calculation: "Due date < today", cadence: "Daily" },
+    {
+      name: "Per person",
+      metric: "Tasks by owner",
+      calculation: "Group by owner",
+      cadence: "Weekly",
+    },
+    {
+      name: "Throughput",
+      metric: "Done per week",
+      calculation: "Count done by week",
+      cadence: "Weekly",
+    },
+  ],
+  dataModel: [
+    { name: "Tasks", fields: ["Title", "Owner", "Status"] },
+    { name: "Projects", fields: ["Name", "Type", "Stage"] },
+    { name: "People", fields: ["Name", "Role"] },
+  ],
+  sampleData: Array.from({ length: 8 }, (_, i) => ({
+    title: `Task ${i + 1}`,
+    owner: "Sam",
+    dueDate: "2026-12-10",
+    priority: "Medium",
+    status: "Backlog",
+    project: "Install",
+  })),
+};
+
+describe("validProduct", () => {
+  it("accepts a complete software blueprint", () => {
+    expect(validProduct("software", software)).toBe(true);
+  });
+
+  it("rejects software with fewer than two entities", () => {
+    expect(validProduct("software", { ...software, entities: software.entities.slice(0, 1) })).toBe(
+      false,
+    );
+  });
+
+  it("accepts a spreadsheet with three sheets and three formulas", () => {
+    expect(validProduct("spreadsheet", spreadsheet)).toBe(true);
+  });
+
+  it("rejects a spreadsheet with fewer than three formulas", () => {
+    const thin = {
+      ...spreadsheet,
+      sheets: spreadsheet.sheets.map((s) => ({ ...s, formulas: [] })),
+    };
+    expect(validProduct("spreadsheet", thin)).toBe(false);
+  });
+
+  it("accepts a social kit whose calendar uses the prompted `calendar` key", () => {
+    expect(validProduct("social", social)).toBe(true);
+  });
+
+  it("still accepts the older `contentCalendar` key so a good draft is never rejected", () => {
+    const { calendar, ...rest } = social;
+    expect(validProduct("social", { ...rest, contentCalendar: social.calendar })).toBe(true);
+  });
+
+  it("rejects a social kit with no calendar at all", () => {
+    const { calendar, ...rest } = social;
+    expect(validProduct("social", rest)).toBe(false);
+  });
+
+  it("rejects a social kit with fewer than eight posts", () => {
+    expect(validProduct("social", { ...social, posts: social.posts.slice(0, 7) })).toBe(false);
+  });
+
+  it("accepts a complete work-management workspace", () => {
+    expect(validProduct("dashboards", dashboards)).toBe(true);
+  });
+
+  it("rejects a workspace with fewer than five statuses", () => {
+    expect(
+      validProduct("dashboards", { ...dashboards, statuses: dashboards.statuses.slice(0, 4) }),
+    ).toBe(false);
+  });
+
+  it("rejects a workspace with fewer than eight sample records", () => {
+    expect(
+      validProduct("dashboards", { ...dashboards, sampleData: dashboards.sampleData.slice(0, 7) }),
+    ).toBe(false);
+  });
+});

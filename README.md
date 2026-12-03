@@ -89,3 +89,16 @@ Different models for different tasks:
 - **AI**: Multi-provider (OpenRouter/Groq/Kilo) with automatic fallback
 - **Images**: Unsplash → Pexels fallback, no hotlinking
 - **QA**: Playwright + axe-core render gate (Chromium supported via replit.nix)
+
+
+## Platform architecture and sharing
+
+Forge AI is the builder and lifecycle manager; generated deliverables are separate products. See [docs/PLATFORM_ARCHITECTURE.md](docs/PLATFORM_ARCHITECTURE.md) for the deployment, connector, and tenant-isolation boundaries.
+
+### Project share links
+
+Read-only project sharing requires applying `supabase/migrations/20261202_forge_project_sharing.sql` to the Foundable/Supabase database before using Share link from Projects. Links expire after 14 days by default and owners can revoke every active link for a project. The shared route exposes a read-only project summary; it does not grant editing, team membership, or access to customer-product runtime data.
+
+### Product generators and connectors
+
+The Studio also generates custom software blueprints, Excel workbooks, social media kits, and work management systems — see [docs/PRODUCT_GENERATORS.md](docs/PRODUCT_GENERATORS.md). The connector catalog ([src/lib/connectors/catalog.ts](src/lib/connectors/catalog.ts)) lists Google Workspace, Microsoft 365, Slack, and HubSpot as **planned** integrations only; none of them is connected or working yet, and no provider credentials are stored anywhere.

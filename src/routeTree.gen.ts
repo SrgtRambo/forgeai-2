@@ -29,6 +29,7 @@ import { Route as ApiMyConnectionsRouteImport } from './routes/api/my-connection
 import { Route as ShareTokenRouteImport } from './routes/share.$token'
 import { Route as AuthenticatedInboxProjectIdRouteImport } from './routes/_authenticated/inbox.$projectId'
 import { Route as ApiAiForgeAnalyzeSiteRouteImport } from './routes/api/ai/forge-analyze-site'
+import { Route as ApiAiForgeProductRouteImport } from './routes/api/ai/forge-product'
 import { Route as ApiAiForgeSiteEditRouteImport } from './routes/api/ai/forge-site-edit'
 import { Route as ApiAiForgeSitePlanRouteImport } from './routes/api/ai/forge-site-plan'
 import { Route as ApiSiteAnalyticsRouteImport } from './routes/api/site/analytics'
@@ -146,6 +147,11 @@ const ApiAiForgeAnalyzeSiteRoute = ApiAiForgeAnalyzeSiteRouteImport.update({
   path: '/api/ai/forge-analyze-site',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAiForgeProductRoute = ApiAiForgeProductRouteImport.update({
+  id: '/api/ai/forge-product',
+  path: '/api/ai/forge-product',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiAiForgeSiteEditRoute = ApiAiForgeSiteEditRouteImport.update({
   id: '/api/ai/forge-site-edit',
   path: '/api/ai/forge-site-edit',
@@ -250,6 +256,7 @@ export interface FileRoutesByFullPath {
   '/share/$token': typeof ShareTokenRoute
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-analyze-site': typeof ApiAiForgeAnalyzeSiteRoute
+  '/api/ai/forge-product': typeof ApiAiForgeProductRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
   '/api/site/analytics': typeof ApiSiteAnalyticsRoute
@@ -287,6 +294,7 @@ export interface FileRoutesByTo {
   '/share/$token': typeof ShareTokenRoute
   '/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-analyze-site': typeof ApiAiForgeAnalyzeSiteRoute
+  '/api/ai/forge-product': typeof ApiAiForgeProductRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
   '/api/site/analytics': typeof ApiSiteAnalyticsRoute
@@ -326,6 +334,7 @@ export interface FileRoutesById {
   '/share/$token': typeof ShareTokenRoute
   '/_authenticated/inbox/$projectId': typeof AuthenticatedInboxProjectIdRoute
   '/api/ai/forge-analyze-site': typeof ApiAiForgeAnalyzeSiteRoute
+  '/api/ai/forge-product': typeof ApiAiForgeProductRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
   '/api/site/analytics': typeof ApiSiteAnalyticsRoute
@@ -365,6 +374,7 @@ export interface FileRouteTypes {
     | '/share/$token'
     | '/inbox/$projectId'
     | '/api/ai/forge-analyze-site'
+    | '/api/ai/forge-product'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
     | '/api/site/analytics'
@@ -402,6 +412,7 @@ export interface FileRouteTypes {
     | '/share/$token'
     | '/inbox/$projectId'
     | '/api/ai/forge-analyze-site'
+    | '/api/ai/forge-product'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
     | '/api/site/analytics'
@@ -440,6 +451,7 @@ export interface FileRouteTypes {
     | '/share/$token'
     | '/_authenticated/inbox/$projectId'
     | '/api/ai/forge-analyze-site'
+    | '/api/ai/forge-product'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
     | '/api/site/analytics'
@@ -469,6 +481,7 @@ export interface RootRouteChildren {
   ApiMyConnectionsRoute: typeof ApiMyConnectionsRoute
   ShareTokenRoute: typeof ShareTokenRoute
   ApiAiForgeAnalyzeSiteRoute: typeof ApiAiForgeAnalyzeSiteRoute
+  ApiAiForgeProductRoute: typeof ApiAiForgeProductRoute
   ApiAiForgeSiteEditRoute: typeof ApiAiForgeSiteEditRoute
   ApiAiForgeSitePlanRoute: typeof ApiAiForgeSitePlanRoute
   ApiSiteAnalyticsRoute: typeof ApiSiteAnalyticsRoute
@@ -624,6 +637,13 @@ declare module '@tanstack/react-router' {
       path: '/api/ai/forge-analyze-site'
       fullPath: '/api/ai/forge-analyze-site'
       preLoaderRoute: typeof ApiAiForgeAnalyzeSiteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/ai/forge-product': {
+      id: '/api/ai/forge-product'
+      path: '/api/ai/forge-product'
+      fullPath: '/api/ai/forge-product'
+      preLoaderRoute: typeof ApiAiForgeProductRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/ai/forge-site-edit': {
@@ -807,6 +827,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMyConnectionsRoute: ApiMyConnectionsRoute,
   ShareTokenRoute: ShareTokenRoute,
   ApiAiForgeAnalyzeSiteRoute: ApiAiForgeAnalyzeSiteRoute,
+  ApiAiForgeProductRoute: ApiAiForgeProductRoute,
   ApiAiForgeSiteEditRoute: ApiAiForgeSiteEditRoute,
   ApiAiForgeSitePlanRoute: ApiAiForgeSitePlanRoute,
   ApiSiteAnalyticsRoute: ApiSiteAnalyticsRoute,
