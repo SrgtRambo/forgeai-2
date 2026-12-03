@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, CheckCircle2, Circle, Download, FileJson, FileSpreadsheet, LoaderCircle, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { backend } from "@/lib/backend";
@@ -7,6 +7,7 @@ import { mergeProductSample } from "@/lib/product-samples";
 import { downloadProduct } from "@/lib/product-artifacts";
 import { ARCHETYPE_LABEL, buildSpec, detectArchetype, type Archetype } from "@/lib/workbook/workbook-spec";
 import { buildWorkbook } from "@/lib/workbook/workbook-build";
+import { readable } from "@/lib/readable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -125,15 +126,28 @@ export function ProductBuilder({
   const [archetypeChoice, setArchetypeChoice] = useState<Archetype | "auto">("auto");
   const [buildStep, setBuildStep] = useState<BuildStep | null>(null);
   const [buildError, setBuildError] = useState<string | null>(null);
-  const [built, setBuilt] = useState<{ url: string; filename: string; size: number; sheets: string[]; type: Archetype; sig: string } | null>(null);
+  const [built, setBuilt] = useState<{ url: string; filename: string; size: number; sheets: string[]; type: Archetype; sig: string; mode: Archetype | "auto" } | null>(null);
   const detected = detectArchetype({ name, description, audience, goals, constraints }).archetype;
   const building = buildStep !== null && buildStep !== "done";
   const pause = (ms = 220) => new Promise((r) => setTimeout(r, ms));
+
+  // A download always belongs to the brief and type it was built from: change either and it is withdrawn.
+  const current = useRef({ sig: briefSig, mode: archetypeChoice });
+  current.current = { sig: briefSig, mode: archetypeChoice };
+  useEffect(() => {
+    if (built && (built.sig !== briefSig || built.mode !== archetypeChoice)) {
+      URL.revokeObjectURL(built.url);
+      setBuilt(null);
+      setBuildStep(null);
+    }
+  }, [briefSig, archetypeChoice, built]);
 
   async function build() {
     setBuildError(null);
     if (built) URL.revokeObjectURL(built.url);
     setBuilt(null);
+    const startSig = briefSig;
+    const startMode = archetypeChoice;
     try {
       setBuildStep("brief");
       await pause();
@@ -152,10 +166,12 @@ export function ProductBuilder({
       if (!spec) throw new Error(problems.map((p) => p.message).join(" "));
       setBuildStep("write");
       await pause();
+      if (spec.archetype !== type) throw new Error(`The workbook type changed while building (${ARCHETYPE_LABEL[spec.archetype]} instead of ${ARCHETYPE_LABEL[type]}). Nothing was offered for download.`);
       const { bytes, sheets } = await buildWorkbook(spec);
+      if (current.current.sig !== startSig || current.current.mode !== startMode) throw new Error("You changed the brief or the workbook type while it was building. Build again to use the changes.");
       const blob = new Blob([bytes as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       const slug = (name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").replace(/-workbook$/, "").slice(0, 48) || "forge-ai") + "-workbook.xlsx";
-      setBuilt({ url: URL.createObjectURL(blob), filename: slug, size: blob.size, sheets, type, sig: briefSig });
+      setBuilt({ url: URL.createObjectURL(blob), filename: slug, size: blob.size, sheets, type, sig: startSig, mode: startMode });
       setBuildStep("done");
       toast.success("Your workbook is ready to download.");
     } catch (error) {
@@ -310,8 +326,8 @@ export function ProductBuilder({
               <div>
                 <h4 className="font-semibold">Build the workbook</h4>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Turns this brief into a real, editable .xlsx with a guide, input sheets, tables, formulas,
-                  a dashboard and native charts. Recipe and job workbooks are built without AI credits;
+                  Turns this brief into a real, editable .xlsx: a Start Here tab, input tabs with two example
+                  rows each, formulas, a dashboard and native charts. Recipe and job workbooks are built without AI credits;
                   a custom tracker uses your generated draft.
                 </p>
               </div>
@@ -356,8 +372,7 @@ export function ProductBuilder({
                   <p className="font-medium">
                     Ready: {ARCHETYPE_LABEL[built.type]} · {built.sheets.length} sheets · {(built.size / 1024).toFixed(0)} KB
                   </p>
-                  <p className="text-xs text-muted-foreground">Sheets: {built.sheets.join(", ")}. Sample data is labelled; replace it with your own, then edit freely in Excel or Google Sheets.</p>
-                  {built.sig !== briefSig && <p className="text-xs text-amber-600">You changed the brief after building. Build again to include the changes.</p>}
+                  <p className="text-xs text-muted-foreground">Tabs: {built.sheets.join(", ")}. It opens on Start Here. Each input tab has two orange EXAMPLE rows to type over. In Google Sheets use File, Import, Upload.</p>
                   <Button asChild variant="forge" size="sm">
                     <a href={built.url} download={built.filename} data-testid="build-download"><Download className="size-4" /> Download {built.filename}</a>
                   </Button>
@@ -453,29 +468,28 @@ export function ProductBuilder({
                                         `Item ${i + 1}`,
                                     )}
                                   </strong>
-                                  <p className="mt-1 whitespace-pre-wrap text-muted-foreground">
+                                  <dl className="mt-1 space-y-1 text-muted-foreground">
                                     {Object.entries(item as Record<string, unknown>)
                                       .filter(
                                         ([k]) => !["name", "label", "day", "platform"].includes(k),
                                       )
-                                      .map(
-                                        ([k, v]) =>
-                                          `${k}: ${Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v ?? "")}`,
-                                      )
-                                      .join(" · ")}
-                                  </p>
+                                      .map(([k, v]) => (
+                                        <div key={k}>
+                                          <dt className="inline font-medium text-foreground/80 capitalize">{k.replace(/([A-Z])/g, " $1")}: </dt>
+                                          <dd className="inline whitespace-pre-wrap">{readable(v)}</dd>
+                                        </div>
+                                      ))}
+                                  </dl>
                                 </>
                               ) : (
-                                String(item)
+                                readable(item)
                               )}
                             </li>
                           ))}
                         </ul>
                       ) : (
                         <pre className="whitespace-pre-wrap text-sm text-muted-foreground">
-                          {typeof value === "object"
-                            ? JSON.stringify(value, null, 2)
-                            : String(value ?? "")}
+                          {readable(value)}
                         </pre>
                       )}
                     </article>
