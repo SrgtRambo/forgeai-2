@@ -23,8 +23,9 @@ import { TRIGGER_KINDS } from "@/lib/workflow-spec";
 
 // Workflow panel (Studio home): the owner's RUNNABLE workflows —
 // created here from real connector actions only, run by hand, with a
-// run log. This is not the workflow-specification builder (that
-// document describes an automation; it does not run it).
+// run log. The Workflow Automation builder now saves runnable
+// workflows too (same API, same run log); this panel lists every
+// runnable workflow whatever made it.
 //
 // The panel renders the API's own `runnable` + `runnableReason` for
 // every workflow and never guesses whether a trigger can fire:
@@ -48,9 +49,64 @@ const ACTION_LABELS: Record<RunnableWorkflowActionId, string> = {
   post_slack: "Post to Slack",
 };
 
-const ACTION_IDS: RunnableWorkflowActionId[] = ["send_email", "create_calendar_event", "post_slack"];
+const ACTION_IDS: RunnableWorkflowActionId[] = [
+  "send_email",
+  "create_calendar_event",
+  "post_slack",
+];
 
-const TRIGGER_LABELS: Record<string, string> = Object.fromEntries(TRIGGER_KINDS.map((t) => [t.id, t.label]));
+const TRIGGER_LABELS: Record<string, string> = Object.fromEntries(
+  TRIGGER_KINDS.map((t) => [t.id, t.label]),
+);
+
+/** The run log list, shared with the workflow builder's result view:
+ *  one row per run (status, needs-a-person badge, date, payload,
+ *  note, per-step outcome). Actions come from the workflow the runs
+ *  belong to, so steps are labelled with the real action names. */
+export function WorkflowRunList({
+  runs,
+  actions,
+}: {
+  runs: WorkflowRun[];
+  actions: RunnableWorkflowAction[];
+}) {
+  return (
+    <ul className="flex flex-col gap-2">
+      {runs.map((run) => (
+        <li key={run.id} className="rounded-lg bg-muted px-3 py-2 text-sm">
+          <p className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">{run.status}</span>
+            {run.needsAttention && (
+              <Badge className="bg-destructive/15 text-destructive hover:bg-destructive/15">
+                Needs a person
+              </Badge>
+            )}
+            <span>
+              {new Date(run.startedAt).toLocaleString()}
+              {run.payloadSummary ? ` · ${run.payloadSummary}` : ""}
+            </span>
+          </p>
+          {run.note && <p className="mt-1 text-muted-foreground">{run.note}</p>}
+          <ul className="mt-1 flex flex-col gap-0.5">
+            {(run.steps ?? []).map((step, i) => {
+              const action = actions.find((a) => a.id === step.actionId);
+              const label = action ? (ACTION_LABELS[action.type] ?? action.type) : step.actionId;
+              const ok = step.status === "succeeded";
+              return (
+                <li key={i} className={ok ? "text-muted-foreground" : "text-destructive"}>
+                  {step.status === "succeeded" ? "✓" : step.status === "skipped" ? "–" : "✗"}{" "}
+                  {label}
+                  {step.status === "skipped" ? " (skipped)" : ""}
+                  {!ok && step.status !== "skipped" && step.error ? ` — ${step.error}` : ""}
+                </li>
+              );
+            })}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 const CONDITION_OPS = ["equals", "contains", "greater_than", "less_than", "exists"] as const;
 
@@ -74,7 +130,11 @@ const newDraftAction = (type: RunnableWorkflowActionId = "send_email"): DraftAct
 });
 
 function appActionId(type: RunnableWorkflowActionId): "send-email" | "book-visit" | "post-slack" {
-  return type === "send_email" ? "send-email" : type === "create_calendar_event" ? "book-visit" : "post-slack";
+  return type === "send_email"
+    ? "send-email"
+    : type === "create_calendar_event"
+      ? "book-visit"
+      : "post-slack";
 }
 
 /** Form field name → runner config key (the dispatcher takes
@@ -90,7 +150,11 @@ export function WorkflowPanel() {
   const [runsLoading, setRunsLoading] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [webhookOnce, setWebhookOnce] = useState<{ name: string; token: string; url: string } | null>(null);
+  const [webhookOnce, setWebhookOnce] = useState<{
+    name: string;
+    token: string;
+    url: string;
+  } | null>(null);
 
   const [name, setName] = useState("");
   const [trigger, setTrigger] = useState("manual");
@@ -221,11 +285,15 @@ export function WorkflowPanel() {
   }
 
   function setDraftField(key: string, field: string, value: string) {
-    setDraftActions((prev) => prev.map((d) => (d.key === key ? { ...d, fields: { ...d.fields, [field]: value } } : d)));
+    setDraftActions((prev) =>
+      prev.map((d) => (d.key === key ? { ...d, fields: { ...d.fields, [field]: value } } : d)),
+    );
   }
 
   function setDraftType(key: string, type: RunnableWorkflowActionId) {
-    setDraftActions((prev) => prev.map((d) => (d.key === key ? { key: d.key, type, fields: {} } : d)));
+    setDraftActions((prev) =>
+      prev.map((d) => (d.key === key ? { key: d.key, type, fields: {} } : d)),
+    );
   }
 
   const selectClass =
@@ -234,7 +302,9 @@ export function WorkflowPanel() {
   if (loading) {
     return (
       <div data-testid="workflow-panel" className="rounded-2xl border border-border bg-card/70 p-5">
-        <p className="text-sm text-muted-foreground" role="status">Loading workflows…</p>
+        <p className="text-sm text-muted-foreground" role="status">
+          Loading workflows…
+        </p>
       </div>
     );
   }
@@ -243,9 +313,9 @@ export function WorkflowPanel() {
     <div data-testid="workflow-panel" className="rounded-2xl border border-border bg-card/70 p-5">
       <h3 className="text-base font-semibold">Runnable workflows</h3>
       <p className="mt-1 text-sm text-muted-foreground">
-        Workflows that really run, built from actions your connected apps can perform. Form, manual and webhook
-        triggers run today; schedule needs CRON_SECRET in Foundable Secrets plus an external cron caller, and email
-        and record triggers are not live yet.
+        Workflows that really run, built from actions your connected apps can perform. Form, manual
+        and webhook triggers run today; schedule needs CRON_SECRET in Foundable Secrets plus an
+        external cron caller, and email and record triggers are not live yet.
       </p>
       {notice && (
         <p className="mt-3 text-sm text-destructive" role="alert">
@@ -253,11 +323,25 @@ export function WorkflowPanel() {
         </p>
       )}
       {webhookOnce && (
-        <div data-testid="webhook-once" className="mt-3 rounded-lg border border-border bg-background/60 p-3 text-sm" role="alert">
-          <p className="font-semibold">Webhook for “{webhookOnce.name}” — save this token now, it is shown once.</p>
+        <div
+          data-testid="webhook-once"
+          className="mt-3 rounded-lg border border-border bg-background/60 p-3 text-sm"
+          role="alert"
+        >
+          <p className="font-semibold">
+            Webhook for “{webhookOnce.name}” — save this token now, it is shown once.
+          </p>
           <p className="mt-1 break-all">URL: {webhookOnce.url}</p>
-          <p className="mt-1 break-all">Token (send as the x-workflow-token header): {webhookOnce.token}</p>
-          <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => setWebhookOnce(null)}>
+          <p className="mt-1 break-all">
+            Token (send as the x-workflow-token header): {webhookOnce.token}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            onClick={() => setWebhookOnce(null)}
+          >
             I saved it
           </Button>
         </div>
@@ -265,8 +349,9 @@ export function WorkflowPanel() {
 
       {!available ? (
         <p className="mt-4 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
-          Runnable workflows are not live yet — the workflow service is still being built. You can still build a
-          workflow specification from the Workflow Automation builder; it describes the automation but does not run it.
+          Runnable workflows are not live yet — the workflow service is still being built. You can
+          still build a workflow specification from the Workflow Automation builder; it describes
+          the automation but does not run it.
         </p>
       ) : (
         <>
@@ -286,11 +371,21 @@ export function WorkflowPanel() {
               >
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="wf-name">Name</Label>
-                  <Input id="wf-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Reply to new enquiries" />
+                  <Input
+                    id="wf-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Reply to new enquiries"
+                  />
                 </div>
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="wf-trigger">Trigger</Label>
-                  <select id="wf-trigger" className={selectClass} value={trigger} onChange={(e) => setTrigger(e.target.value)}>
+                  <select
+                    id="wf-trigger"
+                    className={selectClass}
+                    value={trigger}
+                    onChange={(e) => setTrigger(e.target.value)}
+                  >
                     {TRIGGER_KINDS.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.label}
@@ -299,19 +394,21 @@ export function WorkflowPanel() {
                   </select>
                   {trigger === "email" && (
                     <p className="text-xs text-muted-foreground">
-                      Trigger not live yet: no Gmail watch event reaches this app — email triggers cannot fire.
+                      Trigger not live yet: no Gmail watch event reaches this app — email triggers
+                      cannot fire.
                     </p>
                   )}
                   {trigger === "record" && (
                     <p className="text-xs text-muted-foreground">
-                      Trigger not live yet: no record-change events exist in this app to start a run.
+                      Trigger not live yet: no record-change events exist in this app to start a
+                      run.
                     </p>
                   )}
                   {trigger === "schedule" && (
                     <p className="text-xs text-muted-foreground">
-                      Schedule runs only once CRON_SECRET is set in Foundable Secrets and an external caller
-                      (cron-job.org / GitHub Actions) hits POST /api/workflows/cron with it. There is no native
-                      Workers cron trigger in this repo.
+                      Schedule runs only once CRON_SECRET is set in Foundable Secrets and an
+                      external caller (cron-job.org / GitHub Actions) hits POST /api/workflows/cron
+                      with it. There is no native Workers cron trigger in this repo.
                     </p>
                   )}
                   {trigger === "webhook" && (
@@ -356,7 +453,9 @@ export function WorkflowPanel() {
                     id="wf-condition-op"
                     className={selectClass}
                     value={conditionOp}
-                    onChange={(e) => setConditionOp(e.target.value as (typeof CONDITION_OPS)[number])}
+                    onChange={(e) =>
+                      setConditionOp(e.target.value as (typeof CONDITION_OPS)[number])
+                    }
                   >
                     {CONDITION_OPS.map((op) => (
                       <option key={op} value={op}>
@@ -376,11 +475,16 @@ export function WorkflowPanel() {
                 </div>
 
                 <div className="flex flex-col gap-3">
-                  <p className="text-sm font-semibold">Actions — only actions a connected app can really perform</p>
+                  <p className="text-sm font-semibold">
+                    Actions — only actions a connected app can really perform
+                  </p>
                   {draftActions.map((draft, i) => {
                     const def = APP_ACTIONS.find((a) => a.id === appActionId(draft.type));
                     return (
-                      <div key={draft.key} className="flex flex-col gap-2 rounded-lg border border-border p-3">
+                      <div
+                        key={draft.key}
+                        className="flex flex-col gap-2 rounded-lg border border-border p-3"
+                      >
                         <div className="flex items-center justify-between gap-2">
                           <Label htmlFor={`wf-action-${draft.key}`}>Step {i + 1}</Label>
                           {draftActions.length > 1 && (
@@ -388,7 +492,9 @@ export function WorkflowPanel() {
                               type="button"
                               variant="outline"
                               size="sm"
-                              onClick={() => setDraftActions((prev) => prev.filter((d) => d.key !== draft.key))}
+                              onClick={() =>
+                                setDraftActions((prev) => prev.filter((d) => d.key !== draft.key))
+                              }
                             >
                               Remove
                             </Button>
@@ -398,7 +504,9 @@ export function WorkflowPanel() {
                           id={`wf-action-${draft.key}`}
                           className={selectClass}
                           value={draft.type}
-                          onChange={(e) => setDraftType(draft.key, e.target.value as RunnableWorkflowActionId)}
+                          onChange={(e) =>
+                            setDraftType(draft.key, e.target.value as RunnableWorkflowActionId)
+                          }
                         >
                           {ACTION_IDS.map((id) => (
                             <option key={id} value={id}>
@@ -416,7 +524,9 @@ export function WorkflowPanel() {
                               <Textarea
                                 id={`wf-field-${draft.key}-${field.name}`}
                                 value={draft.fields[field.name] ?? ""}
-                                onChange={(e) => setDraftField(draft.key, field.name, e.target.value)}
+                                onChange={(e) =>
+                                  setDraftField(draft.key, field.name, e.target.value)
+                                }
                                 placeholder={field.hint ?? ""}
                               />
                             ) : (
@@ -424,7 +534,9 @@ export function WorkflowPanel() {
                                 id={`wf-field-${draft.key}-${field.name}`}
                                 type={field.type === "email" ? "email" : "text"}
                                 value={draft.fields[field.name] ?? ""}
-                                onChange={(e) => setDraftField(draft.key, field.name, e.target.value)}
+                                onChange={(e) =>
+                                  setDraftField(draft.key, field.name, e.target.value)
+                                }
                                 placeholder={field.hint ?? ""}
                               />
                             )}
@@ -449,7 +561,12 @@ export function WorkflowPanel() {
                   <Button type="submit" variant="forge" size="sm" disabled={busy === "create"}>
                     {busy === "create" ? "Creating…" : "Create workflow"}
                   </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setShowForm(false)}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowForm(false)}
+                  >
                     Cancel
                   </Button>
                 </div>
@@ -458,20 +575,27 @@ export function WorkflowPanel() {
           </div>
 
           {workflows.length === 0 ? (
-            <p className="mt-4 text-sm text-muted-foreground">No runnable workflows yet. Create one above.</p>
+            <p className="mt-4 text-sm text-muted-foreground">
+              No runnable workflows yet. Create one above.
+            </p>
           ) : (
             <ul className="mt-4 flex flex-col gap-4">
               {workflows.map((w) => {
                 const runs = runsById[w.id] ?? [];
                 const open = runsOpen[w.id] ?? false;
                 return (
-                  <li key={w.id} data-testid={`workflow-row-${w.id}`} className="flex flex-col gap-2 border-t border-border pt-4 first:border-t-0 first:pt-0">
+                  <li
+                    key={w.id}
+                    data-testid={`workflow-row-${w.id}`}
+                    className="flex flex-col gap-2 border-t border-border pt-4 first:border-t-0 first:pt-0"
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <p className="text-sm font-semibold">{w.name}</p>
                         <p className="mt-0.5 text-sm text-muted-foreground">
                           Trigger: {TRIGGER_LABELS[w.trigger.kind] ?? w.trigger.kind}
-                          {w.trigger.kind === "schedule" && typeof w.trigger.config.intervalMinutes === "number"
+                          {w.trigger.kind === "schedule" &&
+                          typeof w.trigger.config.intervalMinutes === "number"
                             ? ` · every ${w.trigger.config.intervalMinutes} min`
                             : ""}
                           {w.conditions.length > 0
@@ -484,10 +608,18 @@ export function WorkflowPanel() {
                         {w.runnable ? (
                           <p className="mt-1 text-sm text-muted-foreground">{w.runnableReason}</p>
                         ) : (
-                          <p className="mt-1 text-sm text-muted-foreground">{notLiveText(w.runnableReason)}</p>
+                          <p className="mt-1 text-sm text-muted-foreground">
+                            {notLiveText(w.runnableReason)}
+                          </p>
                         )}
                       </div>
-                      <Badge className={w.enabled ? "bg-success/15 text-success hover:bg-success/15" : "bg-muted text-muted-foreground hover:bg-muted"}>
+                      <Badge
+                        className={
+                          w.enabled
+                            ? "bg-success/15 text-success hover:bg-success/15"
+                            : "bg-muted text-muted-foreground hover:bg-muted"
+                        }
+                      >
                         {w.enabled ? "On" : "Off"}
                       </Badge>
                     </div>
@@ -542,43 +674,13 @@ export function WorkflowPanel() {
                     {open && (
                       <div data-testid={`workflow-runs-${w.id}`}>
                         {runsLoading === w.id ? (
-                          <p className="text-sm text-muted-foreground" role="status">Loading runs…</p>
+                          <p className="text-sm text-muted-foreground" role="status">
+                            Loading runs…
+                          </p>
                         ) : runs.length === 0 ? (
                           <p className="text-sm text-muted-foreground">No runs yet.</p>
                         ) : (
-                          <ul className="flex flex-col gap-2">
-                            {runs.map((run) => (
-                              <li key={run.id} className="rounded-lg bg-muted px-3 py-2 text-sm">
-                                <p className="flex flex-wrap items-center gap-2">
-                                  <span className="font-semibold">{run.status}</span>
-                                  {run.needsAttention && (
-                                    <Badge className="bg-destructive/15 text-destructive hover:bg-destructive/15">
-                                      Needs a person
-                                    </Badge>
-                                  )}
-                                  <span>
-                                    {new Date(run.startedAt).toLocaleString()}
-                                    {run.payloadSummary ? ` · ${run.payloadSummary}` : ""}
-                                  </span>
-                                </p>
-                                {run.note && <p className="mt-1 text-muted-foreground">{run.note}</p>}
-                                <ul className="mt-1 flex flex-col gap-0.5">
-                                  {(run.steps ?? []).map((step, i) => {
-                                    const action = w.actions.find((a) => a.id === step.actionId);
-                                    const label = action ? (ACTION_LABELS[action.type] ?? action.type) : step.actionId;
-                                    const ok = step.status === "succeeded";
-                                    return (
-                                      <li key={i} className={ok ? "text-muted-foreground" : "text-destructive"}>
-                                        {step.status === "succeeded" ? "✓" : step.status === "skipped" ? "–" : "✗"} {label}
-                                        {step.status === "skipped" ? " (skipped)" : ""}
-                                        {!ok && step.status !== "skipped" && step.error ? ` — ${step.error}` : ""}
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
-                              </li>
-                            ))}
-                          </ul>
+                          <WorkflowRunList runs={runs} actions={w.actions} />
                         )}
                       </div>
                     )}

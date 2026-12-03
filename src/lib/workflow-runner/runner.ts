@@ -142,6 +142,29 @@ export function payloadValue(payload: Record<string, unknown>, field: string): u
   return cur;
 }
 
+/** The {{payload.field}} refs inside a value (strings, arrays,
+ *  plain objects), in first-seen order, deduplicated. The workflow
+ *  compiler uses this to check a template against the trigger's
+ *  payload shape before anything is saved as runnable. */
+export function templateFields(value: unknown): string[] {
+  const out: string[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") {
+      for (const m of v.matchAll(TEMPLATE_RE)) {
+        const field = m[1];
+        if (field && !out.includes(field)) out.push(field);
+      }
+      return;
+    }
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") {
+      Object.values(v as Record<string, unknown>).forEach(walk);
+    }
+  };
+  walk(value);
+  return out;
+}
+
 /** One condition against the trigger payload. "exists" needs a
  *  present, non-null, non-empty value; the comparisons stringify
  *  both sides, except greater/less-than which compare numbers and

@@ -19,7 +19,11 @@ export const Route = createFileRoute("/_authenticated/studio")({
   head: () => ({
     meta: [
       { title: "Studio — Forge AI" },
-      { name: "description", content: "Choose what to build: a website draft you preview at every screen size, or a workflow automation specification you review, edit, download and save." },
+      {
+        name: "description",
+        content:
+          "Choose what to build: a website draft you preview at every screen size, or a workflow automation specification you review, edit, download and save.",
+      },
     ],
   }),
   component: StudioPage,
@@ -43,12 +47,21 @@ function StudioPage() {
   useEffect(() => {
     if (!projectId) return;
     if (projectId === savedId) return;
-    setLoadError(null); setLoading(true);
+    setLoadError(null);
+    setLoading(true);
     getAnyProject(projectId)
       .then((p) => {
-        if (!p) { setLoadError("That project was not found in your account."); return; }
+        if (!p) {
+          setLoadError("That project was not found in your account.");
+          return;
+        }
         if (p.category === "workflow") {
-          setWfRequest(p.plan.request); setWfPlan(p.plan); setSavedId(p.id); setCategory("workflow"); setBuilding(true); setSession((n) => n + 1);
+          setWfRequest(p.plan.request);
+          setWfPlan(p.plan);
+          setSavedId(p.id);
+          setCategory("workflow");
+          setBuilding(true);
+          setSession((n) => n + 1);
           return;
         }
         if (
@@ -129,7 +142,7 @@ function StudioPage() {
           </h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
             {building && category === "workflow"
-              ? "Describe triggers, conditions, actions and failure handling, review them, then get a private, editable workflow specification. The specification itself does not run — runnable workflows live in the Workflows panel on the Studio home screen."
+              ? "Describe a trigger, conditions and actions, review them, then save a runnable workflow — run it by hand and watch the run log, or keep the Markdown specification as well."
               : building && category === "website"
                 ? "Answer a short brief, review it, then preview and save a private draft. Nothing is published."
                 : building
@@ -138,22 +151,42 @@ function StudioPage() {
           </p>
         </div>
         {building && (
-          <Button type="button" variant="outline" onClick={newProject} className="self-start sm:self-auto">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={newProject}
+            className="self-start sm:self-auto"
+          >
             Start a new project
           </Button>
         )}
       </div>
-      {loadError && <p className="mt-4 text-sm text-destructive" role="alert">{loadError}</p>}
-      {loading && <p className="mt-4 text-sm text-muted-foreground" role="status">Opening your draft…</p>}
+      {loadError && (
+        <p className="mt-4 text-sm text-destructive" role="alert">
+          {loadError}
+        </p>
+      )}
+      {loading && (
+        <p className="mt-4 text-sm text-muted-foreground" role="status">
+          Opening your draft…
+        </p>
+      )}
 
       <div className="mt-8">
         {!building ? (
           <div className="flex flex-col gap-10">
-            <CategoryDashboard selected={category} onSelect={setCategory} onStart={() => setBuilding(true)} />
+            <CategoryDashboard
+              selected={category}
+              onSelect={setCategory}
+              onStart={() => setBuilding(true)}
+            />
             <section aria-label="Connections and runnable workflows">
-              <h2 className="text-xl font-bold tracking-tight">Connections &amp; runnable workflows</h2>
+              <h2 className="text-xl font-bold tracking-tight">
+                Connections &amp; runnable workflows
+              </h2>
               <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-                Connect the apps your workflows and generated sites can act on, then build workflows that really run.
+                Connect the apps your workflows and generated sites can act on, then build workflows
+                that really run.
               </p>
               <div className="mt-5 grid items-start gap-6 lg:grid-cols-2">
                 <ConnectionsPanel />
@@ -164,19 +197,29 @@ function StudioPage() {
         ) : category === "workflow" ? (
           <WorkflowBuilder
             key={session}
-            request={wfRequest} setRequest={setWfRequest}
-            plan={wfPlan} setPlan={setWfPlan}
+            request={wfRequest}
+            setRequest={setWfRequest}
+            plan={wfPlan}
+            setPlan={setWfPlan}
             savedId={savedId}
-            onSaved={(id) => { setSavedId(id); void navigate({ to: "/studio", search: { project: id }, replace: true }); }}
+            onSaved={(id) => {
+              setSavedId(id);
+              void navigate({ to: "/studio", search: { project: id }, replace: true });
+            }}
             onBack={() => setBuilding(false)}
           />
         ) : category === "website" ? (
           <WebsiteBuilder
             key={session}
-            request={request} setRequest={setRequest}
-            plan={plan} setPlan={setPlan}
+            request={request}
+            setRequest={setRequest}
+            plan={plan}
+            setPlan={setPlan}
             savedId={savedId}
-            onSaved={(id) => { setSavedId(id); void navigate({ to: "/studio", search: { project: id }, replace: true }); }}
+            onSaved={(id) => {
+              setSavedId(id);
+              void navigate({ to: "/studio", search: { project: id }, replace: true });
+            }}
             onBack={() => setBuilding(false)}
             onDetachSaved={detachSavedProject}
           />
