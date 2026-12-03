@@ -7,7 +7,16 @@ const KINDS = ["software", "spreadsheet", "social", "dashboards"] as const;
 type Kind = (typeof KINDS)[number];
 
 const RULES: Record<Kind, string> = {
-  software: `Design a genuinely useful small-business application. Return JSON with title, summary, primaryUser, entities (2-4 objects with name and fields array; each field has name,type,required), workflows (3-6 objects with name and steps array), screens (3-5 screens with name,purpose,components array), sampleRecords (2-4 safe fictional records), and acceptanceCriteria (5-8 testable items). Keep scope realistic. Do not claim integrations, authentication, permissions, cloud persistence, or security controls unless explicitly specified as requirements to be built; label them as implementation requirements, not existing features.`,
+  software: `Design a genuinely useful small-business application that can actually run as a working app — not a concept. Return JSON with:
+- title, summary, primaryUser.
+- entities (2-4): each {name, labelField, fields}. labelField names the text field shown as the record's label. Each field: {name, type, required, options?, entity?}. type is one of: text, number, currency, date, email, phone, select, yesno, textarea, relation. Give each entity 3-6 fields. select fields MUST include options (2-8 values). relation fields MUST include entity (the name of another entity in this spec) and link to one record of that entity. Any entity that moves through stages MUST have a select status field (e.g. Status with options Quoted, Scheduled, In progress, Done).
+- relationships: one {from, field, to, kind} entry per relation field, kind "belongsTo".
+- workflows (2-3): each {name, description, entity, statusField, stages, actions?, steps?}. entity is an existing entity; statusField is a select field on that entity; stages is an ordered list of {name, allowedNext: [stage names]} that covers EVERY option of the status field — allowedNext lists only stage names from the same workflow. actions are real buttons in the app: {label, type: "moveAll", entity, statusField, from, to} moves every record from one stage to another, or {label, type: "create", entity, preset: {field: value}} opens the add form for that entity pre-filled. steps (optional) are short guidance text shown on the workflow screen.
+- screens (3-5): each {name, purpose, components: [at least 1]}. The first screen MUST be "Overview" (live counts and totals). Then one screen per entity, named after the entity in plural (e.g. "Jobs" for the Job entity). Then one screen per workflow, named exactly after the workflow. components name the live pieces in that view (e.g. "Search", "Filters", "Sortable table", "Add/edit form", "Pipeline board", "Metric cards").
+- dashboardMetrics (2-4): each {label, entity, aggregation, field?, filter?, format?}. aggregation is count, sum, or average. sum and average need field (a number or currency field on that entity). filter is {field, value} to count only matching records. format is number or currency.
+- sampleRecords: an object keyed by entity name, at least 2 realistic fictional records per entity. Record keys must match the entity's field names exactly. For relation fields, use the label (name/title) of a record from the linked entity.
+- acceptanceCriteria (5-8 testable items, e.g. "Add a job and see it in the list", "Move a job from Quoted to Scheduled").
+Keep scope realistic. Do not claim integrations, authentication, permissions, cloud persistence, or security controls unless explicitly specified as requirements to be built; label them as implementation requirements, not existing features.`,
   spreadsheet: `Design an Excel workbook. Return JSON with title, summary, sheets (3-5 sheets; include a Read Me/Instructions sheet, a Dashboard sheet, and data/calculation sheets; each has name, purpose, columns array of {header,type}, sampleRows array of objects, and formulas array of {cell,formula,explanation}), validations (array of {sheet,range,rule}; use rule format list:Option A,Option B for dropdowns), dashboardMetrics (3-6 items with label,formula,meaning), and instructions (5-8 steps). Include at least 3 working formulas across the workbook. Use valid Excel formulas, explain assumptions, never invent real financial facts.`,
   social: `Create a practical social media starter kit. Return JSON with title, summary, audience, positioning, voice (tone, do, avoid), contentPillars (3-5 items each name, purpose, example), profileCopy (instagram, facebook, linkedin each bio and CTA), posts (8 platform-specific items each platform, format, objective, hook, caption, visualBrief, CTA, hashtags array), and calendar (14 entries each day, platform, pillar, format). Do not invent customer testimonials, performance data, trending claims, or factual business claims.`,
   dashboards: `Design a complete work-management workspace for a real team. Return JSON with title, summary, audience, workspaces (1-3 each name and purpose), projectTypes (2-4 each name, lifecycleStages array, requiredFields array), taskFields (at least 8 each name, type, purpose, required boolean), statuses (5-8 with name, meaning, allowedNext array), roles (3-5 each name and permissions array), views (at least 4 each name, purpose, filters array, visibleFields array), workflows (at least 3 each trigger, conditions array, actions array, humanApproval boolean), reports (4-6 each name, metric, calculation, cadence), dataModel (3-5 datasets each name and fields array), and sampleData (at least 8 safe fictional task/project records, each with title, owner, dueDate, priority, status, and project). Include a clear task lifecycle, ownership, due dates, priority, blockers, and handoffs. Do not claim live collaboration, authentication, or integrations exist until actually connected.`,
@@ -17,17 +26,156 @@ function cleanText(value: unknown, max = 12000): string {
   return typeof value === "string" ? value.replaceAll("\u0000", "").trim().slice(0, max) : "";
 }
 
+const asList = (obj: Record<string, unknown>, key: string): unknown[] =>
+  Array.isArray(obj[key]) ? (obj[key] as unknown[]) : [];
+const asObjects = (obj: Record<string, unknown>, key: string): Record<string, unknown>[] =>
+  asList(obj, key).filter((x) => !!x && typeof x === "object" && !Array.isArray(x)) as Record<
+    string,
+    unknown
+  >[];
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+
+// Field types the generated app can actually render and edit. A spec that
+// leaves a field typeless, a select without options, or a relation pointing
+// nowhere cannot become a working app, so it is rejected here — before it
+// reaches the Studio — rather than shipping a broken prototype.
+const FIELD_TYPES = new Set([
+  "text",
+  "number",
+  "currency",
+  "date",
+  "email",
+  "phone",
+  "select",
+  "yesno",
+  "textarea",
+  "relation",
+]);
+
+function validSoftware(product: Record<string, unknown>): boolean {
+  const entities = asObjects(product, "entities");
+  if (entities.length < 2) return false;
+  const names = new Set<string>();
+  const fieldsByEntity = new Map<string, Record<string, unknown>[]>();
+  const labelByEntity = new Map<string, string>();
+  for (const e of entities) {
+    if (!nonEmpty(e.name) || names.has(e.name)) return false;
+    names.add(e.name);
+    const fields = asObjects(e, "fields");
+    if (fields.length < 2) return false;
+    for (const f of fields) {
+      if (!nonEmpty(f.name)) return false;
+      if (typeof f.type !== "string" || !FIELD_TYPES.has(f.type)) return false;
+      if (f.type === "select") {
+        if (asList(f, "options").filter((o) => nonEmpty(o)).length < 2) return false;
+      }
+      if (f.type === "relation" && !nonEmpty(f.entity)) return false;
+    }
+    if (!nonEmpty(e.labelField) || !fields.some((f) => f.name === e.labelField)) return false;
+    fieldsByEntity.set(e.name, fields);
+    labelByEntity.set(e.name, e.labelField);
+  }
+  for (const fields of fieldsByEntity.values())
+    for (const f of fields) if (f.type === "relation" && !names.has(String(f.entity))) return false;
+
+  const screens = asObjects(product, "screens");
+  if (screens.length < 3) return false;
+  if (
+    !screens.some(
+      (sc) => typeof sc.name === "string" && sc.name.trim().toLowerCase() === "overview",
+    )
+  )
+    return false;
+  for (const sc of screens) {
+    if (!nonEmpty(sc.name) || !nonEmpty(sc.purpose)) return false;
+    if (asList(sc, "components").filter((c) => nonEmpty(c)).length < 1) return false;
+  }
+
+  const workflows = asObjects(product, "workflows");
+  if (workflows.length < 2) return false;
+  for (const w of workflows) {
+    if (!nonEmpty(w.name)) return false;
+    if (typeof w.entity !== "string" || !names.has(w.entity)) return false;
+    const fields = fieldsByEntity.get(w.entity) ?? [];
+    if (typeof w.statusField !== "string") return false;
+    const status = fields.find((f) => f.name === w.statusField && f.type === "select");
+    if (!status) return false;
+    const options = asList(status, "options").filter((o) => typeof o === "string");
+    const stages = asObjects(w, "stages");
+    if (stages.length < 2) return false;
+    const stageNames = stages.map((st) => (typeof st.name === "string" ? st.name : ""));
+    if (stageNames.some((n) => !n.trim())) return false;
+    // Every status option must be a stage, and every transition must name a stage.
+    if (!options.every((o) => stageNames.includes(String(o)))) return false;
+    for (const st of stages)
+      if (!asList(st, "allowedNext").every((n) => typeof n === "string" && stageNames.includes(n)))
+        return false;
+    for (const a of asObjects(w, "actions")) {
+      if (!nonEmpty(a.label)) return false;
+      if (a.type === "moveAll") {
+        if (typeof a.entity !== "string" || !names.has(a.entity)) return false;
+        const af = fieldsByEntity.get(a.entity) ?? [];
+        const st = af.find((f) => f.name === a.statusField && f.type === "select");
+        if (!st) return false;
+        const opts = asList(st, "options").filter((o) => typeof o === "string");
+        if (typeof a.from !== "string" || !opts.includes(a.from)) return false;
+        if (typeof a.to !== "string" || !opts.includes(a.to)) return false;
+      } else if (a.type === "create") {
+        if (typeof a.entity !== "string" || !names.has(a.entity)) return false;
+        if (a.preset !== undefined) {
+          if (!isObj(a.preset)) return false;
+          const ef = fieldsByEntity.get(a.entity) ?? [];
+          if (!Object.keys(a.preset).every((k) => ef.some((f) => f.name === k))) return false;
+        }
+      } else return false;
+    }
+  }
+
+  const metrics = asObjects(product, "dashboardMetrics");
+  if (metrics.length < 2) return false;
+  for (const m of metrics) {
+    if (!nonEmpty(m.label)) return false;
+    if (typeof m.entity !== "string" || !names.has(m.entity)) return false;
+    if (!["count", "sum", "average"].includes(String(m.aggregation))) return false;
+    const fields = fieldsByEntity.get(m.entity) ?? [];
+    if (m.aggregation !== "count") {
+      if (typeof m.field !== "string") return false;
+      const f = fields.find((x) => x.name === m.field);
+      if (!f || (f.type !== "number" && f.type !== "currency")) return false;
+    }
+    if (m.filter !== undefined) {
+      if (!isObj(m.filter)) return false;
+      const filter = m.filter;
+      if (typeof filter.field !== "string" || !fields.some((f) => f.name === filter.field))
+        return false;
+    }
+  }
+
+  // Sample records arrive keyed by entity name, at least two per entity,
+  // each carrying the entity's label field so the app can seed real rows.
+  const samples = product.sampleRecords;
+  if (!isObj(samples)) return false;
+  for (const name of names) {
+    const rows = asList(samples, name);
+    if (rows.length < 2) return false;
+    const labelField = labelByEntity.get(name) as string;
+    for (const r of rows) {
+      if (!isObj(r)) return false;
+      if (typeof r[labelField] !== "string" && typeof r[labelField] !== "number") return false;
+    }
+  }
+
+  if (asList(product, "acceptanceCriteria").filter((c) => nonEmpty(c)).length < 4) return false;
+  return true;
+}
+
 export function validProduct(kind: Kind, product: Record<string, unknown>): boolean {
   const list = (key: string) => (Array.isArray(product[key]) ? (product[key] as unknown[]) : []);
   const objects = (key: string) =>
     list(key).filter((x) => !!x && typeof x === "object" && !Array.isArray(x));
-  if (kind === "software")
-    return (
-      objects("entities").length >= 2 &&
-      objects("screens").length >= 3 &&
-      objects("workflows").length >= 3 &&
-      list("acceptanceCriteria").length >= 4
-    );
+  if (kind === "software") return validSoftware(product);
   if (kind === "spreadsheet") {
     const sheets = objects("sheets");
     const formulaCount = sheets.reduce(
@@ -169,7 +317,13 @@ export async function respond(request: Request): Promise<Response> {
   )[kind as Kind];
   const prompt = `Create a high-quality ${kindLabel} for this business.\nBusiness/product name: ${name}\nBusiness description: ${description}\nIntended users: ${audience || "Not specified; infer cautiously from the description"}\nGoals: ${goals || "Make the core workflow clear and useful"}\nConstraints: ${constraints || "Keep the solution practical and easy to maintain"}\n\n${RULES[kind as Kind]}\n\nReturn ONLY one valid JSON object. Use specific, concise content grounded in the brief. If information is missing, mark assumptions clearly rather than inventing facts. Avoid placeholder filler.`;
   try {
-    const result = await generateText({ model: fast(userId), prompt, maxOutputTokens: 4500 });
+    const result = await generateText({
+      model: fast(userId),
+      prompt,
+      // The software spec carries full field types, workflows, screens,
+      // metrics and per-entity samples, so it gets more output room.
+      maxOutputTokens: kind === "software" ? 6000 : 4500,
+    });
     const raw = result.text
       .trim()
       .replace(/^```(?:json)?\s*/i, "")

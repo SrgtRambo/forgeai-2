@@ -255,6 +255,356 @@ async function makeWorkbook(product: Obj): Promise<Blob> {
   });
 }
 
+export interface SoftwareField {
+  name: string;
+  type: string;
+  required: boolean;
+  options: string[];
+  entity: string;
+}
+export interface SoftwareEntity {
+  name: string;
+  labelField: string;
+  fields: SoftwareField[];
+}
+export interface SoftwareStage {
+  name: string;
+  allowedNext: string[];
+}
+export interface SoftwareAction {
+  label: string;
+  type: "moveAll" | "create";
+  entity: string;
+  statusField: string;
+  from: string;
+  to: string;
+  preset: Record<string, unknown>;
+}
+export interface SoftwareWorkflow {
+  name: string;
+  description: string;
+  entity: string;
+  statusField: string;
+  stages: SoftwareStage[];
+  actions: SoftwareAction[];
+  steps: string[];
+}
+export interface SoftwareMetric {
+  label: string;
+  entity: string;
+  aggregation: string;
+  field: string;
+  filter: { field: string; value: unknown } | null;
+  format: string;
+}
+export interface SoftwareScreen {
+  name: string;
+  purpose: string;
+  components: string[];
+}
+export interface SoftwareSpec {
+  title: string;
+  summary: string;
+  entities: SoftwareEntity[];
+  workflows: SoftwareWorkflow[];
+  screens: SoftwareScreen[];
+  metrics: SoftwareMetric[];
+  samples: Record<string, Record<string, unknown>[]>;
+}
+
+const APP_FIELD_TYPES = new Set([
+  "text",
+  "number",
+  "currency",
+  "date",
+  "email",
+  "phone",
+  "select",
+  "yesno",
+  "textarea",
+  "relation",
+]);
+const APP_TYPE_ALIASES: Record<string, string> = {
+  status: "select",
+  choice: "select",
+  link: "relation",
+  person: "text",
+};
+const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+const pluralize = (name: string) =>
+  name.toLowerCase().endsWith("s")
+    ? name
+    : name.toLowerCase().endsWith("y")
+      ? `${name.slice(0, -1)}ies`
+      : `${name}s`;
+
+// The Studio can open older saved software drafts whose specs predate the
+// richer shape, so normalization is forgiving: unknown field types become
+// text, string fields become text fields, flat sample arrays seed the first
+// entity, and a workflow without stages derives them from its status field.
+// Generation itself is gated by the strict validator in
+// product-generator.server.ts; this only keeps the preview from crashing.
+export function normalizeSoftwareSpec(product: Obj): SoftwareSpec | null {
+  const entities: SoftwareEntity[] = arr(product.entities)
+    .filter(isObj)
+    .map((e) => {
+      const fields: SoftwareField[] = arr(e.fields)
+        .map((f) => {
+          if (typeof f === "string")
+            return { name: f, type: "text", required: false, options: [], entity: "" };
+          const o = f as Obj;
+          const rawType = s(o.type, "text").toLowerCase();
+          const type = APP_FIELD_TYPES.has(rawType)
+            ? rawType
+            : (APP_TYPE_ALIASES[rawType] ?? "text");
+          return {
+            name: s(o.name, "Field"),
+            type,
+            required: o.required === true,
+            options: arr(o.options).filter((x) => typeof x === "string") as string[],
+            entity: s(o.entity),
+          };
+        })
+        .filter((f) => f.name);
+      const labelField = fields.some((f) => f.name === s(e.labelField))
+        ? s(e.labelField)
+        : (fields.find((f) => f.type === "text")?.name ?? fields[0]?.name ?? "Name");
+      return { name: s(e.name, "Record"), labelField, fields };
+    })
+    .filter((e) => e.name && e.fields.length > 0);
+  if (!entities.length) return null;
+  const entityNames = new Set(entities.map((e) => e.name));
+  const samples: Record<string, Record<string, unknown>[]> = {};
+  const rawSamples = product.sampleRecords;
+  for (const e of entities) {
+    let rows: Record<string, unknown>[] = [];
+    if (rawSamples && typeof rawSamples === "object" && !Array.isArray(rawSamples)) {
+      rows = arr((rawSamples as Obj)[e.name]).filter(isObj) as Record<string, unknown>[];
+    } else if (e === entities[0]) {
+      rows = arr(rawSamples).filter(isObj) as Record<string, unknown>[];
+    }
+    samples[e.name] = rows.map((r, i) => {
+      const c: Record<string, unknown> = { ...r };
+      if (typeof c._id !== "string") c._id = `${slug(e.name)}-${i + 1}`;
+      if (typeof c._created !== "number") c._created = i;
+      return c;
+    });
+  }
+  // Sample relation values are written as labels ("Acme Plumbing"); resolve
+  // them to the linked record's id so the app stores a real link.
+  for (const e of entities) {
+    for (const f of e.fields) {
+      if (f.type !== "relation" || !entityNames.has(f.entity)) continue;
+      const target = entities.find((x) => x.name === f.entity);
+      if (!target) continue;
+      for (const r of samples[e.name] ?? []) {
+        const v = r[f.name];
+        if (typeof v !== "string") continue;
+        const match = (samples[target.name] ?? []).find(
+          (tr) => String(tr[target.labelField]) === v,
+        );
+        if (match) r[f.name] = match._id;
+      }
+    }
+  }
+  const workflows: SoftwareWorkflow[] = arr(product.workflows)
+    .filter(isObj)
+    .map((w) => {
+      const entity = s(w.entity, entities[0]?.name ?? "Record");
+      const statusField = s(w.statusField);
+      let stages: SoftwareStage[] = arr(w.stages)
+        .filter(isObj)
+        .map((st) => ({
+          name: s(st.name),
+          allowedNext: arr(st.allowedNext).filter((x) => typeof x === "string") as string[],
+        }))
+        .filter((st) => st.name);
+      if (!stages.length) {
+        const ent = entities.find((x) => x.name === entity);
+        const status = ent?.fields.find((f) => f.name === statusField && f.type === "select");
+        if (status)
+          stages = status.options.map((opt, i) => {
+            const next = status.options[i + 1];
+            return { name: opt, allowedNext: next !== undefined ? [next] : [] };
+          });
+      }
+      const actions: SoftwareAction[] = arr(w.actions)
+        .filter(isObj)
+        .map((a) => ({
+          label: s(a.label),
+          type: a.type === "create" ? ("create" as const) : ("moveAll" as const),
+          entity: s(a.entity, entity),
+          statusField: s(a.statusField, statusField),
+          from: s(a.from),
+          to: s(a.to),
+          preset:
+            a.preset && typeof a.preset === "object" && !Array.isArray(a.preset)
+              ? (a.preset as Record<string, unknown>)
+              : {},
+        }))
+        .filter((a) => a.label && entityNames.has(a.entity));
+      return {
+        name: s(w.name, "Workflow"),
+        description: s(w.description),
+        entity,
+        statusField,
+        stages,
+        actions,
+        steps: arr(w.steps).filter((x) => typeof x === "string") as string[],
+      };
+    })
+    .filter((w) => w.name && entityNames.has(w.entity) && w.stages.length > 0);
+  let screens: SoftwareScreen[] = arr(product.screens)
+    .filter(isObj)
+    .map((sc) => ({
+      name: s(sc.name, "Screen"),
+      purpose: s(sc.purpose),
+      components: arr(sc.components).filter((x) => typeof x === "string") as string[],
+    }))
+    .filter((sc) => sc.name);
+  if (!screens.length) {
+    screens = [
+      { name: "Overview", purpose: "Live counts and totals", components: ["Metric cards"] },
+      ...entities.map((e) => ({
+        name: pluralize(e.name),
+        purpose: `List and manage ${pluralize(e.name).toLowerCase()}`,
+        components: ["Search", "Filters", "Table", "Add/edit form"],
+      })),
+    ];
+  }
+  const metrics: SoftwareMetric[] = arr(product.dashboardMetrics)
+    .filter(isObj)
+    .map((m) => ({
+      label: s(m.label),
+      entity: s(m.entity),
+      aggregation: ["count", "sum", "average"].includes(s(m.aggregation))
+        ? s(m.aggregation)
+        : "count",
+      field: s(m.field),
+      filter:
+        m.filter && typeof m.filter === "object" && !Array.isArray(m.filter)
+          ? { field: s((m.filter as Obj).field), value: (m.filter as Obj).value }
+          : null,
+      format: s(m.format, "number"),
+    }))
+    .filter((m) => m.label && entityNames.has(m.entity));
+  return {
+    title: s(product.title, "Business App"),
+    summary: s(product.summary),
+    entities,
+    workflows,
+    screens,
+    metrics,
+    samples,
+  };
+}
+
+function fallbackSoftwareSpec(product: Obj): SoftwareSpec {
+  return {
+    title: s(product.title, "Business App"),
+    summary: s(product.summary),
+    entities: [
+      {
+        name: "Record",
+        labelField: "Name",
+        fields: [
+          { name: "Name", type: "text", required: true, options: [], entity: "" },
+          {
+            name: "Status",
+            type: "select",
+            required: false,
+            options: ["Open", "Done"],
+            entity: "",
+          },
+        ],
+      },
+    ],
+    workflows: [],
+    screens: [
+      { name: "Overview", purpose: "Live counts and totals", components: ["Metric cards"] },
+      {
+        name: "Records",
+        purpose: "List and manage records",
+        components: ["Search", "Table", "Add/edit form"],
+      },
+    ],
+    metrics: [
+      {
+        label: "Total records",
+        entity: "Record",
+        aggregation: "count",
+        field: "",
+        filter: null,
+        format: "number",
+      },
+    ],
+    samples: { Record: [{ _id: "record-1", _created: 0, Name: "Example record", Status: "Open" }] },
+  };
+}
+
+const APP_CSS = `*{box-sizing:border-box}body{margin:0;background:#f6f2ea;color:#3b362e;font:15px/1.55 "DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif}h1,h2,h3{font-family:"Playfair Display",Georgia,"Times New Roman",serif;color:#2e2a24;letter-spacing:-.01em;margin:0}a{color:#0f766e}.app{display:flex;min-height:100vh}.sidebar{width:264px;flex:none;background:#fbf8f1;border-right:1px solid #e6dfcf;padding:22px 16px;display:flex;flex-direction:column;gap:18px}.brand h1{font-size:22px;line-height:1.2}.brand p{margin:6px 0 0;color:#7a7264;font-size:13px}.nav{display:flex;flex-direction:column;gap:4px}.nav-item{display:block;width:100%;text-align:left;background:transparent;color:#3b362e;border:1px solid transparent;border-radius:10px;padding:9px 12px;box-shadow:none;font-weight:600}.nav-item:hover{background:#f1ebdd;box-shadow:none}.nav-item.active{background:#0d9488;color:#fff;box-shadow:0 1px 3px rgba(20,20,20,.18)}.nav-item .count{float:right;background:rgba(0,0,0,.08);border-radius:999px;padding:1px 8px;font-size:12px}.nav-item.active .count{background:rgba(255,255,255,.25)}.side-foot{margin-top:auto;font-size:12px;color:#7a7264}.side-foot p{margin:0 0 10px}.main{flex:1;min-width:0;padding:26px 28px 40px}.topbar{display:flex;align-items:center;gap:12px;margin-bottom:20px}.topbar h2{font-size:28px}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:18px}.metric{background:#fffdf8;border:1px solid #e6dfcf;border-radius:14px;padding:16px 18px;box-shadow:0 1px 2px rgba(20,20,20,.05)}.metric-label{font-size:13px;color:#7a7264}.metric-value{font-family:"Playfair Display",Georgia,serif;font-size:32px;line-height:1.15;color:#2e2a24;margin-top:4px}.metric-hint{font-size:12px;color:#7a7264;margin-top:2px}.panel{background:#fffdf8;border:1px solid #e6dfcf;border-radius:14px;padding:18px;margin-bottom:18px;box-shadow:0 1px 2px rgba(20,20,20,.05)}.panel h2{font-size:20px;margin-bottom:10px}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.panel-head h2{margin:0}.section-title{font-size:20px;margin:22px 0 12px}.row-line{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 2px;border-bottom:1px solid #efe9da}.row-line:last-child{border-bottom:0}.muted{color:#7a7264;font-size:13px}.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px}.search{flex:1;min-width:200px}.filter{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#7a7264;min-width:150px}.filter span{font-weight:600}button{font:inherit;cursor:pointer;border-radius:10px;border:1px solid transparent;padding:9px 15px;background:#0d9488;color:#fff;box-shadow:0 1px 3px rgba(20,20,20,.18),0 4px 12px -4px rgba(13,148,136,.45);transition:transform .08s ease,box-shadow .15s ease}button:hover{box-shadow:0 2px 5px rgba(20,20,20,.2),0 8px 18px -6px rgba(13,148,136,.5)}button:active{transform:scale(.97);box-shadow:0 1px 2px rgba(20,20,20,.18)}button.secondary{background:#fff;color:#3b362e;border-color:#ddd5c2;box-shadow:0 1px 2px rgba(20,20,20,.08)}button.secondary:hover{box-shadow:0 2px 6px rgba(20,20,20,.12)}button.danger{background:#fff;color:#b42318;border-color:#f0c6c0;box-shadow:0 1px 2px rgba(20,20,20,.08)}button.ghost{background:transparent;color:#0f766e;box-shadow:none;padding:6px 8px}button.small{padding:6px 10px;font-size:13px}input,select,textarea{font:inherit;padding:9px 11px;border:1px solid #d8d0bd;border-radius:9px;background:#fff;color:#3b362e;width:100%}input:focus,select:focus,textarea:focus{outline:2px solid #0d9488;outline-offset:1px}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:560px}th,td{text-align:left;padding:11px 12px;border-bottom:1px solid #efe9da;vertical-align:top}th{font-size:12px;color:#7a7264;font-weight:600;white-space:nowrap}th[data-action]{cursor:pointer}th[data-action]:hover{color:#0f766e}td.actions{white-space:nowrap}.empty{color:#9a917f;font-size:13px;padding:14px 2px}.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;align-items:start}.column{background:#fbf8f1;border:1px solid #e6dfcf;border-radius:14px;padding:14px;min-height:140px}.column h3{font-size:16px;margin-bottom:10px}.column h3 .count{float:right;font-family:inherit;font-size:12px;color:#7a7264}.card{background:#fffdf8;border:1px solid #e6dfcf;border-radius:10px;padding:12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(20,20,20,.06)}.card-sub{font-size:13px;color:#7a7264;margin-top:3px}.card-actions{margin-top:10px;display:flex;flex-wrap:wrap;gap:6px}.chip{display:inline-block;background:#e6f4f1;color:#0f766e;border-radius:999px;padding:4px 10px;margin:3px 3px 3px 0;font-size:12px;font-weight:600}.steps{margin:0;padding-left:20px}.steps li{margin-bottom:8px}.overlay{position:fixed;inset:0;background:rgba(46,42,36,.45);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;z-index:50}.modal-card{background:#fffdf8;border-radius:16px;padding:22px;width:100%;max-width:560px;max-height:calc(100vh - 80px);overflow-y:auto;box-shadow:0 20px 60px -12px rgba(20,20,20,.35)}.modal-card h2{font-size:22px;margin-bottom:14px}.field{margin-bottom:12px}.field label{display:block;font-size:13px;font-weight:600;margin-bottom:5px}.check{display:flex;align-items:center;gap:8px;font-weight:400}.check input{width:auto}.error{color:#b42318;font-size:13px;min-height:18px;margin:4px 0}#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,80px);background:#2e2a24;color:#fff;padding:11px 18px;border-radius:999px;font-size:14px;opacity:0;transition:transform .25s ease,opacity .25s ease;z-index:60;pointer-events:none}#toast.show{transform:translate(-50%,0);opacity:1}footer{color:#7a7264;font-size:12px;margin-top:26px}#modal{display:none}#modal.open{display:block}@media (max-width:860px){.app{flex-direction:column}.sidebar{width:100%;border-right:0;border-bottom:1px solid #e6dfcf;padding:16px}.nav{flex-direction:row;overflow-x:auto;padding-bottom:4px}.nav-item{white-space:nowrap;width:auto}.side-foot{display:none}.main{padding:18px 16px 32px}.topbar h2{font-size:23px}}`;
+
+// The generated app's script. It is a plain string (no backticks, no ${}
+// inside) with two placeholders: __SPEC__ is replaced with the normalized
+// spec JSON and __KEY__ with the localStorage key. Every button carries a
+// data-action handled by the single delegated click listener below — there
+// are no dead buttons by construction.
+const APP_SCRIPT = `var SPEC = __SPEC__;
+var KEY = '__KEY__';
+var state = { view: 'overview', detailId: null, search: {}, filters: {}, sort: {} };
+function esc(v){ return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function uid(){ return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function load(){ try { var raw = localStorage.getItem(KEY); if (raw) { var d = JSON.parse(raw); if (d && typeof d === 'object') return d; } } catch (e) {} return null; }
+function seed(){ var d = {}; SPEC.entities.forEach(function(en){ d[en.name] = (SPEC.samples[en.name] || []).map(function(r){ var c = {}; for (var k in r) { c[k] = r[k]; } if (!c._id) c._id = uid(); if (c._created == null) c._created = 0; return c; }); }); SPEC.entities.forEach(function(en){ en.fields.forEach(function(f){ if (f.type !== 'relation') return; var target = entityByName(f.entity); if (!target) return; (d[en.name] || []).forEach(function(r){ var v = r[f.name]; if (typeof v !== 'string' || v === '') return; var match = null; (d[target.name] || []).forEach(function(tr){ if (labelOf(target, tr) === v) match = tr; }); if (match) r[f.name] = match._id; }); }); }); return d; }
+var data = load() || seed();
+save();
+function save(){ try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {} }
+function entityByName(n){ for (var i = 0; i < SPEC.entities.length; i++) { if (SPEC.entities[i].name === n) return SPEC.entities[i]; } return null; }
+function workflowByName(n){ for (var i = 0; i < SPEC.workflows.length; i++) { if (SPEC.workflows[i].name === n) return SPEC.workflows[i]; } return null; }
+function plural(name){ if (name.slice(-1).toLowerCase() === 's') return name; if (name.slice(-1).toLowerCase() === 'y') return name.slice(0, -1) + 'ies'; return name + 's'; }
+function labelOf(en, rec){ var v = rec[en.labelField]; if (v == null || v === '') { for (var i = 0; i < en.fields.length; i++) { if (en.fields[i].type === 'text' && rec[en.fields[i].name]) { v = rec[en.fields[i].name]; break; } } } return v == null || v === '' ? 'Untitled record' : String(v); }
+function relLabel(field, value){ if (value == null || value === '') return '—'; var target = entityByName(field.entity); if (!target) return String(value); var rows = data[target.name] || []; for (var i = 0; i < rows.length; i++) { if (rows[i]._id === value) return labelOf(target, rows[i]); } return String(value); }
+function money(v){ var n = Number(v); if (isNaN(n)) return String(v); return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
+function fmtValue(field, rec){ var v = rec[field.name]; if (v == null || v === '') return '—'; if (field.type === 'relation') return esc(relLabel(field, v)); if (field.type === 'currency') return esc(money(v)); if (field.type === 'yesno') return (v === true || v === 'yes' || v === 'Yes') ? 'Yes' : 'No'; return esc(String(v)); }
+function metricValue(m){ var rows = (data[m.entity] || []).slice(); if (m.filter) { rows = rows.filter(function(r){ var v = r[m.filter.field]; return String(v == null ? '' : v) === String(m.filter.value); }); } if (m.aggregation === 'count') return String(rows.length); var nums = []; rows.forEach(function(r){ var n = Number(r[m.field]); if (!isNaN(n)) nums.push(n); }); var total = 0; nums.forEach(function(n){ total += n; }); var val = m.aggregation === 'average' ? (nums.length ? total / nums.length : 0) : total; val = Math.round(val * 100) / 100; if (m.format === 'currency') return money(val); return String(val); }
+function metricHint(m){ if (m.aggregation === 'count') return 'Count of ' + m.entity.toLowerCase() + ' records' + (m.filter ? ' where ' + m.filter.field + ' is ' + m.filter.value : ''); if (m.aggregation === 'average') return 'Average ' + m.field + ' across ' + m.entity.toLowerCase() + ' records'; return 'Total ' + m.field + ' across ' + m.entity.toLowerCase() + ' records'; }
+function toast(msg){ var t = document.getElementById('toast'); if (!t) return; t.textContent = msg; t.classList.add('show'); setTimeout(function(){ t.classList.remove('show'); }, 2600); }
+function matchEntity(screenName, entityName){ var s = screenName.toLowerCase().trim(); var e = entityName.toLowerCase().trim(); return s === e || s === e + 's' || s === e + 'es' || s.indexOf(e) !== -1; }
+function screenTarget(screen){ var lower = screen.name.toLowerCase(); if (lower === 'overview') return { kind: 'overview' }; if (lower.indexOf('detail') !== -1) { for (var k = 0; k < SPEC.entities.length; k++) { if (lower.indexOf(SPEC.entities[k].name.toLowerCase()) !== -1) return { kind: 'detail', entity: SPEC.entities[k].name }; } } for (var j = 0; j < SPEC.workflows.length; j++) { var wf = SPEC.workflows[j]; if (lower.indexOf(wf.name.toLowerCase()) !== -1 || wf.name.toLowerCase().indexOf(lower) !== -1) return { kind: 'workflow', workflow: wf.name }; } for (var i = 0; i < SPEC.entities.length; i++) { if (matchEntity(screen.name, SPEC.entities[i].name)) return { kind: 'entity', entity: SPEC.entities[i].name }; } return { kind: 'overview' }; }
+function screenKey(t){ if (t.kind === 'entity') return 'entity:' + t.entity; if (t.kind === 'workflow') return 'workflow:' + t.workflow; if (t.kind === 'detail') return 'detail:' + t.entity; return 'overview'; }
+function currentTarget(){ if (state.view === 'overview') return { kind: 'overview' }; if (state.view.indexOf('entity:') === 0) return { kind: 'entity', entity: state.view.slice(7) }; if (state.view.indexOf('workflow:') === 0) return { kind: 'workflow', workflow: state.view.slice(9) }; if (state.view.indexOf('detail:') === 0) return { kind: 'detail', entity: state.view.slice(7) }; return { kind: 'overview' }; }
+function go(view){ state.view = view; render(); }
+function renderNav(){ var nav = document.getElementById('nav'); nav.innerHTML = SPEC.screens.map(function(sc){ var t = screenTarget(sc); var key = screenKey(t); var badge = t.kind === 'entity' ? ' <span class="count">' + (data[t.entity] || []).length + '</span>' : ''; var active = state.view === key ? ' active' : ''; return '<button type="button" class="nav-item' + active + '" data-action="nav" data-view="' + esc(key) + '">' + esc(sc.name) + badge + '</button>'; }).join(''); }
+function recentRecords(n){ var all = []; SPEC.entities.forEach(function(en){ (data[en.name] || []).forEach(function(r){ all.push({ entity: en.name, id: r._id, label: labelOf(en, r), created: r._created || 0 }); }); }); all.sort(function(a, b){ return b.created - a.created; }); return all.slice(0, n); }
+function viewOverview(){ var cards = ''; if (SPEC.metrics.length) { cards = SPEC.metrics.map(function(m){ return '<div class="metric"><div class="metric-label">' + esc(m.label) + '</div><div class="metric-value">' + esc(metricValue(m)) + '</div><div class="metric-hint">' + esc(metricHint(m)) + '</div></div>'; }).join(''); } else { cards = SPEC.entities.map(function(en){ return '<div class="metric"><div class="metric-label">' + esc(plural(en.name)) + '</div><div class="metric-value">' + (data[en.name] || []).length + '</div><div class="metric-hint">Total records</div></div>'; }).join(''); } var entities = SPEC.entities.map(function(en){ var rows = data[en.name] || []; return '<div class="row-line"><div><strong>' + esc(plural(en.name)) + '</strong><span class="muted"> · ' + rows.length + ' record' + (rows.length === 1 ? '' : 's') + '</span></div><button type="button" class="secondary" data-action="nav" data-view="entity:' + esc(en.name) + '">Open ' + esc(plural(en.name).toLowerCase()) + '</button></div>'; }).join(''); var flows = SPEC.workflows.map(function(wf){ var chips = wf.stages.map(function(st){ var n = (data[wf.entity] || []).filter(function(r){ return String(r[wf.statusField]) === st.name; }).length; return '<span class="chip">' + esc(st.name) + ' · ' + n + '</span>'; }).join(''); return '<div class="panel"><div class="panel-head"><h3>' + esc(wf.name) + '</h3><button type="button" class="secondary" data-action="nav" data-view="workflow:' + esc(wf.name) + '">Open pipeline</button></div><p class="muted">' + esc(wf.description || '') + '</p><div>' + chips + '</div></div>'; }).join(''); var recent = recentRecords(5).map(function(item){ return '<div class="row-line"><div><strong>' + esc(item.label) + '</strong><span class="muted"> · ' + esc(item.entity) + '</span></div><button type="button" class="ghost" data-action="open-detail" data-entity="' + esc(item.entity) + '" data-id="' + esc(item.id) + '">View</button></div>'; }).join(''); return '<div class="metrics">' + cards + '</div><div class="panel"><h2>Your records</h2>' + entities + '</div>' + (flows ? '<h2 class="section-title">Workflows</h2>' + flows : '') + '<div class="panel"><h2>Recently added</h2>' + (recent || '<p class="muted">No records yet.</p>') + '</div>'; }
+function filteredRows(name){ var en = entityByName(name); var rows = (data[name] || []).slice(); var q = (state.search[name] || '').toLowerCase(); if (q) rows = rows.filter(function(r){ return en.fields.some(function(f){ var v = r[f.name]; if (f.type === 'relation') v = relLabel(f, v); return String(v == null ? '' : v).toLowerCase().indexOf(q) !== -1; }); }); var flt = state.filters[name] || {}; Object.keys(flt).forEach(function(field){ var val = flt[field]; if (val !== '') rows = rows.filter(function(r){ return String(r[field] == null ? '' : r[field]) === String(val); }); }); var s = state.sort[name]; if (s) rows.sort(function(a, b){ var av = a[s.field], bv = b[s.field]; var an = Number(av), bn = Number(bv); var cmp = (!isNaN(an) && !isNaN(bn) && av !== '' && bv !== '' && av != null && bv != null) ? (an - bn) : String(av == null ? '' : av).localeCompare(String(bv == null ? '' : bv)); return s.dir === 'asc' ? cmp : -cmp; }); return rows; }
+function rowsHtml(name, rows){ var en = entityByName(name); return rows.map(function(r){ return '<tr>' + en.fields.map(function(f){ return '<td>' + fmtValue(f, r) + '</td>'; }).join('') + '<td class="actions"><button type="button" class="secondary small" data-action="open-edit" data-entity="' + esc(name) + '" data-id="' + esc(r._id) + '">Edit</button> <button type="button" class="danger small" data-action="delete" data-entity="' + esc(name) + '" data-id="' + esc(r._id) + '">Delete</button></td></tr>'; }).join(''); }
+function viewEntity(name){ var en = entityByName(name); var rows = filteredRows(name); var filters = en.fields.filter(function(f){ return f.type === 'select' || f.type === 'relation'; }).map(function(f){ var current = (state.filters[name] || {})[f.name] || ''; var opts = ''; if (f.type === 'select') { opts = f.options.map(function(o){ return '<option value="' + esc(o) + '"' + (String(current) === String(o) ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join(''); } else { var target = entityByName(f.entity); opts = target ? (data[target.name] || []).map(function(r){ return '<option value="' + esc(r._id) + '"' + (String(current) === String(r._id) ? ' selected' : '') + '>' + esc(labelOf(target, r)) + '</option>'; }).join('') : ''; } return '<label class="filter"><span>' + esc(f.name) + '</span><select data-filter="' + esc(name) + '" data-field="' + esc(f.name) + '"><option value="">All ' + esc(f.name.toLowerCase()) + '</option>' + opts + '</select></label>'; }).join(''); var search = state.search[name] || ''; var head = '<tr>' + en.fields.map(function(f){ var srt = state.sort[name]; var arrow = srt && srt.field === f.name ? (srt.dir === 'asc' ? ' ▲' : ' ▼') : ''; return '<th data-action="sort" data-entity="' + esc(name) + '" data-field="' + esc(f.name) + '">' + esc(f.name) + arrow + '</th>'; }).join('') + '<th>Actions</th></tr>'; return '<div class="toolbar"><div class="search"><input type="search" placeholder="Search ' + esc(plural(name).toLowerCase()) + '…" value="' + esc(search) + '" data-search="' + esc(name) + '" aria-label="Search ' + esc(plural(name).toLowerCase()) + '"></div>' + filters + '<button type="button" class="secondary" data-action="clear-filters" data-entity="' + esc(name) + '">Clear filters</button><button type="button" data-action="open-add" data-entity="' + esc(name) + '">Add ' + esc(en.name.toLowerCase()) + '</button></div><div class="panel"><div class="panel-head"><h2>' + esc(plural(name)) + '</h2><span class="muted" id="count-' + esc(name) + '">' + rows.length + ' shown</span></div><div class="table-wrap"><table><thead>' + head + '</thead><tbody id="rows-' + esc(name) + '">' + rowsHtml(name, rows) + '</tbody></table></div>' + (rows.length === 0 ? '<p class="empty">No records match. Try clearing the filters or add a new ' + esc(en.name.toLowerCase()) + '.</p>' : '') + '</div>'; }
+function refreshList(name){ var tbody = document.getElementById('rows-' + name); if (!tbody) return; var rows = filteredRows(name); tbody.innerHTML = rowsHtml(name, rows); var count = document.getElementById('count-' + name); if (count) count.textContent = rows.length + ' shown'; }
+function viewWorkflow(name){ var wf = workflowByName(name); var en = entityByName(wf.entity); var actionBtns = (wf.actions || []).map(function(a, i){ return '<button type="button" class="secondary" data-action="wf-action" data-workflow="' + esc(name) + '" data-index="' + i + '">' + esc(a.label) + '</button>'; }).join(''); var steps = (wf.steps || []).map(function(s, i){ return '<li><strong>Step ' + (i + 1) + '.</strong> ' + esc(s) + '</li>'; }).join(''); var columns = wf.stages.map(function(st){ var stageRows = (data[wf.entity] || []).filter(function(r){ return String(r[wf.statusField]) === st.name; }); var cards = stageRows.map(function(r){ var moves = st.allowedNext.map(function(next){ return '<button type="button" class="small" data-action="move" data-entity="' + esc(wf.entity) + '" data-field="' + esc(wf.statusField) + '" data-id="' + esc(r._id) + '" data-to="' + esc(next) + '">Move to ' + esc(next) + '</button>'; }).join(' '); var sub = en.fields.filter(function(f){ return f.name !== en.labelField && f.name !== wf.statusField; }).slice(0, 2).map(function(f){ return '<div class="card-sub">' + esc(f.name) + ': ' + fmtValue(f, r) + '</div>'; }).join(''); return '<div class="card"><strong>' + esc(labelOf(en, r)) + '</strong>' + sub + '<div class="card-actions">' + (moves || '<span class="muted">Final stage</span>') + '</div></div>'; }).join(''); return '<section class="column"><h3>' + esc(st.name) + ' <span class="count">' + stageRows.length + '</span></h3>' + (cards || '<p class="empty">Nothing here yet.</p>') + '</section>'; }).join(''); return '<p class="muted">' + esc(wf.description || '') + '</p>' + (actionBtns ? '<div class="toolbar">' + actionBtns + '</div>' : '') + '<div class="board">' + columns + '</div>' + (steps ? '<div class="panel"><h2>How this workflow runs</h2><ol class="steps">' + steps + '</ol></div>' : ''); }
+function relatedRecords(entityName, id){ var out = []; SPEC.entities.forEach(function(other){ if (other.name === entityName) return; other.fields.forEach(function(f){ if (f.type === 'relation' && f.entity === entityName) { (data[other.name] || []).forEach(function(r){ if (r[f.name] === id) out.push({ entity: other.name, id: r._id, label: labelOf(other, r) }); }); } }); }); return out; }
+function viewDetail(entityName){ var en = entityByName(entityName); var rows = data[entityName] || []; var selectedId = state.detailId; if (!selectedId || !rows.some(function(r){ return r._id === selectedId; })) selectedId = rows.length ? rows[0]._id : null; state.detailId = selectedId; var options = rows.map(function(r){ return '<option value="' + esc(r._id) + '"' + (r._id === selectedId ? ' selected' : '') + '>' + esc(labelOf(en, r)) + '</option>'; }).join(''); var rec = null; rows.forEach(function(r){ if (r._id === selectedId) rec = r; }); var detail = ''; if (rec) { var fields = en.fields.map(function(f){ return '<div class="row-line"><span class="muted">' + esc(f.name) + '</span><strong>' + fmtValue(f, rec) + '</strong></div>'; }).join(''); var related = relatedRecords(entityName, rec._id); detail = '<div class="panel"><h2>' + esc(labelOf(en, rec)) + '</h2>' + fields + '<div class="toolbar"><button type="button" data-action="open-edit" data-entity="' + esc(entityName) + '" data-id="' + esc(rec._id) + '">Edit this record</button><button type="button" class="danger" data-action="delete" data-entity="' + esc(entityName) + '" data-id="' + esc(rec._id) + '">Delete this record</button></div></div>' + (related.length ? '<div class="panel"><h2>Linked records</h2>' + related.map(function(item){ return '<div class="row-line"><div><strong>' + esc(item.label) + '</strong><span class="muted"> · ' + esc(item.entity) + '</span></div><button type="button" class="ghost" data-action="open-detail" data-entity="' + esc(item.entity) + '" data-id="' + esc(item.id) + '">View</button></div>'; }).join('') + '</div>' : ''); } return '<div class="toolbar"><label class="filter"><span>Record</span><select data-detail-pick="' + esc(entityName) + '">' + options + '</select></label></div>' + (detail || '<p class="muted">No records yet — add one from the ' + esc(plural(entityName).toLowerCase()) + ' screen.</p>'); }
+function openForm(entityName, id, preset){ var en = entityByName(entityName); var rec = null; if (id) { (data[entityName] || []).forEach(function(r){ if (r._id === id) rec = r; }); } var resolved = {}; if (preset) { for (var pk in preset) { resolved[pk] = preset[pk]; } en.fields.forEach(function(f){ if (f.type === 'relation' && typeof resolved[f.name] === 'string') { var target = entityByName(f.entity); var m = null; if (target) { (data[target.name] || []).forEach(function(tr){ if (labelOf(target, tr) === resolved[f.name]) m = tr; }); } if (m) resolved[f.name] = m._id; } }); } var values = {}; en.fields.forEach(function(f){ values[f.name] = rec ? rec[f.name] : (resolved[f.name] != null ? resolved[f.name] : ''); }); var fieldsHtml = en.fields.map(function(f, i){ var v = values[f.name]; var req = f.required ? ' required' : ''; var label = '<label for="f-' + i + '">' + esc(f.name) + (f.required ? ' *' : '') + '</label>'; var input = ''; if (f.type === 'select') { input = '<select id="f-' + i + '" name="f' + i + '"' + req + '>' + (f.required ? '' : '<option value="">— None —</option>') + f.options.map(function(o){ return '<option' + (String(v) === String(o) ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>'; } else if (f.type === 'relation') { var target2 = entityByName(f.entity); var opts = target2 ? (data[target2.name] || []).map(function(r){ return '<option value="' + esc(r._id) + '"' + (String(v) === String(r._id) ? ' selected' : '') + '>' + esc(labelOf(target2, r)) + '</option>'; }).join('') : ''; input = '<select id="f-' + i + '" name="f' + i + '"' + req + '>' + (f.required ? '' : '<option value="">— None —</option>') + opts + '</select>'; } else if (f.type === 'textarea') { input = '<textarea id="f-' + i + '" name="f' + i + '" rows="3"' + req + '>' + esc(String(v == null ? '' : v)) + '</textarea>'; } else if (f.type === 'yesno') { input = '<label class="check"><input type="checkbox" id="f-' + i + '" name="f' + i + '"' + (v === true || v === 'yes' || v === 'Yes' ? ' checked' : '') + '> Yes</label>'; } else { var type = (f.type === 'number' || f.type === 'currency') ? 'number' : f.type === 'date' ? 'date' : f.type === 'email' ? 'email' : f.type === 'phone' ? 'tel' : 'text'; var step = f.type === 'currency' ? ' step="0.01" min="0"' : f.type === 'number' ? ' step="any"' : ''; input = '<input id="f-' + i + '" name="f' + i + '" type="' + type + '"' + step + ' value="' + esc(String(v == null ? '' : v)) + '"' + req + '>'; } return '<div class="field">' + label + input + '</div>'; }).join(''); var modal = document.getElementById('modal'); modal.innerHTML = '<div class="overlay" data-action="close-modal"><div class="modal-card" role="dialog" aria-modal="true" aria-label="' + esc(rec ? 'Edit ' + labelOf(en, rec) : 'Add ' + en.name.toLowerCase()) + '"><h2>' + esc(rec ? 'Edit ' + labelOf(en, rec) : 'Add ' + en.name.toLowerCase()) + '</h2><form id="record-form" data-entity="' + esc(entityName) + '" data-id="' + esc(id || '') + '">' + fieldsHtml + '<p class="error" id="form-error" role="alert"></p><div class="toolbar"><button type="button" class="secondary" data-action="close-modal">Cancel</button><button type="submit">Save ' + esc(en.name.toLowerCase()) + '</button></div></form></div></div>'; modal.classList.add('open'); var first = modal.querySelector('input, select, textarea'); if (first) first.focus(); }
+function closeModal(){ var modal = document.getElementById('modal'); if (modal) { modal.innerHTML = ''; modal.classList.remove('open'); } }
+function saveForm(form){ var en = entityByName(form.getAttribute('data-entity')); var id = form.getAttribute('data-id') || ''; var fd = new FormData(form); var rec = {}; var missing = []; en.fields.forEach(function(f, i){ var raw = fd.get('f' + i); var value; if (f.type === 'yesno') value = raw === 'on'; else if (f.type === 'number' || f.type === 'currency') value = (raw === '' || raw == null) ? '' : Number(raw); else value = raw == null ? '' : String(raw); if (f.required && (value === '' || value == null)) missing.push(f.name); rec[f.name] = value; }); if (missing.length) { var err = document.getElementById('form-error'); if (err) err.textContent = 'Fill in: ' + missing.join(', ') + '.'; return; } var rows = data[en.name] || []; if (id) { for (var i = 0; i < rows.length; i++) { if (rows[i]._id === id) { var keep = rows[i]._id; var created = rows[i]._created; for (var k in rec) rows[i][k] = rec[k]; rows[i]._id = keep; rows[i]._created = created; break; } } } else { rec._id = uid(); rec._created = Date.now(); rows.unshift(rec); } save(); closeModal(); render(); toast('Saved.'); }
+function render(){ renderNav(); var view = document.getElementById('view'); var title = document.getElementById('view-title'); var target = currentTarget(); if (target.kind === 'entity') { title.textContent = plural(target.entity); view.innerHTML = viewEntity(target.entity); } else if (target.kind === 'workflow') { title.textContent = target.workflow; view.innerHTML = viewWorkflow(target.workflow); } else if (target.kind === 'detail') { title.textContent = target.entity + ' detail'; view.innerHTML = viewDetail(target.entity); } else { title.textContent = 'Overview'; view.innerHTML = viewOverview(); } window.scrollTo(0, 0); }
+document.addEventListener('click', function(e){ var t = e.target.closest ? e.target.closest('[data-action]') : null; if (!t) return; var a = t.getAttribute('data-action'); if (a === 'nav') { go(t.getAttribute('data-view')); } else if (a === 'open-add') { openForm(t.getAttribute('data-entity'), null, null); } else if (a === 'open-edit') { openForm(t.getAttribute('data-entity'), t.getAttribute('data-id'), null); } else if (a === 'delete') { var en = entityByName(t.getAttribute('data-entity')); var rows = data[t.getAttribute('data-entity')] || []; var rec = null; rows.forEach(function(r){ if (r._id === t.getAttribute('data-id')) rec = r; }); if (rec && confirm('Delete "' + labelOf(en, rec) + '"? This cannot be undone.')) { data[t.getAttribute('data-entity')] = rows.filter(function(r){ return r._id !== t.getAttribute('data-id'); }); save(); render(); toast('Deleted.'); } } else if (a === 'close-modal') { if (t.classList.contains('overlay') ? e.target === t : true) closeModal(); } else if (a === 'move') { var mEntity = t.getAttribute('data-entity'); var mField = t.getAttribute('data-field'); var mId = t.getAttribute('data-id'); var mTo = t.getAttribute('data-to'); (data[mEntity] || []).forEach(function(r){ if (r._id === mId) r[mField] = mTo; }); save(); render(); toast('Moved to ' + mTo + '.'); } else if (a === 'wf-action') { var wf = workflowByName(t.getAttribute('data-workflow')); var act = wf.actions[Number(t.getAttribute('data-index'))]; if (act.type === 'moveAll') { var count = 0; (data[act.entity] || []).forEach(function(r){ if (String(r[act.statusField]) === act.from) count++; }); if (count === 0) { toast('Nothing to move — no records in ' + act.from + '.'); return; } if (confirm('Move ' + count + ' record' + (count === 1 ? '' : 's') + ' from ' + act.from + ' to ' + act.to + '?')) { (data[act.entity] || []).forEach(function(r){ if (String(r[act.statusField]) === act.from) r[act.statusField] = act.to; }); save(); render(); toast('Moved ' + count + ' record' + (count === 1 ? '' : 's') + ' to ' + act.to + '.'); } } else if (act.type === 'create') { openForm(act.entity, null, act.preset || {}); } } else if (a === 'reset') { if (confirm('Reset all data back to the sample records? Your changes will be lost.')) { data = seed(); save(); render(); toast('Sample data restored.'); } } else if (a === 'sort') { var sEnt = t.getAttribute('data-entity'); var sField = t.getAttribute('data-field'); var cur = state.sort[sEnt]; state.sort[sEnt] = cur && cur.field === sField ? { field: sField, dir: cur.dir === 'asc' ? 'desc' : 'asc' } : { field: sField, dir: 'asc' }; render(); } else if (a === 'clear-filters') { state.filters[t.getAttribute('data-entity')] = {}; state.search[t.getAttribute('data-entity')] = ''; render(); } else if (a === 'open-detail') { state.detailId = t.getAttribute('data-id'); go('detail:' + t.getAttribute('data-entity')); } });
+document.addEventListener('submit', function(e){ if (e.target && e.target.id === 'record-form') { e.preventDefault(); saveForm(e.target); } });
+document.addEventListener('input', function(e){ var s = e.target.getAttribute && e.target.getAttribute('data-search'); if (s) { state.search[s] = e.target.value; refreshList(s); } });
+document.addEventListener('change', function(e){ var f = e.target.getAttribute && e.target.getAttribute('data-filter'); if (f) { var field = e.target.getAttribute('data-field'); if (!state.filters[f]) state.filters[f] = {}; state.filters[f][field] = e.target.value; refreshList(f); return; } var d = e.target.getAttribute && e.target.getAttribute('data-detail-pick'); if (d) { state.detailId = e.target.value; render(); } });
+document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeModal(); });
+render();`;
+
+export function softwareAppHtml(product: Obj): string {
+  const spec = normalizeSoftwareSpec(product) ?? fallbackSoftwareSpec(product);
+  const title = esc(spec.title);
+  const summary = esc(spec.summary);
+  const key = `forgeai-app-${slug(spec.title)}`;
+  const specJson = JSON.stringify(spec).replace(/</g, "\\u003c");
+  const script = APP_SCRIPT.replace("__SPEC__", specJson).replace("__KEY__", key);
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${APP_CSS}</style></head><body><div class="app"><aside class="sidebar"><div class="brand"><h1>${title}</h1><p>${summary}</p></div><nav id="nav" aria-label="App sections"></nav><div class="side-foot"><p>Local prototype — data stays in this browser.</p><button type="button" class="secondary small" data-action="reset">Reset sample data</button></div></aside><main class="main"><div class="topbar"><h2 id="view-title">Overview</h2></div><div id="view"></div><footer>This is a local prototype built by Forge AI. Data is stored only in this browser — add a secure backend, authentication, backups, and access controls before using it with real business data. <button type="button" class="ghost" data-action="reset">Reset sample data</button></footer></main></div><div id="modal"></div><div id="toast" role="status"></div><script>${script}</script></body></html>`;
+}
+
 function appHtml(product: Obj, dashboard = false): string {
   const title = esc(s(product.title, dashboard ? "Work Management Workspace" : "Business App"));
   const summary = esc(s(product.summary));
@@ -285,22 +635,7 @@ function appHtml(product: Obj, dashboard = false): string {
       .join("");
     return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>*{box-sizing:border-box}body{margin:0;background:#f4f6f9;color:#172235;font:15px system-ui}header{background:#172235;color:white;padding:26px max(20px,calc((100% - 1160px)/2))}main{max-width:1160px;margin:26px auto;padding:0 18px}.muted{color:#64748b}.toolbar,.panel,.column{background:white;border:1px solid #e1e6ee;border-radius:14px;padding:16px}.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:18px}input,select{padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:white;color:#172235}button{padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:white;cursor:pointer}button.secondary{background:#e9eef5;color:#172235}.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;align-items:start}.column{min-height:160px;background:#f9fafc}.column h2{font-size:14px;margin:0 0 12px}.task{background:white;border:1px solid #e1e6ee;border-radius:10px;padding:12px;margin:9px 0;box-shadow:0 1px 2px #0f172a08}.task strong{display:block}.task small{display:block;color:#64748b;margin-top:7px}.task select{width:100%;margin-top:10px}.chip{display:inline-block;background:#edf2f7;border-radius:999px;padding:5px 9px;margin:4px;font-size:12px;color:#475569}.panel{margin:16px 0}.panel h2{font-size:17px;margin:0 0 8px}.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:9px}.form input{width:100%}.empty{color:#94a3b8;font-size:13px;padding:12px}footer{color:#64748b;margin:24px 0;font-size:12px}@media(max-width:560px){header{padding:22px 18px}}</style><header><h1>${title}</h1><p>${summary}</p><small>Interactive local workspace · sample data is stored in this browser only</small></header><main><section class="toolbar"><input id="search" placeholder="Search tasks…" aria-label="Search tasks"><select id="filter"><option value="all">All priorities</option><option>High</option><option>Medium</option><option>Low</option></select><button class="secondary" id="reset">Reset sample data</button></section><section class="panel"><h2>Add a task</h2><form class="form" id="add"><input name="title" placeholder="Task name" aria-label="Task name" required><input name="owner" placeholder="Owner" aria-label="Owner"><input name="dueDate" type="date" aria-label="Due date"><select name="priority" aria-label="Priority"><option>Medium</option><option>High</option><option>Low</option></select><button>Add task</button></form></section><section class="board" id="board" aria-live="polite"></section><section class="panel"><h2>Workspace structure</h2><p class="muted">Generated task fields and operating views</p><div>${fieldSummary || '<span class="chip">Task name</span><span class="chip">Owner</span><span class="chip">Status</span><span class="chip">Due date</span>'}</div>${views.map((v) => `<p><strong>${esc(s(v.name))}</strong> — ${esc(s(v.purpose))}</p>`).join("")}</section><section class="panel"><h2>Suggested reports</h2>${reports.map((r) => `<p><strong>${esc(s(r.name))}</strong> — ${esc(s(r.metric))}<br><span class="muted">${esc(s(r.calculation))}</span></p>`).join("") || '<p class="muted">Reports are defined in the project specification.</p>'}</section><footer>Starter workspace preview. Data is local to this browser. For company-wide use, connect a secure hosted database, user authentication, permissions, backups, and audit logging before importing real business data.</footer></main><script>const key='forgeai-work-${slug(title)}';const initial=${initialTasks};const statuses=${initialStatuses};let tasks=JSON.parse(localStorage.getItem(key)||'null')||initial;const $=id=>document.getElementById(id);const escHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));function draw(){const q=$('search').value.toLowerCase();const priority=$('filter').value;$('board').innerHTML=statuses.map(status=>{const rows=tasks.filter(t=>String(t.status||statuses[0])===status&&(!q||JSON.stringify(t).toLowerCase().includes(q))&&(priority==='all'||String(t.priority||'Medium').toLowerCase()===priority.toLowerCase()));return '<section class="column"><h2>'+escHtml(status)+' <span class="muted">('+rows.length+')</span></h2>'+ (rows.map(t=>{const index=tasks.indexOf(t);return '<article class="task"><strong>'+escHtml(t.title||t.name||'Untitled task')+'</strong><small>'+escHtml(t.owner||t.assignee||'Unassigned')+' · '+escHtml(t.priority||'Medium')+(t.dueDate||t.due_date?' · Due '+escHtml(t.dueDate||t.due_date):'')+'</small><select aria-label="Change task status" onchange="moveTask('+index+',this.value)">'+statuses.map(s=>'<option '+(s===status?'selected':'')+'>'+escHtml(s)+'</option>').join('')+'</select></article>'}).join('')||'<p class="empty">No tasks in this stage.</p>')+'</section>'}).join('');localStorage.setItem(key,JSON.stringify(tasks))}window.moveTask=(i,status)=>{if(tasks[i]){tasks[i].status=status;draw()}};$('add').addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(e.target);tasks.unshift({title:fd.get('title'),owner:fd.get('owner'),dueDate:fd.get('dueDate'),priority:fd.get('priority'),status:statuses[0]});e.target.reset();draw()});$('search').addEventListener('input',draw);$('filter').addEventListener('change',draw);$('reset').addEventListener('click',()=>{tasks=initial;draw()});draw();</script></html>`;
   }
-  const entities = arr(product.entities).filter((x) => x && typeof x === "object") as Obj[];
-  const entity = entities[0] ?? {
-    name: "Record",
-    fields: [
-      { name: "Name", type: "text" },
-      { name: "Status", type: "text" },
-    ],
-  };
-  const fields = arr(entity.fields)
-    .filter((x) => x && typeof x === "object")
-    .slice(0, 8) as Obj[];
-  const fieldNames = fields.map((f) => s(f.name, "Field"));
-  const sample = arr(product.sampleRecords)
-    .filter((x) => x && typeof x === "object")
-    .slice(0, 12) as Obj[];
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#172235;font:15px system-ui}header{background:#172235;color:white;padding:26px max(20px,calc((100% - 1050px)/2))}main{max-width:1050px;margin:28px auto;padding:0 18px}.panel{background:white;border:1px solid #e1e6ee;border-radius:14px;padding:18px;margin-bottom:18px}form{display:flex;flex-wrap:wrap;gap:10px}input{padding:10px;border:1px solid #ccd4df;border-radius:8px;min-width:150px}button{padding:10px 15px;border:0;border-radius:8px;background:#2563eb;color:white;cursor:pointer}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px;border-bottom:1px solid #e5eaf0}th{color:#64748b}td button{background:#b42318;padding:6px 9px}small{color:#64748b}</style><header><h1>${title}</h1><p>${summary}</p><small>Local prototype · data stays in this browser</small></header><main><section class="panel"><h2>${esc(s(entity.name, "Records"))}</h2><form id="add">${fields.map((f, i) => `<input name="f${i}" placeholder="${esc(s(f.name, "Field"))}" aria-label="${esc(s(f.name, "Field"))}" ${f.required === true ? "required" : ""}>`).join("")}<button>Add record</button></form></section><section class="panel"><table><thead><tr>${fieldNames.map((f) => `<th>${esc(f)}</th>`).join("")}<th>Action</th></tr></thead><tbody id="rows"></tbody></table></section><p><small>This starter uses browser localStorage only. Add a secure backend, authentication, backups and access controls before real customer or business-critical use.</small></p></main><script>const key='forgeai-${slug(title)}';let rows=JSON.parse(localStorage.getItem(key)||'${JSON.stringify(sample).replace(/</g, "\\u003c")}');const fields=${JSON.stringify(fieldNames).replace(/</g, "\\u003c")};function draw(){document.getElementById('rows').innerHTML=rows.map((r,i)=>'<tr>'+fields.map(f=>'<td>'+String(r[f]??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))+'</td>').join('')+'<td><button onclick="removeRow('+i+')">Delete</button></td></tr>').join('');localStorage.setItem(key,JSON.stringify(rows))}function removeRow(i){rows.splice(i,1);draw()}document.getElementById('add').addEventListener('submit',e=>{e.preventDefault();const fd=new FormData(e.target);const row={};fields.forEach((f,i)=>row[f]=fd.get('f'+i));rows.push(row);e.target.reset();draw()});draw();</script></html>`;
+  return softwareAppHtml(product);
 }
 
 export async function downloadProduct(kind: string, product: Obj): Promise<void> {

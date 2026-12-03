@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Download, FileJson, LoaderCircle, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { backend } from "@/lib/backend";
 import { saveProductProject, type ProductPlan } from "@/lib/api";
-import { downloadProduct } from "@/lib/product-artifacts";
+import { downloadProduct, softwareAppHtml } from "@/lib/product-artifacts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -19,8 +19,9 @@ const DETAILS: Record<
   software: {
     title: "Custom Business Software",
     intro:
-      "Create a purpose-built app concept and a working local prototype with editable records.",
-    output: "Download a standalone HTML prototype plus the full product blueprint.",
+      "Generate a working app — every record editable, screens you can navigate, workflows you can run, data saved in your browser.",
+    output:
+      "Download the same standalone HTML app you previewed — it runs in any browser, no server needed.",
     prompt: "What should the software help people manage?",
   },
   spreadsheet: {
@@ -70,7 +71,22 @@ export function ProductBuilder({
   const [saved, setSaved] = useState(!!savedId);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<"preview" | "data">("preview");
+  const [view, setView] = useState<"app" | "preview" | "data">(
+    kind === "software" && initialPlan?.product ? "app" : "preview",
+  );
+
+  // The preview iframe shows the exact same HTML the download contains: one
+  // blob URL built from softwareAppHtml(product), revoked when it changes.
+  const appPreviewUrl = useMemo(() => {
+    if (kind !== "software" || !product) return null;
+    return URL.createObjectURL(new Blob([softwareAppHtml(product)], { type: "text/html" }));
+  }, [kind, product]);
+  useEffect(
+    () => () => {
+      if (appPreviewUrl) URL.revokeObjectURL(appPreviewUrl);
+    },
+    [appPreviewUrl],
+  );
 
   async function generate() {
     if (name.trim().length < 2 || description.trim().length < 20) {
@@ -92,7 +108,7 @@ export function ProductBuilder({
         throw new Error(body.error || "The product could not be generated.");
       setProduct(body.product);
       setSaved(false);
-      setView("preview");
+      setView(kind === "software" ? "app" : "preview");
       toast.success("Your product draft is ready.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Generation failed. Please try again.");
@@ -278,6 +294,15 @@ export function ProductBuilder({
                 </div>
               </div>
               <div className="mt-5 flex gap-2 border-b border-border pb-2">
+                {kind === "software" && (
+                  <Button
+                    size="sm"
+                    variant={view === "app" ? "secondary" : "ghost"}
+                    onClick={() => setView("app")}
+                  >
+                    Working app
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant={view === "preview" ? "secondary" : "ghost"}
@@ -293,7 +318,26 @@ export function ProductBuilder({
                   <FileJson className="size-4" /> Full structure
                 </Button>
               </div>
-              {view === "data" ? (
+              {view === "app" && kind === "software" ? (
+                <div className="mt-4">
+                  {appPreviewUrl ? (
+                    <iframe
+                      src={appPreviewUrl}
+                      title="Working app preview"
+                      className="h-[600px] w-full rounded-xl border border-border bg-white"
+                      sandbox="allow-scripts allow-same-origin"
+                    />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      The app preview will appear here.
+                    </p>
+                  )}
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    This is the same app the download contains — try adding, editing and moving
+                    records. Data is stored in your browser only.
+                  </p>
+                </div>
+              ) : view === "data" ? (
                 <pre className="mt-4 max-h-[550px] overflow-auto rounded-xl bg-muted p-4 text-xs leading-relaxed">
                   {JSON.stringify(product, null, 2)}
                 </pre>

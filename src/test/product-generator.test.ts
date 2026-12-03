@@ -10,27 +10,140 @@ import { validProduct } from "../lib/product-generator.server";
 const software = {
   title: "Job tracker",
   summary: "Track jobs from quote to invoice.",
+  primaryUser: "Owner",
   entities: [
-    { name: "Job", fields: [{ name: "Title", type: "text", required: true }] },
-    { name: "Customer", fields: [{ name: "Name", type: "text", required: true }] },
+    {
+      name: "Customer",
+      labelField: "Name",
+      fields: [
+        { name: "Name", type: "text", required: true },
+        { name: "Email", type: "email", required: true },
+        { name: "Phone", type: "phone", required: false },
+      ],
+    },
+    {
+      name: "Job",
+      labelField: "Title",
+      fields: [
+        { name: "Title", type: "text", required: true },
+        { name: "Customer", type: "relation", entity: "Customer", required: true },
+        {
+          name: "Status",
+          type: "select",
+          options: ["Quoted", "Scheduled", "In progress", "Done"],
+          required: true,
+        },
+        { name: "Quoted price", type: "currency", required: false },
+        { name: "Due date", type: "date", required: false },
+      ],
+    },
+  ],
+  relationships: [{ from: "Job", field: "Customer", to: "Customer", kind: "belongsTo" }],
+  workflows: [
+    {
+      name: "Job pipeline",
+      description: "Move jobs from quote to done.",
+      entity: "Job",
+      statusField: "Status",
+      stages: [
+        { name: "Quoted", allowedNext: ["Scheduled"] },
+        { name: "Scheduled", allowedNext: ["In progress"] },
+        { name: "In progress", allowedNext: ["Done"] },
+        { name: "Done", allowedNext: [] },
+      ],
+      actions: [
+        {
+          label: "Schedule all quoted jobs",
+          type: "moveAll",
+          entity: "Job",
+          statusField: "Status",
+          from: "Quoted",
+          to: "Scheduled",
+        },
+      ],
+      steps: ["Send the quote", "Book the visit", "Do the work", "Mark done and invoice"],
+    },
+    {
+      name: "Follow up quotes",
+      description: "Chase quotes that went quiet.",
+      entity: "Job",
+      statusField: "Status",
+      stages: [
+        { name: "Quoted", allowedNext: ["Scheduled"] },
+        { name: "Scheduled", allowedNext: ["In progress"] },
+        { name: "In progress", allowedNext: ["Done"] },
+        { name: "Done", allowedNext: [] },
+      ],
+      actions: [
+        {
+          label: "Add a follow-up job",
+          type: "create",
+          entity: "Job",
+          preset: { Status: "Quoted" },
+        },
+      ],
+    },
   ],
   screens: [
-    { name: "Jobs", purpose: "List jobs", components: ["Table"] },
-    { name: "Job detail", purpose: "One job", components: ["Form"] },
-    { name: "Customers", purpose: "List customers", components: ["Table"] },
+    {
+      name: "Overview",
+      purpose: "Live counts and totals",
+      components: ["Metric cards", "Pipeline summary"],
+    },
+    {
+      name: "Jobs",
+      purpose: "List and manage jobs",
+      components: ["Search", "Filters", "Table", "Add/edit form"],
+    },
+    {
+      name: "Customers",
+      purpose: "List and manage customers",
+      components: ["Search", "Table", "Add/edit form"],
+    },
   ],
-  workflows: [
-    { name: "Quote job", steps: ["Enter details", "Send quote"] },
-    { name: "Start job", steps: ["Confirm", "Schedule"] },
-    { name: "Invoice job", steps: ["Mark done", "Send invoice"] },
+  dashboardMetrics: [
+    {
+      label: "Open jobs",
+      entity: "Job",
+      aggregation: "count",
+      filter: { field: "Status", value: "Quoted" },
+    },
+    {
+      label: "Quoted value",
+      entity: "Job",
+      field: "Quoted price",
+      aggregation: "sum",
+      format: "currency",
+    },
   ],
-  sampleRecords: [{ job: "Fix tap" }, { job: "Fit boiler" }],
+  sampleRecords: {
+    Customer: [
+      { Name: "Acme Plumbing", Email: "office@acme.example", Phone: "555-0100" },
+      { Name: "Baker Homes", Email: "hello@baker.example", Phone: "555-0101" },
+    ],
+    Job: [
+      {
+        Title: "Fix tap",
+        Customer: "Acme Plumbing",
+        Status: "Quoted",
+        "Quoted price": 120,
+        "Due date": "2026-12-10",
+      },
+      {
+        Title: "Fit boiler",
+        Customer: "Baker Homes",
+        Status: "Scheduled",
+        "Quoted price": 850,
+        "Due date": "2026-12-12",
+      },
+    ],
+  },
   acceptanceCriteria: [
     "Create a job",
     "Edit a job",
     "Delete a job",
     "Search jobs",
-    "Filter by status",
+    "Move a job through the pipeline",
   ],
 };
 
@@ -232,6 +345,66 @@ describe("validProduct", () => {
     expect(validProduct("software", { ...software, entities: software.entities.slice(0, 1) })).toBe(
       false,
     );
+  });
+
+  it("rejects software whose field has no usable type", () => {
+    const thin = structuredClone(software);
+    delete (thin.entities[1]!.fields[0]! as Record<string, unknown>).type;
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects software whose select field has no options", () => {
+    const thin = structuredClone(software);
+    delete (thin.entities[1]!.fields[2]! as Record<string, unknown>).options;
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects software whose relation points at an unknown entity", () => {
+    const thin = structuredClone(software);
+    (thin.entities[1]!.fields[1]! as Record<string, unknown>).entity = "Supplier";
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects software whose screen has no components", () => {
+    const thin = structuredClone(software);
+    thin.screens[1]!.components = [];
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects software whose workflow has no stages", () => {
+    const thin = structuredClone(software);
+    delete (thin.workflows[0]! as Record<string, unknown>).stages;
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects software whose workflow transition names an unknown stage", () => {
+    const thin = structuredClone(software);
+    thin.workflows[0]!.stages[0]!.allowedNext = ["Archived"];
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects software whose workflow stage does not cover a status option", () => {
+    const thin = structuredClone(software);
+    thin.workflows[0]!.stages = thin.workflows[0]!.stages.slice(0, 3);
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects software whose sum metric names no numeric field", () => {
+    const thin = structuredClone(software);
+    delete (thin.dashboardMetrics[1] as Record<string, unknown>).field;
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects software whose sample records miss an entity", () => {
+    const thin = structuredClone(software);
+    delete (thin.sampleRecords as Record<string, unknown>).Job;
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects software whose sample record lacks the label field", () => {
+    const thin = structuredClone(software);
+    delete (thin.sampleRecords.Customer[0]! as Record<string, unknown>).Name;
+    expect(validProduct("software", thin)).toBe(false);
   });
 
   it("accepts a spreadsheet with three sheets and three formulas", () => {
