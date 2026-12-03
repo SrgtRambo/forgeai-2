@@ -1,0 +1,387 @@
+// Dispatcher tests (connectors layer): success, not-connected,
+// provider failure, validation, and idempotency — all against fakes,
+// never a real provider call.
+import { describe, expect, it, vi } from "vitest";
+import type { ConnectionAnswer } from "../lib/connections.server";
+import type { ConnectorQueryBuilder, ConnectorTable, ConnectorsDb } from "../lib/connectors/db";
+import { dispatchConnectorAction } from "../lib/connectors/dispatch";
+import type { OwnerConnectionFetch, PersonConnectionFetch } from "../lib/connectors/gmail";
+
+// ── Fake Supabase client ────────────────────────────────────────────────
+// In-memory rows per table; supports the query shapes the dispatcher
+// and Slack helpers use (select/insert/update/upsert/delete + eq +
+// maybeSingle/single + bare await).
+
+type Row = Record<string, unknown>;
+
+class FakeQuery implements ConnectorQueryBuilder {
+  private filters: Array<{ col: string; value: unknown }> = [];
+  private onConflict: string | null = null;
+
+  constructor(
+    private db: FakeDb,
+    private table: string,
+    private kind: "select" | "insert" | "update" | "upsert" | "delete",
+    private values: Row | Row[] | null = null,
+  ) {}
+
+  eq(column: string, value: unknown): ConnectorQueryBuilder {
+    this.filters.push({ col: column, value });
+    return this;
+  }
+  select(_columns?: string): ConnectorQueryBuilder {
+    return this;
+  }
+  insert(values: Row | Row[]): ConnectorQueryBuilder {
+    this.kind = "insert";
+    this.values = values;
+    return this;
+  }
+  update(values: Row): ConnectorQueryBuilder {
+    this.kind = "update";
+    this.values = values;
+    return this;
+  }
+  upsert(values: Row | Row[], options?: { onConflict?: string }): ConnectorQueryBuilder {
+    this.kind = "upsert";
+    this.values = values;
+    this.onConflict = options?.onConflict ?? null;
+    return this;
+  }
+  delete(): ConnectorQueryBuilder {
+    this.kind = "delete";
+    return this;
+  }
+
+  private rows(): Row[] {
+    return (this.db.tables[this.table] ??= []);
+  }
+  private filtered(): Row[] {
+    return this.rows().filter((r) => this.filters.every((f) => r[f.col] === f.value));
+  }
+
+  private exec(): { data: unknown; error: { message: string } | null } {
+    if (this.kind === "insert") {
+      const rows = (Array.isArray(this.values) ? this.values : [this.values as Row]).map((v) => ({ ...v }));
+      this.rows().push(...rows);
+      return { data: rows, error: null };
+    }
+    if (this.kind === "update") {
+      const matched = this.filtered();
+      for (const r of matched) Object.assign(r, this.values);
+      return { data: matched, error: null };
+    }
+    if (this.kind === "upsert") {
+      const target = this.rows();
+      const conflictCols = this.onConflict ? this.onConflict.split(",").map((c) => c.trim()) : [];
+      const out = (Array.isArray(this.values) ? this.values : [this.values as Row]).map((v) => {
+        const existing = conflictCols.length
+          ? target.find((r) => conflictCols.every((c) => r[c] === v[c]))
+          : undefined;
+        if (existing) {
+          Object.assign(existing, v);
+          return existing;
+        }
+        const row = { ...v };
+        target.push(row);
+        return row;
+      });
+      return { data: out, error: null };
+    }
+    if (this.kind === "delete") {
+      const matched = this.filtered();
+      this.db.tables[this.table] = this.rows().filter((r) => !matched.includes(r));
+      return { data: matched, error: null };
+    }
+    return { data: this.filtered(), error: null };
+  }
+
+  maybeSingle(): PromiseLike<{ data: unknown; error: { message: string } | null }> {
+    const found = this.filtered()[0] ?? null;
+    return Promise.resolve({ data: found, error: null });
+  }
+  single(): PromiseLike<{ data: unknown; error: { message: string } | null }> {
+    return this.maybeSingle();
+  }
+  then<TResult1 = { data: unknown; error: { message: string } | null }, TResult2 = never>(
+    onfulfilled?: ((value: { data: unknown; error: { message: string } | null }) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): PromiseLike<TResult1 | TResult2> {
+    return Promise.resolve(this.exec()).then(onfulfilled, onrejected);
+  }
+}
+
+class FakeDb implements ConnectorsDb {
+  tables: Record<string, Row[]> = {};
+  from(table: string): ConnectorTable {
+    const q = (kind: "select" | "insert" | "update" | "upsert" | "delete", values?: Row | Row[]) =>
+      new FakeQuery(this, table, kind, values ?? null);
+    return {
+      select: () => q("select"),
+      insert: (values) => q("insert", values),
+      update: (values) => q("update", values as Row),
+      upsert: (values, options) => {
+        const query = q("upsert", values);
+        return query.upsert(values, options);
+      },
+      delete: () => q("delete"),
+    };
+  }
+}
+
+// ── Fake provider answers ───────────────────────────────────────────────
+
+function answer(body: unknown, opts: { ok?: boolean; status?: number; repeated?: "done" | "unknown" } = {}): ConnectionAnswer {
+  return {
+    ok: opts.ok ?? true,
+    status: opts.status ?? 200,
+    headers: { "content-type": "application/json" },
+    ...(opts.repeated ? { repeated: opts.repeated } : {}),
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+const ctx = { ownerUserId: "owner-1", idempotencyKey: "key-1" };
+
+describe("dispatchConnectorAction — gmail", () => {
+  it("sends via the owner connection and returns the Gmail message id", async () => {
+    const calls: Array<{ provider: string; address: string }> = [];
+    const connectionFetch: OwnerConnectionFetch = async (provider, address, init) => {
+      calls.push({ provider, address });
+      const body = init?.body as { raw?: string } | undefined;
+      expect(typeof body?.raw).toBe("string");
+      // The raw message decodes to the exact mail.
+      const decoded = Buffer.from(body!.raw!, "base64url").toString("utf-8");
+      expect(decoded).toContain("To: visitor@example.com");
+      expect(decoded).toContain("Subject: Hello");
+      expect(decoded).toContain("Thanks for writing.");
+      return answer({ id: "msg-123" });
+    };
+    const result = await dispatchConnectorAction(
+      { connector: "gmail", action: "send_email", input: { to: "visitor@example.com", subject: "Hello", text: "Thanks for writing." } },
+      ctx,
+      { connectionFetch, db: new FakeDb() },
+    );
+    expect(result).toEqual({ ok: true, providerId: "msg-123" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual({ provider: "gmail", address: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send" });
+  });
+
+  it("returns notConnected when neither connection exists", async () => {
+    const result = await dispatchConnectorAction(
+      { connector: "gmail", action: "send_email", input: { to: "a@b.co", subject: "Hi", text: "Hi" } },
+      ctx,
+      { connectionFetch: async () => null, db: new FakeDb() },
+    );
+    expect(result).toEqual({ ok: false, error: "Connect Gmail in Studio first.", notConnected: true });
+  });
+
+  it("falls back to the signed-in owner's connection with an actionKey", async () => {
+    let seenKey: string | undefined;
+    const myConnectionFetch: PersonConnectionFetch = async (_person, app, _address, init) => {
+      seenKey = init?.actionKey;
+      expect(app).toBe("gmail");
+      return answer({ id: "msg-9" });
+    };
+    const result = await dispatchConnectorAction(
+      { connector: "gmail", action: "send_email", input: { to: "a@b.co", subject: "Hi", text: "Hi" } },
+      { ...ctx, sessionToken: "sess-1" },
+      { connectionFetch: async () => null, myConnectionFetch, db: new FakeDb() },
+    );
+    expect(result).toEqual({ ok: true, providerId: "msg-9" });
+    expect(seenKey).toBe("gmail-send:key-1");
+  });
+
+  it("treats a repeated interactive send as success, not not-connected", async () => {
+    const myConnectionFetch: PersonConnectionFetch = async () => answer(null, { repeated: "done" });
+    const result = await dispatchConnectorAction(
+      { connector: "gmail", action: "send_email", input: { to: "a@b.co", subject: "Hi", text: "Hi" } },
+      { ...ctx, sessionToken: "sess-1" },
+      { connectionFetch: async () => null, myConnectionFetch },
+    );
+    expect(result).toEqual({ ok: true });
+  });
+
+  it("returns a provider failure as an error, not not-connected", async () => {
+    const result = await dispatchConnectorAction(
+      { connector: "gmail", action: "send_email", input: { to: "a@b.co", subject: "Hi", text: "Hi" } },
+      ctx,
+      { connectionFetch: async () => answer({ error: "boom" }, { ok: false, status: 500 }), db: new FakeDb() },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.notConnected).toBeUndefined();
+  });
+
+  it("rejects invalid input without calling the provider", async () => {
+    const connectionFetch = vi.fn(async () => answer({ id: "x" }));
+    const result = await dispatchConnectorAction(
+      { connector: "gmail", action: "send_email", input: { to: "not-an-email", subject: "Hi", text: "Hi" } },
+      ctx,
+      { connectionFetch },
+    );
+    expect(result.ok).toBe(false);
+    expect(connectionFetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects a mismatched connector/action pair", async () => {
+    const result = await dispatchConnectorAction(
+      { connector: "gmail", action: "create_event", input: {} },
+      ctx,
+      {},
+    );
+    expect(result).toEqual({ ok: false, error: "Invalid action for gmail: expected send_email." });
+  });
+});
+
+describe("dispatchConnectorAction — google_calendar", () => {
+  const eventInput = {
+    summary: "Booking: Ana",
+    startIso: "2026-12-10T15:00:00.000Z",
+    endIso: "2026-12-10T16:00:00.000Z",
+  };
+
+  it("creates the event via the owner connection", async () => {
+    const connectionFetch: OwnerConnectionFetch = async (_provider, address, init) => {
+      expect(address).toBe("https://www.googleapis.com/calendar/v3/calendars/primary/events");
+      const body = init?.body as Record<string, unknown>;
+      expect(body.summary).toBe("Booking: Ana");
+      expect(body.start).toEqual({ dateTime: "2026-12-10T15:00:00.000Z", timeZone: "UTC" });
+      return answer({ id: "evt-1" });
+    };
+    const result = await dispatchConnectorAction(
+      { connector: "google_calendar", action: "create_event", input: eventInput },
+      ctx,
+      { connectionFetch, db: new FakeDb() },
+    );
+    expect(result).toEqual({ ok: true, providerId: "evt-1" });
+  });
+
+  it("returns notConnected when no calendar connection exists", async () => {
+    const result = await dispatchConnectorAction(
+      { connector: "google_calendar", action: "create_event", input: eventInput },
+      ctx,
+      { connectionFetch: async () => null, db: new FakeDb() },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.notConnected).toBe(true);
+  });
+
+  it("rejects an event whose end is before its start", async () => {
+    const connectionFetch = vi.fn(async () => answer({ id: "x" }));
+    const result = await dispatchConnectorAction(
+      { connector: "google_calendar", action: "create_event", input: { ...eventInput, endIso: "2026-12-10T14:00:00.000Z" } },
+      ctx,
+      { connectionFetch },
+    );
+    expect(result.ok).toBe(false);
+    expect(connectionFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("dispatchConnectorAction — slack", () => {
+  const webhook = "https://hooks.slack.com/services/T000/B000/secret";
+
+  function dbWithWebhook(verifiedAt: string | null = null): FakeDb {
+    const db = new FakeDb();
+    db.tables.forge_connection_secrets = [
+      { owner_id: "owner-1", connector: "slack", secret_name: "webhook_url", secret_value: webhook, verified_at: verifiedAt },
+    ];
+    return db;
+  }
+
+  it("posts via the stored webhook and marks it verified", async () => {
+    const db = dbWithWebhook(null);
+    const posted: Array<{ url: string; body: unknown }> = [];
+    const fetchFn = async (url: string, init: { method: string; body?: string }) => {
+      posted.push({ url, body: JSON.parse(init.body ?? "{}") });
+      return { ok: true, status: 200, json: async () => ({ ok: true, ts: "123.456" }), text: async () => "" };
+    };
+    const result = await dispatchConnectorAction(
+      { connector: "slack", action: "post_message", input: { text: "New booking!" } },
+      ctx,
+      { connectionFetch: async () => null, fetchFn, db },
+    );
+    expect(result).toEqual({ ok: true, providerId: "123.456" });
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.url).toBe(webhook);
+    expect(posted[0]!.body).toEqual({ text: "New booking!" });
+    expect(db.tables.forge_connection_secrets![0]!.verified_at).toBeTruthy();
+  });
+
+  it("prefers a Foundable Slack connection over the webhook", async () => {
+    const db = dbWithWebhook(null);
+    const fetchFn = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: true, ts: "w" }), text: async () => "" }));
+    const connectionFetch: OwnerConnectionFetch = async (provider, address) => {
+      expect(provider).toBe("slack");
+      expect(address).toBe("https://slack.com/api/chat.postMessage");
+      return answer({ ok: true, ts: "999.001" });
+    };
+    const result = await dispatchConnectorAction(
+      { connector: "slack", action: "post_message", input: { text: "Hi" } },
+      ctx,
+      { connectionFetch, fetchFn, db },
+    );
+    expect(result).toEqual({ ok: true, providerId: "999.001" });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the webhook when the Foundable connection refuses", async () => {
+    const db = dbWithWebhook(null);
+    const fetchFn = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, ts: "1.2" }), text: async () => "" });
+    const connectionFetch: OwnerConnectionFetch = async () => answer({ ok: false, error: "missing_scope" }, { ok: false, status: 200 });
+    const result = await dispatchConnectorAction(
+      { connector: "slack", action: "post_message", input: { text: "Hi" } },
+      ctx,
+      { connectionFetch, fetchFn, db },
+    );
+    expect(result).toEqual({ ok: true, providerId: "1.2" });
+  });
+
+  it("returns notConnected when Slack has neither a connection nor a webhook", async () => {
+    const result = await dispatchConnectorAction(
+      { connector: "slack", action: "post_message", input: { text: "Hi" } },
+      ctx,
+      { connectionFetch: async () => null, db: new FakeDb() },
+    );
+    expect(result).toEqual({ ok: false, error: "Connect Slack in Studio first.", notConnected: true });
+  });
+
+  it("returns a webhook failure as an error", async () => {
+    const fetchFn = async () => ({ ok: true, status: 200, json: async () => ({ ok: false, error: "invalid_payload" }), text: async () => "" });
+    const result = await dispatchConnectorAction(
+      { connector: "slack", action: "post_message", input: { text: "Hi" } },
+      ctx,
+      { connectionFetch: async () => null, fetchFn, db: dbWithWebhook(null) },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error).toContain("invalid_payload");
+  });
+});
+
+describe("dispatchConnectorAction — idempotency", () => {
+  it("sends once and returns the recorded id on a repeat key", async () => {
+    const db = new FakeDb();
+    const connectionFetch = vi.fn(async () => answer({ id: "msg-77" }));
+    const action = { connector: "gmail" as const, action: "send_email" as const, input: { to: "a@b.co", subject: "Hi", text: "Hi" } };
+    const first = await dispatchConnectorAction(action, ctx, { connectionFetch, db });
+    expect(first).toEqual({ ok: true, providerId: "msg-77" });
+    const second = await dispatchConnectorAction(action, ctx, { connectionFetch, db });
+    expect(second).toEqual({ ok: true, providerId: "msg-77" });
+    expect(connectionFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not record a failed send, so a retry can succeed", async () => {
+    const db = new FakeDb();
+    const connectionFetch = vi
+      .fn()
+      .mockResolvedValueOnce(answer({ error: "x" }, { ok: false, status: 500 }))
+      .mockResolvedValueOnce(answer({ id: "msg-2" }));
+    const action = { connector: "gmail" as const, action: "send_email" as const, input: { to: "a@b.co", subject: "Hi", text: "Hi" } };
+    const first = await dispatchConnectorAction(action, ctx, { connectionFetch, db });
+    expect(first.ok).toBe(false);
+    const second = await dispatchConnectorAction(action, ctx, { connectionFetch, db });
+    expect(second).toEqual({ ok: true, providerId: "msg-2" });
+    expect(connectionFetch).toHaveBeenCalledTimes(2);
+  });
+});

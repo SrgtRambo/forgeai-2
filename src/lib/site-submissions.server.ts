@@ -66,6 +66,21 @@ export interface SubmissionHandlerDeps {
   /** The Studio inbox URL for a project, used in the notification email.
    *  Defaults to the Forge AI app's inbox page. */
   inboxUrl?: (projectId: string) => string;
+  /** Workflow trigger hook (cloud workflow runner): called best-effort
+   *  after a submission row is stored, with the stored submission.
+   *  Absent → no workflows run. A throw or rejection is swallowed:
+   *  the visitor's submission must never fail because a workflow did. */
+  onSubmission?: (args: {
+    projectId: string;
+    submissionId: string;
+    type: "contact" | "booking";
+    name: string;
+    email: string | null;
+    phone: string | null;
+    message: string;
+    bookingDate: string | null;
+    bookingTime: string | null;
+  }) => Promise<void>;
 }
 
 /** Cloudflare Turnstile server verification endpoint (design doc §2B). */
@@ -347,6 +362,28 @@ export function createSubmitHandler(deps: SubmissionHandlerDeps) {
         }
       } catch (e) {
         console.warn(`Owner notification for submission ${submissionId} failed: ${e instanceof Error ? e.message : "unknown error"}`);
+      }
+    }
+
+    // Workflow trigger (cloud workflow runner): best-effort, after the
+    // row is stored. A failing hook never fails the visitor's
+    // submission — the hook itself swallows its own errors, and this
+    // try/catch is the second net.
+    if (deps.onSubmission) {
+      try {
+        await deps.onSubmission({
+          projectId: value.siteKey,
+          submissionId,
+          type: value.type,
+          name: value.name,
+          email: value.email,
+          phone: value.phone,
+          message: value.message,
+          bookingDate: value.bookingDate,
+          bookingTime: value.bookingTime,
+        });
+      } catch (e) {
+        console.warn(`Workflow trigger for submission ${submissionId} failed: ${e instanceof Error ? e.message : "unknown error"}`);
       }
     }
 

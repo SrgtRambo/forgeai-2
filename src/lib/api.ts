@@ -612,6 +612,245 @@ export async function replyToSubmission(
   };
 }
 
+// ── Connections panel + runnable workflows (Studio) ────────────────
+// Added for the Studio connections/workflow panels. The connect-status
+// and workflows endpoints are built by the connectors/runner work in
+// parallel: every helper below degrades honestly when its endpoint is
+// not in the tree yet (null / available: false), so the panels fall
+// back to the per-user Gmail/Calendar state above instead of showing
+// a fake connected state. The Slack webhook is saved/removed through
+// the canonical POST/DELETE /api/connect/slack (forge_connection_secrets).
+
+/** One connector as GET /api/connect/status reports it. */
+export interface ConnectStatusEntry {
+  id: string;
+  lifecycle: "planned" | "configuring" | "available" | "disabled";
+  connected: boolean;
+  account?: string | null;
+  message?: string | null;
+}
+
+/**
+ * The owner's connector status, or null when the endpoint is not
+ * available yet (the panels then fall back to the per-user Gmail and
+ * Calendar state above). Never throws for a missing endpoint.
+ */
+export async function getConnectStatus(): Promise<{ connectors: ConnectStatusEntry[] } | null> {
+  try {
+    const res = await fetch("/api/connect/status", {
+      headers: { authorization: `Bearer ${await inboxToken()}` },
+    });
+    if (!res.ok) return null;
+    const body: unknown = await res.json().catch(() => ({}));
+    const connectors = (body as { connectors?: unknown }).connectors;
+    if (!Array.isArray(connectors)) return null;
+    return { connectors: connectors as ConnectStatusEntry[] };
+  } catch {
+    return null;
+  }
+}
+
+export interface SlackWebhookState {
+  /** A webhook URL is saved (verified by a real post, or not yet). */
+  configured: boolean;
+  /** A real post through the webhook has succeeded. */
+  verified: boolean;
+  /** False when the status service did not answer. */
+  available: boolean;
+  /** The status service's own message for Slack, when it answered. */
+  message?: string | null;
+}
+
+/**
+ * The owner's Slack webhook state, read from GET /api/connect/status
+ * (the canonical store is forge_connection_secrets; the status entry
+ * is the only read path — there is no GET on /api/connect/slack).
+ * A saved-but-unverified webhook counts as configured, not verified:
+ * the status message says so ("Slack webhook saved but not verified
+ * yet — send a test message to verify it.").
+ */
+export async function getSlackWebhookState(): Promise<SlackWebhookState> {
+  const off: SlackWebhookState = { configured: false, verified: false, available: false };
+  const status = await getConnectStatus();
+  if (!status) return off;
+  const entry = status.connectors.find((c) => c.id === "slack");
+  if (!entry) return off;
+  const message = typeof entry.message === "string" ? entry.message : null;
+  const savedUnverified = !!message && /saved but not verified/i.test(message);
+  return {
+    configured: entry.connected || savedUnverified,
+    verified: entry.connected,
+    available: true,
+    ...(message ? { message } : {}),
+  };
+}
+
+/** POST /api/connect/slack { webhookUrl } — canonical save. Answers
+ *  { saved: true, verified: false }: a saved URL starts unverified
+ *  until a real post succeeds. The URL is never echoed back. */
+export async function saveSlackWebhook(webhookUrl: string): Promise<SlackWebhookState> {
+  const res = await fetch("/api/connect/slack", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
+    body: JSON.stringify({ webhookUrl }),
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not save that webhook URL."));
+  return { configured: true, verified: false, available: true };
+}
+
+/** DELETE /api/connect/slack — canonical remove. */
+export async function removeSlackWebhook(): Promise<SlackWebhookState> {
+  const res = await fetch("/api/connect/slack", {
+    method: "DELETE",
+    headers: { authorization: `Bearer ${await inboxToken()}` },
+  });
+  const body: unknown = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(inboxError(body, "Could not remove that webhook."));
+  return { configured: false, verified: false, available: true };
+}
+
+// ── Runnable workflows ──
+// A runnable workflow is created in the Studio workflow panel and run
+// through GET/POST/PATCH /api/workflows (the runner). Actions are
+// chosen from the real connector actions only: send_email,
+// create_calendar_event, post_slack — the runner's RunnableAction
+// shape ({ id, type, config, dependsOn, onFailure, retries }) with
+// the dispatcher's input keys (create_calendar_event takes startIso /
+// endIso, post_slack takes channel + text). Every workflow the API
+// returns carries `runnable` + `runnableReason`: the panel renders
+// those verbatim and never guesses whether a trigger can fire.
+// Live today: form, manual, webhook. Schedule only when CRON_SECRET
+// is set and an external caller knocks on /api/workflows/cron.
+// Email and record triggers are not live yet.
+export type RunnableWorkflowActionId = "send_email" | "create_calendar_event" | "post_slack";
+export interface RunnableWorkflowAction {
+  id: string;
+  type: RunnableWorkflowActionId;
+  config: Record<string, unknown>;
+  dependsOn: string[];
+  onFailure: "retry" | "skip" | "stop" | "manual";
+  retries: number;
+}
+export interface RunnableWorkflowCondition {
+  field: string;
+  op: "equals" | "contains" | "greater_than" | "less_than" | "exists";
+  value?: string;
+}
+export interface RunnableWorkflow {
+  id: string;
+  name: string;
+  /** { kind, config } — e.g. schedule carries { intervalMinutes }. */
+  trigger: { kind: string; config: Record<string, unknown> };
+  conditions: RunnableWorkflowCondition[];
+  actions: RunnableWorkflowAction[];
+  enabled: boolean;
+  /** Whether this trigger can actually fire in the cloud right now. */
+  runnable: boolean;
+  /** Plain-language reason, e.g. "Not live yet: …" when unrunnable. */
+  runnableReason: string;
+  projectId?: string | null;
+  /** Creation response only, for webhook triggers: shown once. */
+  webhookToken?: string;
+  webhookUrl?: string;
+}
+export interface WorkflowRunStep {
+  actionId: string;
+  status: "succeeded" | "failed" | "skipped";
+  providerId?: string;
+  error?: string | null;
+  attempts: number;
+}
+export interface WorkflowRun {
+  id: string;
+  workflowId: string;
+  status: "succeeded" | "failed" | "partial" | "skipped";
+  triggerKind: string;
+  payloadSummary: string;
+  startedAt: string;
+  finishedAt: string;
+  steps: WorkflowRunStep[];
+  needsAttention: boolean;
+  note?: string | null;
+}
+
+async function workflowsFetch(path: string, init?: RequestInit): Promise<unknown> {
+  const res = await fetch(`/api/workflows${path}`, {
+    ...init,
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${await inboxToken()}`,
+      ...(init?.headers ?? {}),
+    },
+  });
+  return { res, body: await res.json().catch(() => ({})) };
+}
+
+/** The owner's runnable workflows, or null when the workflow service
+ *  is not live yet (endpoint missing, or the migration not applied —
+ *  the API answers 503 "Workflows are unavailable — the migration has
+ *  not been applied yet."). The panel then says so plainly. */
+export async function listWorkflows(): Promise<RunnableWorkflow[] | null> {
+  const { res, body } = (await workflowsFetch("")) as { res: Response; body: unknown };
+  if (res.status === 404) return null;
+  if (res.status === 503 && /migration has not been applied/i.test(inboxError(body, ""))) return null;
+  if (!res.ok) throw new Error(inboxError(body, "Could not load your workflows."));
+  const rows = (body as { workflows?: unknown }).workflows;
+  if (!Array.isArray(rows)) throw new Error("Could not load your workflows.");
+  return rows as RunnableWorkflow[];
+}
+
+export async function createWorkflow(input: {
+  name: string;
+  trigger: { kind: string; config?: Record<string, unknown> };
+  conditions: RunnableWorkflowCondition[];
+  actions: RunnableWorkflowAction[];
+  projectId?: string;
+}): Promise<{ workflow: RunnableWorkflow; webhookToken?: string; webhookUrl?: string }> {
+  const { res, body } = (await workflowsFetch("", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })) as { res: Response; body: unknown };
+  if (!res.ok) throw new Error(inboxError(body, "Could not create that workflow."));
+  const out = body as { workflow?: unknown; webhookToken?: unknown; webhookUrl?: unknown };
+  if (!out.workflow || typeof out.workflow !== "object") throw new Error("Could not create that workflow.");
+  return {
+    workflow: out.workflow as RunnableWorkflow,
+    ...(typeof out.webhookToken === "string" ? { webhookToken: out.webhookToken } : {}),
+    ...(typeof out.webhookUrl === "string" ? { webhookUrl: out.webhookUrl } : {}),
+  };
+}
+
+export async function setWorkflowEnabled(id: string, enabled: boolean): Promise<RunnableWorkflow> {
+  const { res, body } = (await workflowsFetch(`/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ enabled }),
+  })) as { res: Response; body: unknown };
+  if (!res.ok) throw new Error(inboxError(body, "Could not change that workflow."));
+  const out = body as { workflow?: unknown };
+  if (!out.workflow || typeof out.workflow !== "object") throw new Error("Could not change that workflow.");
+  return out.workflow as RunnableWorkflow;
+}
+
+export async function runWorkflow(id: string, payload?: Record<string, unknown>): Promise<WorkflowRun> {
+  const { res, body } = (await workflowsFetch(`/${encodeURIComponent(id)}/run`, {
+    method: "POST",
+    body: JSON.stringify(payload ? { payload } : {}),
+  })) as { res: Response; body: unknown };
+  if (!res.ok) throw new Error(inboxError(body, "Could not run that workflow."));
+  const out = body as { run?: unknown };
+  if (!out.run || typeof out.run !== "object") throw new Error("Could not run that workflow.");
+  return out.run as WorkflowRun;
+}
+
+export async function listWorkflowRuns(id: string): Promise<WorkflowRun[]> {
+  const { res, body } = (await workflowsFetch(`/${encodeURIComponent(id)}/runs`)) as { res: Response; body: unknown };
+  if (!res.ok) throw new Error(inboxError(body, "Could not load that workflow's runs."));
+  const rows = (body as { runs?: unknown }).runs;
+  if (!Array.isArray(rows)) throw new Error("Could not load that workflow's runs.");
+  return rows as WorkflowRun[];
+}
+
 export async function deployProject(projectId: string): Promise<{ url: string; projectName: string }> {  const res = await fetch("/api/site/deploy", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },

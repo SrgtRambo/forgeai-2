@@ -100,7 +100,7 @@ export function CategoryDashboard({ selected, onSelect, onStart }: { selected: s
       <div className="sticky bottom-3 z-10 mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-card/95 p-5 backdrop-blur sm:static sm:flex-row sm:items-center sm:justify-between sm:bg-card/60" aria-live="polite">
         {current?.available ? (
           <p className="text-sm text-muted-foreground"><span className="font-semibold text-foreground">{current.name}</span> selected. {current.id === "workflow"
-            ? "Six guided steps, a review, then a Markdown specification you can edit, download and save. It describes the automation; it does not run it."
+            ? "Six guided steps, a review, then a Markdown specification you can edit, download and save. The specification itself does not run — runnable workflows are in the Workflows panel below: form, manual and webhook triggers run today; schedule needs CRON_SECRET plus an external cron caller; email and record triggers are not live yet."
               : current.id === "website"
                 ? "A guided brief in four short steps, then a draft you can preview at phone, tablet and desktop widths and save."
                 : "Complete a guided product brief, generate a structured draft and export a usable starter artifact."}

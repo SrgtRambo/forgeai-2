@@ -2,6 +2,8 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import { CATEGORIES, CategoryDashboard } from "@/components/studio/category-dashboard";
+import { ConnectionsPanel } from "@/components/studio/connections-panel";
+import { WorkflowPanel } from "@/components/studio/workflow-panel";
 import { Button } from "@/components/ui/button";
 import { WebsiteBuilder } from "@/components/studio/website-builder";
 import { WorkflowBuilder } from "@/components/studio/workflow-builder";
@@ -127,7 +129,7 @@ function StudioPage() {
           </h1>
           <p className="mt-2 max-w-prose text-sm text-muted-foreground">
             {building && category === "workflow"
-              ? "Describe triggers, conditions, actions and failure handling, review them, then get a private, editable workflow specification. Nothing runs or connects to your apps."
+              ? "Describe triggers, conditions, actions and failure handling, review them, then get a private, editable workflow specification. The specification itself does not run — runnable workflows live in the Workflows panel on the Studio home screen."
               : building && category === "website"
                 ? "Answer a short brief, review it, then preview and save a private draft. Nothing is published."
                 : building
@@ -146,7 +148,19 @@ function StudioPage() {
 
       <div className="mt-8">
         {!building ? (
-          <CategoryDashboard selected={category} onSelect={setCategory} onStart={() => setBuilding(true)} />
+          <div className="flex flex-col gap-10">
+            <CategoryDashboard selected={category} onSelect={setCategory} onStart={() => setBuilding(true)} />
+            <section aria-label="Connections and runnable workflows">
+              <h2 className="text-xl font-bold tracking-tight">Connections &amp; runnable workflows</h2>
+              <p className="mt-1 max-w-prose text-sm text-muted-foreground">
+                Connect the apps your workflows and generated sites can act on, then build workflows that really run.
+              </p>
+              <div className="mt-5 grid items-start gap-6 lg:grid-cols-2">
+                <ConnectionsPanel />
+                <WorkflowPanel />
+              </div>
+            </section>
+          </div>
         ) : category === "workflow" ? (
           <WorkflowBuilder
             key={session}

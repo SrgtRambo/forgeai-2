@@ -32,6 +32,10 @@ import { Route as ApiAiForgeAnalyzeSiteRouteImport } from './routes/api/ai/forge
 import { Route as ApiAiForgeProductRouteImport } from './routes/api/ai/forge-product'
 import { Route as ApiAiForgeSiteEditRouteImport } from './routes/api/ai/forge-site-edit'
 import { Route as ApiAiForgeSitePlanRouteImport } from './routes/api/ai/forge-site-plan'
+import { Route as ApiAppsActionsRouteImport } from './routes/api/apps/actions'
+import { Route as ApiConnectDispatchRouteImport } from './routes/api/connect/dispatch'
+import { Route as ApiConnectSlackRouteImport } from './routes/api/connect/slack'
+import { Route as ApiConnectStatusRouteImport } from './routes/api/connect/status'
 import { Route as ApiSiteAnalyticsRouteImport } from './routes/api/site/analytics'
 import { Route as ApiSiteAvailabilityRouteImport } from './routes/api/site/availability'
 import { Route as ApiSiteCheckoutRouteImport } from './routes/api/site/checkout'
@@ -40,12 +44,18 @@ import { Route as ApiSiteDownloadRouteImport } from './routes/api/site/download'
 import { Route as ApiSiteInboxRouteImport } from './routes/api/site/inbox'
 import { Route as ApiSitePaymentsKeyRouteImport } from './routes/api/site/payments-key'
 import { Route as ApiSiteSubmitRouteImport } from './routes/api/site/submit'
+import { Route as ApiWorkflowsIndexRouteImport } from './routes/api/workflows/index'
+import { Route as ApiWorkflowsIdRouteImport } from './routes/api/workflows/$id'
+import { Route as ApiWorkflowsCronRouteImport } from './routes/api/workflows/cron'
 import { Route as ApiSiteAuthLoginRouteImport } from './routes/api/site/auth/login'
 import { Route as ApiSiteAuthMySubmissionsRouteImport } from './routes/api/site/auth/my-submissions'
 import { Route as ApiSiteAuthSignupRouteImport } from './routes/api/site/auth/signup'
 import { Route as ApiSiteCheckoutSessionIdRouteImport } from './routes/api/site/checkout.$sessionId'
 import { Route as ApiSiteInboxAddToCalendarRouteImport } from './routes/api/site/inbox/add-to-calendar'
 import { Route as ApiSiteInboxReplyRouteImport } from './routes/api/site/inbox/reply'
+import { Route as ApiWorkflowsIdRunRouteImport } from './routes/api/workflows/$id/run'
+import { Route as ApiWorkflowsIdRunsRouteImport } from './routes/api/workflows/$id/runs'
+import { Route as ApiWorkflowsTriggerIdRouteImport } from './routes/api/workflows/trigger/$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -162,6 +172,26 @@ const ApiAiForgeSitePlanRoute = ApiAiForgeSitePlanRouteImport.update({
   path: '/api/ai/forge-site-plan',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAppsActionsRoute = ApiAppsActionsRouteImport.update({
+  id: '/api/apps/actions',
+  path: '/api/apps/actions',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiConnectDispatchRoute = ApiConnectDispatchRouteImport.update({
+  id: '/api/connect/dispatch',
+  path: '/api/connect/dispatch',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiConnectSlackRoute = ApiConnectSlackRouteImport.update({
+  id: '/api/connect/slack',
+  path: '/api/connect/slack',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiConnectStatusRoute = ApiConnectStatusRouteImport.update({
+  id: '/api/connect/status',
+  path: '/api/connect/status',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSiteAnalyticsRoute = ApiSiteAnalyticsRouteImport.update({
   id: '/api/site/analytics',
   path: '/api/site/analytics',
@@ -202,6 +232,21 @@ const ApiSiteSubmitRoute = ApiSiteSubmitRouteImport.update({
   path: '/api/site/submit',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWorkflowsIndexRoute = ApiWorkflowsIndexRouteImport.update({
+  id: '/api/workflows/',
+  path: '/api/workflows/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWorkflowsIdRoute = ApiWorkflowsIdRouteImport.update({
+  id: '/api/workflows/$id',
+  path: '/api/workflows/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWorkflowsCronRoute = ApiWorkflowsCronRouteImport.update({
+  id: '/api/workflows/cron',
+  path: '/api/workflows/cron',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSiteAuthLoginRoute = ApiSiteAuthLoginRouteImport.update({
   id: '/api/site/auth/login',
   path: '/api/site/auth/login',
@@ -235,6 +280,21 @@ const ApiSiteInboxReplyRoute = ApiSiteInboxReplyRouteImport.update({
   path: '/reply',
   getParentRoute: () => ApiSiteInboxRoute,
 } as any)
+const ApiWorkflowsIdRunRoute = ApiWorkflowsIdRunRouteImport.update({
+  id: '/run',
+  path: '/run',
+  getParentRoute: () => ApiWorkflowsIdRoute,
+} as any)
+const ApiWorkflowsIdRunsRoute = ApiWorkflowsIdRunsRouteImport.update({
+  id: '/runs',
+  path: '/runs',
+  getParentRoute: () => ApiWorkflowsIdRoute,
+} as any)
+const ApiWorkflowsTriggerIdRoute = ApiWorkflowsTriggerIdRouteImport.update({
+  id: '/api/workflows/trigger/$id',
+  path: '/api/workflows/trigger/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -259,6 +319,10 @@ export interface FileRoutesByFullPath {
   '/api/ai/forge-product': typeof ApiAiForgeProductRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/apps/actions': typeof ApiAppsActionsRoute
+  '/api/connect/dispatch': typeof ApiConnectDispatchRoute
+  '/api/connect/slack': typeof ApiConnectSlackRoute
+  '/api/connect/status': typeof ApiConnectStatusRoute
   '/api/site/analytics': typeof ApiSiteAnalyticsRoute
   '/api/site/availability': typeof ApiSiteAvailabilityRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
@@ -267,12 +331,18 @@ export interface FileRoutesByFullPath {
   '/api/site/inbox': typeof ApiSiteInboxRouteWithChildren
   '/api/site/payments-key': typeof ApiSitePaymentsKeyRoute
   '/api/site/submit': typeof ApiSiteSubmitRoute
+  '/api/workflows/$id': typeof ApiWorkflowsIdRouteWithChildren
+  '/api/workflows/cron': typeof ApiWorkflowsCronRoute
+  '/api/workflows/': typeof ApiWorkflowsIndexRoute
   '/api/site/auth/login': typeof ApiSiteAuthLoginRoute
   '/api/site/auth/my-submissions': typeof ApiSiteAuthMySubmissionsRoute
   '/api/site/auth/signup': typeof ApiSiteAuthSignupRoute
   '/api/site/checkout/$sessionId': typeof ApiSiteCheckoutSessionIdRoute
   '/api/site/inbox/add-to-calendar': typeof ApiSiteInboxAddToCalendarRoute
   '/api/site/inbox/reply': typeof ApiSiteInboxReplyRoute
+  '/api/workflows/$id/run': typeof ApiWorkflowsIdRunRoute
+  '/api/workflows/$id/runs': typeof ApiWorkflowsIdRunsRoute
+  '/api/workflows/trigger/$id': typeof ApiWorkflowsTriggerIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -297,6 +367,10 @@ export interface FileRoutesByTo {
   '/api/ai/forge-product': typeof ApiAiForgeProductRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/apps/actions': typeof ApiAppsActionsRoute
+  '/api/connect/dispatch': typeof ApiConnectDispatchRoute
+  '/api/connect/slack': typeof ApiConnectSlackRoute
+  '/api/connect/status': typeof ApiConnectStatusRoute
   '/api/site/analytics': typeof ApiSiteAnalyticsRoute
   '/api/site/availability': typeof ApiSiteAvailabilityRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
@@ -305,12 +379,18 @@ export interface FileRoutesByTo {
   '/api/site/inbox': typeof ApiSiteInboxRouteWithChildren
   '/api/site/payments-key': typeof ApiSitePaymentsKeyRoute
   '/api/site/submit': typeof ApiSiteSubmitRoute
+  '/api/workflows/$id': typeof ApiWorkflowsIdRouteWithChildren
+  '/api/workflows/cron': typeof ApiWorkflowsCronRoute
+  '/api/workflows': typeof ApiWorkflowsIndexRoute
   '/api/site/auth/login': typeof ApiSiteAuthLoginRoute
   '/api/site/auth/my-submissions': typeof ApiSiteAuthMySubmissionsRoute
   '/api/site/auth/signup': typeof ApiSiteAuthSignupRoute
   '/api/site/checkout/$sessionId': typeof ApiSiteCheckoutSessionIdRoute
   '/api/site/inbox/add-to-calendar': typeof ApiSiteInboxAddToCalendarRoute
   '/api/site/inbox/reply': typeof ApiSiteInboxReplyRoute
+  '/api/workflows/$id/run': typeof ApiWorkflowsIdRunRoute
+  '/api/workflows/$id/runs': typeof ApiWorkflowsIdRunsRoute
+  '/api/workflows/trigger/$id': typeof ApiWorkflowsTriggerIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -337,6 +417,10 @@ export interface FileRoutesById {
   '/api/ai/forge-product': typeof ApiAiForgeProductRoute
   '/api/ai/forge-site-edit': typeof ApiAiForgeSiteEditRoute
   '/api/ai/forge-site-plan': typeof ApiAiForgeSitePlanRoute
+  '/api/apps/actions': typeof ApiAppsActionsRoute
+  '/api/connect/dispatch': typeof ApiConnectDispatchRoute
+  '/api/connect/slack': typeof ApiConnectSlackRoute
+  '/api/connect/status': typeof ApiConnectStatusRoute
   '/api/site/analytics': typeof ApiSiteAnalyticsRoute
   '/api/site/availability': typeof ApiSiteAvailabilityRoute
   '/api/site/checkout': typeof ApiSiteCheckoutRouteWithChildren
@@ -345,12 +429,18 @@ export interface FileRoutesById {
   '/api/site/inbox': typeof ApiSiteInboxRouteWithChildren
   '/api/site/payments-key': typeof ApiSitePaymentsKeyRoute
   '/api/site/submit': typeof ApiSiteSubmitRoute
+  '/api/workflows/$id': typeof ApiWorkflowsIdRouteWithChildren
+  '/api/workflows/cron': typeof ApiWorkflowsCronRoute
+  '/api/workflows/': typeof ApiWorkflowsIndexRoute
   '/api/site/auth/login': typeof ApiSiteAuthLoginRoute
   '/api/site/auth/my-submissions': typeof ApiSiteAuthMySubmissionsRoute
   '/api/site/auth/signup': typeof ApiSiteAuthSignupRoute
   '/api/site/checkout/$sessionId': typeof ApiSiteCheckoutSessionIdRoute
   '/api/site/inbox/add-to-calendar': typeof ApiSiteInboxAddToCalendarRoute
   '/api/site/inbox/reply': typeof ApiSiteInboxReplyRoute
+  '/api/workflows/$id/run': typeof ApiWorkflowsIdRunRoute
+  '/api/workflows/$id/runs': typeof ApiWorkflowsIdRunsRoute
+  '/api/workflows/trigger/$id': typeof ApiWorkflowsTriggerIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -377,6 +467,10 @@ export interface FileRouteTypes {
     | '/api/ai/forge-product'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
+    | '/api/apps/actions'
+    | '/api/connect/dispatch'
+    | '/api/connect/slack'
+    | '/api/connect/status'
     | '/api/site/analytics'
     | '/api/site/availability'
     | '/api/site/checkout'
@@ -385,12 +479,18 @@ export interface FileRouteTypes {
     | '/api/site/inbox'
     | '/api/site/payments-key'
     | '/api/site/submit'
+    | '/api/workflows/$id'
+    | '/api/workflows/cron'
+    | '/api/workflows/'
     | '/api/site/auth/login'
     | '/api/site/auth/my-submissions'
     | '/api/site/auth/signup'
     | '/api/site/checkout/$sessionId'
     | '/api/site/inbox/add-to-calendar'
     | '/api/site/inbox/reply'
+    | '/api/workflows/$id/run'
+    | '/api/workflows/$id/runs'
+    | '/api/workflows/trigger/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -415,6 +515,10 @@ export interface FileRouteTypes {
     | '/api/ai/forge-product'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
+    | '/api/apps/actions'
+    | '/api/connect/dispatch'
+    | '/api/connect/slack'
+    | '/api/connect/status'
     | '/api/site/analytics'
     | '/api/site/availability'
     | '/api/site/checkout'
@@ -423,12 +527,18 @@ export interface FileRouteTypes {
     | '/api/site/inbox'
     | '/api/site/payments-key'
     | '/api/site/submit'
+    | '/api/workflows/$id'
+    | '/api/workflows/cron'
+    | '/api/workflows'
     | '/api/site/auth/login'
     | '/api/site/auth/my-submissions'
     | '/api/site/auth/signup'
     | '/api/site/checkout/$sessionId'
     | '/api/site/inbox/add-to-calendar'
     | '/api/site/inbox/reply'
+    | '/api/workflows/$id/run'
+    | '/api/workflows/$id/runs'
+    | '/api/workflows/trigger/$id'
   id:
     | '__root__'
     | '/'
@@ -454,6 +564,10 @@ export interface FileRouteTypes {
     | '/api/ai/forge-product'
     | '/api/ai/forge-site-edit'
     | '/api/ai/forge-site-plan'
+    | '/api/apps/actions'
+    | '/api/connect/dispatch'
+    | '/api/connect/slack'
+    | '/api/connect/status'
     | '/api/site/analytics'
     | '/api/site/availability'
     | '/api/site/checkout'
@@ -462,12 +576,18 @@ export interface FileRouteTypes {
     | '/api/site/inbox'
     | '/api/site/payments-key'
     | '/api/site/submit'
+    | '/api/workflows/$id'
+    | '/api/workflows/cron'
+    | '/api/workflows/'
     | '/api/site/auth/login'
     | '/api/site/auth/my-submissions'
     | '/api/site/auth/signup'
     | '/api/site/checkout/$sessionId'
     | '/api/site/inbox/add-to-calendar'
     | '/api/site/inbox/reply'
+    | '/api/workflows/$id/run'
+    | '/api/workflows/$id/runs'
+    | '/api/workflows/trigger/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -484,6 +604,10 @@ export interface RootRouteChildren {
   ApiAiForgeProductRoute: typeof ApiAiForgeProductRoute
   ApiAiForgeSiteEditRoute: typeof ApiAiForgeSiteEditRoute
   ApiAiForgeSitePlanRoute: typeof ApiAiForgeSitePlanRoute
+  ApiAppsActionsRoute: typeof ApiAppsActionsRoute
+  ApiConnectDispatchRoute: typeof ApiConnectDispatchRoute
+  ApiConnectSlackRoute: typeof ApiConnectSlackRoute
+  ApiConnectStatusRoute: typeof ApiConnectStatusRoute
   ApiSiteAnalyticsRoute: typeof ApiSiteAnalyticsRoute
   ApiSiteAvailabilityRoute: typeof ApiSiteAvailabilityRoute
   ApiSiteCheckoutRoute: typeof ApiSiteCheckoutRouteWithChildren
@@ -492,9 +616,13 @@ export interface RootRouteChildren {
   ApiSiteInboxRoute: typeof ApiSiteInboxRouteWithChildren
   ApiSitePaymentsKeyRoute: typeof ApiSitePaymentsKeyRoute
   ApiSiteSubmitRoute: typeof ApiSiteSubmitRoute
+  ApiWorkflowsIdRoute: typeof ApiWorkflowsIdRouteWithChildren
+  ApiWorkflowsCronRoute: typeof ApiWorkflowsCronRoute
+  ApiWorkflowsIndexRoute: typeof ApiWorkflowsIndexRoute
   ApiSiteAuthLoginRoute: typeof ApiSiteAuthLoginRoute
   ApiSiteAuthMySubmissionsRoute: typeof ApiSiteAuthMySubmissionsRoute
   ApiSiteAuthSignupRoute: typeof ApiSiteAuthSignupRoute
+  ApiWorkflowsTriggerIdRoute: typeof ApiWorkflowsTriggerIdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -660,6 +788,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAiForgeSitePlanRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/apps/actions': {
+      id: '/api/apps/actions'
+      path: '/api/apps/actions'
+      fullPath: '/api/apps/actions'
+      preLoaderRoute: typeof ApiAppsActionsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/connect/dispatch': {
+      id: '/api/connect/dispatch'
+      path: '/api/connect/dispatch'
+      fullPath: '/api/connect/dispatch'
+      preLoaderRoute: typeof ApiConnectDispatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/connect/slack': {
+      id: '/api/connect/slack'
+      path: '/api/connect/slack'
+      fullPath: '/api/connect/slack'
+      preLoaderRoute: typeof ApiConnectSlackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/connect/status': {
+      id: '/api/connect/status'
+      path: '/api/connect/status'
+      fullPath: '/api/connect/status'
+      preLoaderRoute: typeof ApiConnectStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/site/analytics': {
       id: '/api/site/analytics'
       path: '/api/site/analytics'
@@ -716,6 +872,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSiteSubmitRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/workflows/': {
+      id: '/api/workflows/'
+      path: '/api/workflows'
+      fullPath: '/api/workflows/'
+      preLoaderRoute: typeof ApiWorkflowsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/workflows/$id': {
+      id: '/api/workflows/$id'
+      path: '/api/workflows/$id'
+      fullPath: '/api/workflows/$id'
+      preLoaderRoute: typeof ApiWorkflowsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/workflows/cron': {
+      id: '/api/workflows/cron'
+      path: '/api/workflows/cron'
+      fullPath: '/api/workflows/cron'
+      preLoaderRoute: typeof ApiWorkflowsCronRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/site/auth/login': {
       id: '/api/site/auth/login'
       path: '/api/site/auth/login'
@@ -757,6 +934,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/site/inbox/reply'
       preLoaderRoute: typeof ApiSiteInboxReplyRouteImport
       parentRoute: typeof ApiSiteInboxRoute
+    }
+    '/api/workflows/$id/run': {
+      id: '/api/workflows/$id/run'
+      path: '/run'
+      fullPath: '/api/workflows/$id/run'
+      preLoaderRoute: typeof ApiWorkflowsIdRunRouteImport
+      parentRoute: typeof ApiWorkflowsIdRoute
+    }
+    '/api/workflows/$id/runs': {
+      id: '/api/workflows/$id/runs'
+      path: '/runs'
+      fullPath: '/api/workflows/$id/runs'
+      preLoaderRoute: typeof ApiWorkflowsIdRunsRouteImport
+      parentRoute: typeof ApiWorkflowsIdRoute
+    }
+    '/api/workflows/trigger/$id': {
+      id: '/api/workflows/trigger/$id'
+      path: '/api/workflows/trigger/$id'
+      fullPath: '/api/workflows/trigger/$id'
+      preLoaderRoute: typeof ApiWorkflowsTriggerIdRouteImport
+      parentRoute: typeof rootRouteImport
     }
   }
 }
@@ -816,6 +1014,20 @@ const ApiSiteInboxRouteWithChildren = ApiSiteInboxRoute._addFileChildren(
   ApiSiteInboxRouteChildren,
 )
 
+interface ApiWorkflowsIdRouteChildren {
+  ApiWorkflowsIdRunRoute: typeof ApiWorkflowsIdRunRoute
+  ApiWorkflowsIdRunsRoute: typeof ApiWorkflowsIdRunsRoute
+}
+
+const ApiWorkflowsIdRouteChildren: ApiWorkflowsIdRouteChildren = {
+  ApiWorkflowsIdRunRoute: ApiWorkflowsIdRunRoute,
+  ApiWorkflowsIdRunsRoute: ApiWorkflowsIdRunsRoute,
+}
+
+const ApiWorkflowsIdRouteWithChildren = ApiWorkflowsIdRoute._addFileChildren(
+  ApiWorkflowsIdRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
@@ -830,6 +1042,10 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAiForgeProductRoute: ApiAiForgeProductRoute,
   ApiAiForgeSiteEditRoute: ApiAiForgeSiteEditRoute,
   ApiAiForgeSitePlanRoute: ApiAiForgeSitePlanRoute,
+  ApiAppsActionsRoute: ApiAppsActionsRoute,
+  ApiConnectDispatchRoute: ApiConnectDispatchRoute,
+  ApiConnectSlackRoute: ApiConnectSlackRoute,
+  ApiConnectStatusRoute: ApiConnectStatusRoute,
   ApiSiteAnalyticsRoute: ApiSiteAnalyticsRoute,
   ApiSiteAvailabilityRoute: ApiSiteAvailabilityRoute,
   ApiSiteCheckoutRoute: ApiSiteCheckoutRouteWithChildren,
@@ -838,9 +1054,13 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSiteInboxRoute: ApiSiteInboxRouteWithChildren,
   ApiSitePaymentsKeyRoute: ApiSitePaymentsKeyRoute,
   ApiSiteSubmitRoute: ApiSiteSubmitRoute,
+  ApiWorkflowsIdRoute: ApiWorkflowsIdRouteWithChildren,
+  ApiWorkflowsCronRoute: ApiWorkflowsCronRoute,
+  ApiWorkflowsIndexRoute: ApiWorkflowsIndexRoute,
   ApiSiteAuthLoginRoute: ApiSiteAuthLoginRoute,
   ApiSiteAuthMySubmissionsRoute: ApiSiteAuthMySubmissionsRoute,
   ApiSiteAuthSignupRoute: ApiSiteAuthSignupRoute,
+  ApiWorkflowsTriggerIdRoute: ApiWorkflowsTriggerIdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
