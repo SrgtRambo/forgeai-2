@@ -1042,15 +1042,6 @@ export function WorkflowBuilder(props: {
             ))}
           </div>
           <div className="mt-6 grid gap-5 md:grid-cols-2">
-            <Field id="wf-alert" label="Who is alerted">
-              <Input
-                id="wf-alert"
-                maxLength={WF_LIMITS.short}
-                value={r.alertWho}
-                onChange={(e) => set("alertWho", e.target.value)}
-                placeholder="Workshop manager, by text message"
-              />
-            </Field>
             <Field id="wf-timeout" label="Time limit per run (minutes)">
               <Input
                 id="wf-timeout"
@@ -1138,7 +1129,6 @@ export function WorkflowBuilder(props: {
                 t: "If something goes wrong",
                 s: 4,
                 v: [
-                  r.alertWho && `Alert: ${r.alertWho}`,
                   `${r.timeoutMinutes} min limit`,
                   r.fallback && "Manual fallback set",
                   r.idempotency && "Duplicate protection set",

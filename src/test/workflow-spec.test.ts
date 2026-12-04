@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  FAILURE_MODES,
   cleanWorkflow,
   cleanWorkflowPlan,
   compileWorkflow,
@@ -68,7 +69,6 @@ describe("workflow spec compiler", () => {
         },
       ],
       dependencies: [{ id: "d1", system: "Gmail", access: "Send as bookings@" }],
-      alertWho: "Manager",
       timeoutMinutes: 15,
     };
     const cleaned = cleanWorkflow(old);
@@ -81,5 +81,23 @@ describe("workflow spec compiler", () => {
     expect(cleaned.actions[0]!.name).toBe("Send confirmation");
     // The migrated actions have no inputs yet — the builder asks for them.
     expect(cleaned.actions[0]!.config).toEqual({});
+  });
+  it("never promises an alert nobody sends (R14)", () => {
+    // No failure mode, Markdown sentence, or open question may mention
+    // alerting: nothing in the runner ever sends one.
+    expect(FAILURE_MODES.map((f) => f.label).join(" ")).not.toMatch(/alert/i);
+    const md = compileWorkflow(sample());
+    expect(md.toLowerCase()).not.toContain("alert");
+    expect(md).toContain("retry up to 2 times, then stop the run.");
+    expect(md).toContain("retry up to 3 times, then stop the run.");
+    const stopper = sample();
+    stopper.actions[0]!.onFailure = "stop";
+    stopper.actions[0]!.retries = 0;
+    const stopMd = compileWorkflow(stopper);
+    expect(stopMd).toContain("stop the run immediately.");
+    expect(stopMd).not.toContain("**Alert:**");
+    // An old saved plan that still carries alertWho loads without it.
+    const cleaned = cleanWorkflow({ ...sample(), alertWho: "Manager" });
+    expect("alertWho" in cleaned).toBe(false);
   });
 });

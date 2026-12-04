@@ -95,7 +95,7 @@ describe("Workflow Automation sample", () => {
       expect(a.dependsOn.every((d) => ids.has(d) && d !== a.id)).toBe(true);
       expect(a.name && a.type && Object.keys(a.config).length > 0).toBeTruthy();
     }
-    expect(s.alertWho && s.fallback && s.idempotency && s.owner).toBeTruthy();
+    expect(s.fallback && s.idempotency && s.owner).toBeTruthy();
   });
   it("merge preserves entered answers", () => {
     const base = emptyWorkflow();

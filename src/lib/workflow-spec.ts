@@ -27,7 +27,7 @@ export const TRIGGER_KINDS = [
 export const CONDITION_OPS = ["equals", "contains", "greater_than", "less_than", "exists"] as const;
 
 export const FAILURE_MODES = [
-  { id: "retry", label: "Retry, then alert" },
+  { id: "retry", label: "Retry, then stop" },
   { id: "skip", label: "Skip and continue" },
   { id: "stop", label: "Stop the run" },
   { id: "manual", label: "Hand to a person" },
@@ -81,7 +81,6 @@ export interface WorkflowRequest {
   trigger: WfTrigger;
   conditions: WfCondition[];
   actions: WfAction[];
-  alertWho: string;
   fallback: string;
   timeoutMinutes: number;
   idempotency: string;
@@ -110,7 +109,6 @@ export const emptyWorkflow = (): WorkflowRequest => ({
   actions: [
     { id: "a1", name: "", type: "", config: {}, dependsOn: [], onFailure: "retry", retries: 2 },
   ],
-  alertWho: "",
   fallback: "",
   timeoutMinutes: 15,
   idempotency: "",
@@ -214,7 +212,6 @@ export function cleanWorkflow(raw: unknown): WorkflowRequest {
     trigger,
     conditions,
     actions,
-    alertWho: t(r.alertWho, WF_LIMITS.short),
     fallback: t(r.fallback, WF_LIMITS.notes),
     timeoutMinutes: Math.max(1, Math.min(1440, Math.round(Number(r.timeoutMinutes) || 15))),
     idempotency: t(r.idempotency, WF_LIMITS.detail),
@@ -412,7 +409,6 @@ export function compileWorkflow(r: WorkflowRequest): string {
   md.push("", "Connections live in Studio, not in this document.", "");
 
   md.push("## 6. Failure handling", "");
-  md.push(`- **Alert:** ${or(r.alertWho, NOT_SET)}`);
   md.push(`- **Manual fallback:** ${or(r.fallback, NOT_SET)}`);
   md.push(`- **Duplicate protection:** ${or(r.idempotency, NOT_SET)}`);
   md.push(
@@ -438,12 +434,12 @@ function failureText(a: WfAction): string {
   switch (a.onFailure) {
     case "retry":
       return a.retries > 0
-        ? `retry up to ${a.retries} time${a.retries === 1 ? "" : "s"}, then alert and stop the run.`
-        : "alert and stop the run.";
+        ? `retry up to ${a.retries} time${a.retries === 1 ? "" : "s"}, then stop the run.`
+        : "stop the run.";
     case "skip":
       return "record the failure, skip this step and continue; steps that depend on it are skipped too.";
     case "stop":
-      return "stop the run immediately and alert.";
+      return "stop the run immediately.";
     default:
       return "pause the run and hand it to a person to finish by hand.";
   }
@@ -467,7 +463,6 @@ function openQuestions(r: WorkflowRequest, steps: WfAction[]): string[] {
         `Which real action performs “${line(a.name)}” — send an email, create a calendar event, or post to Slack?`,
       ),
     );
-  if (!r.alertWho.trim()) q.push("Who is alerted when a run fails?");
   if (!r.fallback.trim()) q.push("What should a person do by hand if the workflow is down?");
   if (!r.idempotency.trim() && r.trigger.detail.trim())
     q.push("How is the same trigger prevented from running the workflow twice?");
@@ -534,7 +529,6 @@ export const sampleWorkflow = (): WorkflowRequest => ({
       retries: 0,
     },
   ],
-  alertWho: "Workshop manager, by text message",
   fallback: "Front desk phones the customer and writes the booking in the paper diary.",
   timeoutMinutes: 15,
   idempotency: "Skip if a booking with the same reference already has a calendar slot.",
@@ -554,7 +548,6 @@ export function mergeSampleWorkflow(
     "purpose",
     "owner",
     "context",
-    "alertWho",
     "fallback",
     "idempotency",
   ] as const) {

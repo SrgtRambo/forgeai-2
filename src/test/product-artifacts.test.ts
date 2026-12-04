@@ -285,4 +285,22 @@ describe("softwareAppHtml", () => {
       (URL as unknown as Record<string, unknown>).revokeObjectURL = originalRevoke;
     }
   });
+
+  it("blocks deleting a record other records link to (R13)", () => {
+    const html = softwareAppHtml(crmProduct);
+    // The delete handler scans for linked records first and refuses with
+    // the count and entity named — deleting "Baker Homes" must never
+    // orphan its Jobs into raw ids.
+    expect(html).toContain("relatedRecords(");
+    expect(html).toContain('Cannot delete "');
+    expect(html).toContain("link to it. Delete those first.");
+    expect(html).toContain("byEntity");
+  });
+
+  it("never renders a raw record id for a missing relation (R13)", () => {
+    const html = softwareAppHtml(crmProduct);
+    // relLabel's fallback is a plain label, never the internal id.
+    expect(html).toContain("return 'Deleted record'");
+    expect(html).not.toContain("return String(value)");
+  });
 });
