@@ -74,10 +74,11 @@ test("built site: 3D engines and fold reveal ship with subtle motion", async () 
   assert.ok(files["js/app.js"].includes("hero-shader"));
   assert.ok(files["js/app.js"].includes("depth-stage"));
   assert.ok(files["js/app.js"].includes("[data-tilt]"));
-  // The fold reveal, retuned to Cudic: 12 px at 400 ms on the touch
-  // spring, no 3D tilt for ordinary content.
-  assert.ok(files["css/site.css"].includes("translateY(12px)"));
-  assert.ok(files["css/site.css"].includes("400ms var(--spring-touch)"));
+  // The fold reveal, retuned to Cudic: 28 px at 650 ms on the touch
+  // spring, no 3D tilt for ordinary content (was 12 px at 400 ms —
+  // 2026-12-01: the old rise read as nothing on a phone).
+  assert.ok(files["css/site.css"].includes("translateY(28px)"));
+  assert.ok(files["css/site.css"].includes("650ms var(--spring-touch)"));
   assert.ok(files["css/site.css"].includes("[data-tilt]"));
   assert.ok(files["index.html"].includes('class="hero-shader"'));
 });

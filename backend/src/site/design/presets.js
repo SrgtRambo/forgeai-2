@@ -75,7 +75,7 @@ export const DESIGN_PRESETS = {
   // makers who sell the craft, not the discount.
   "paper-editorial": {
     palette: { bg: "#f7f3ea", surface: "#fffdf7", ink: "#1c1a17", muted: "#6f6a5e", brand: "#0f766e", accent: "#115e59" },
-    fonts: { display: "editorial-serif", body: "Source Sans 3" },
+    fonts: { display: "editorial-serif", body: "Inter" },
     radius: "soft",
     density: "airy",
     motion: "subtle",

@@ -62,9 +62,15 @@ for (const file of FIXTURE_FILES) {
       );
     }
 
-    // Every url(...) in CSS points to an existing file.
+    // Every url(...) in CSS points to an existing file. The extractor
+    // is quote-aware: a data: URI can contain a nested url(...) — the
+    // SVG noise texture's filter='url(%23n)' is a fragment reference
+    // inside the data URI, not a file — so a naive [^'")]+ capture
+    // would invent a "%23n" file that was never referenced.
     const css = files["css/site.css"];
-    const cssUrls = [...css.matchAll(/url\(['"]?([^'")]+)['"]?\)/gi)].map((m) => m[1]);
+    const cssUrls = [...css.matchAll(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^'")\s]+))\s*\)/gi)].map(
+      (m) => m[1] ?? m[2] ?? m[3],
+    );
     for (const cssUrl of cssUrls) {
       if (cssUrl.startsWith("http") || cssUrl.startsWith("data:")) continue;
       assert.ok(files[cssUrl], `CSS url ${cssUrl} exists in files`);

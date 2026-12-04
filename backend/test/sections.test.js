@@ -300,9 +300,28 @@ test("testimonials rating renders five stars per quote", () => {
 });
 
 test("gallery carousel renders slides", () => {
-  const html = galleryVariants.carousel.render(CTX);
+  // The carousel only renders items whose photo resolved (no photo,
+  // no tile — 8ea6327), so the fixture items need imageIds the ctx
+  // resolves; CTX's generic heading/body items have none.
+  const html = galleryVariants.carousel.render({
+    ...CTX,
+    content: {
+      ...CTX.content,
+      items: [
+        { imageId: "img-1", caption: "Dining room" },
+        { imageId: "img-1", caption: "Bar" },
+      ],
+    },
+  });
   assert.ok(html.includes("gallery-slide"), "carousel renders slides");
   assert.ok(isWellFormed(html), "carousel html is well-formed");
+  // And an item with no resolvable photo renders nothing, not a
+  // broken frame.
+  const empty = galleryVariants.carousel.render({
+    ...CTX,
+    content: { ...CTX.content, items: [{ caption: "No photo" }] },
+  });
+  assert.equal(empty, "");
 });
 
 test("hero centered renders an h1 without an image requirement", () => {

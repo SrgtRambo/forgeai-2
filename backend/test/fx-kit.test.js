@@ -98,15 +98,19 @@ test("nav: all three variants carry the fx-header class for the kit header shado
   }
 });
 
-test("fxEnabled: motion none disables the kit, subtle and expressive enable it", () => {
-  assert.equal(fxEnabled({ design: { motion: "none" } }), false);
+test("fxEnabled: the kit ships on every site, every time (no motionless build, 2026-12-01)", () => {
+  // 2eaab90 + site-download.server.ts specForAvailableKit: a missing
+  // kit once shipped motionless live sites, so the kit is unconditional
+  // now — motion only chooses which effects run, never whether the
+  // kit files exist. plan-to-spec.ts normalises motion to "subtle".
+  assert.equal(fxEnabled({ design: { motion: "none" } }), true);
   assert.equal(fxEnabled({ design: { motion: "subtle" } }), true);
   assert.equal(fxEnabled({ design: { motion: "expressive" } }), true);
-  assert.equal(fxEnabled({ design: {} }), false);
-  assert.equal(fxEnabled({}), false);
+  assert.equal(fxEnabled({ design: {} }), true);
+  assert.equal(fxEnabled({}), true);
 });
 
-test("buildFxCss: kit CSS with the brand accent appended; empty when motion is none", () => {
+test("buildFxCss: kit CSS with the brand accent appended, whatever the motion", () => {
   const css = buildFxCss({ design: { motion: "subtle", palette: { brand: "#123456" } } });
   assert.ok(css.includes(".fx-carousel-dot"));
   assert.ok(css.includes(".fx-stack-card"));
@@ -116,15 +120,19 @@ test("buildFxCss: kit CSS with the brand accent appended; empty when motion is n
   const bad = buildFxCss({ design: { motion: "subtle", palette: { brand: "red; } body{display:none" } } });
   assert.ok(bad.includes("--fx-accent: #006a63;"));
   assert.ok(!bad.includes("display:none"));
-  assert.equal(buildFxCss({ design: { motion: "none", palette: { brand: "#123456" } } }), "");
+  // Motion "none" no longer disables the kit (2026-12-01): the kit
+  // ships and the motion CSS itself stays inert without .motion-ready.
+  const none = buildFxCss({ design: { motion: "none", palette: { brand: "#123456" } } });
+  assert.ok(none.includes(".fx-carousel-dot"));
+  assert.ok(none.includes(":root { --fx-accent: #123456; }"));
 });
 
-test("buildFxJs: kit script present when motion is allowed, empty when none", () => {
+test("buildFxJs: kit script present for every motion, including none", () => {
   const js = buildFxJs({ design: { motion: "expressive" } });
   assert.ok(js.includes("ForgeEffects"));
   assert.ok(js.includes("fx-carousel"));
   assert.ok(js.includes("Lenis"));
-  assert.equal(buildFxJs({ design: { motion: "none" } }), "");
+  assert.ok(buildFxJs({ design: { motion: "none" } }).includes("ForgeEffects"));
 });
 
 test("buildSite: kit files, vendor libs and page wiring ship when motion is allowed", async () => {
@@ -163,18 +171,21 @@ test("buildSite: subtle motion ships the kit but disables skew", async () => {
   assert.ok(files["index.html"].includes('"skew":false'));
 });
 
-test("buildSite: no kit files, links or scripts when motion is none", async () => {
+test("buildSite: kit files, links and scripts ship even when motion is none", async () => {
   const spec = fixtureSpec();
   spec.design.motion = "none";
   const { files } = await buildSite(spec, spec.images, { baseUrl: "https://example.com" });
-  assert.equal(files["css/fx.css"], undefined);
-  assert.equal(files["js/fx.js"], undefined);
-  assert.equal(files["js/vendor/gsap.min.js"], undefined);
-  assert.equal(files["js/vendor/lenis.min.js"], undefined);
+  // No motionless build (2026-12-01): the kit ships unconditionally;
+  // only the motion CSS stays inert — no .motion-ready reveal rules,
+  // pinned by "built site: motion none keeps the tilt styles out".
+  assert.ok(files["css/fx.css"], "css/fx.css exists");
+  assert.ok(files["js/fx.js"], "js/fx.js exists");
+  assert.ok(files["js/vendor/gsap.min.js"], "vendored gsap exists");
+  assert.ok(files["js/vendor/lenis.min.js"], "vendored lenis exists");
   const html = files["index.html"];
-  assert.ok(!html.includes("fx.css"));
-  assert.ok(!html.includes("js/fx.js"));
-  assert.ok(!html.includes("FORGE_EFFECTS"));
+  assert.ok(html.includes('<link rel="stylesheet" href="css/fx.css">'));
+  assert.ok(html.includes('<script defer src="js/fx.js"></script>'));
+  assert.ok(html.includes("FORGE_EFFECTS"));
   assert.ok(html.includes('<script defer src="js/app.js"></script>'));
 });
 
@@ -263,10 +274,11 @@ test("buildSite: Cudic springs and mono micro-labels in the built CSS", async ()
   // Spring tokens (approximations of the 320/32 touch and 170/18 follow springs).
   assert.ok(css.includes("--spring-touch: cubic-bezier(0.22, 1.36, 0.36, 1)"));
   assert.ok(css.includes("--spring-follow: cubic-bezier(0.34, 1.3, 0.4, 1)"));
-  // The existing fade, retuned: reveals from 12 px at 400 ms on the touch
-  // spring, with no depth for ordinary content.
-  assert.ok(css.includes("translateY(12px)"));
-  assert.ok(css.includes("400ms var(--spring-touch)"));
+  // The existing fade, retuned: reveals from 28 px at 650 ms on the touch
+  // spring, with no depth for ordinary content (2026-12-01: 12 px at
+  // 400 ms read as nothing on a phone, so the arrival is unmistakable).
+  assert.ok(css.includes("translateY(28px)"));
+  assert.ok(css.includes("650ms var(--spring-touch)"));
   assert.ok(!css.includes("rotateX(5deg)"), "reveal no longer tilts in 3D");
   // Mono micro-label utilities.
   assert.ok(css.includes(".micro-label"));

@@ -82,8 +82,11 @@ test("micro-interactions: shared CSS block ships in every site.css", async () =>
   assert.ok(css.includes("scale(0.97)"), "modal starts at 0.97");
   assert.ok(css.includes("translateY(22px) scale(0.97)"), "modal rises from 22 px below");
   assert.ok(css.includes("380ms var(--spring-touch)"), "modal timing/easing");
-  // 2. Button press: :active scale 0.97, 150ms ease-out.
-  assert.ok(css.includes(".btn:active { transform: scale(0.97); }"), "button press");
+  // 2. Button press: :active scale 0.97, 150ms ease-out. The .btn rule
+  // also shrinks the shadow on press (7cf147d) — the press itself is
+  // still exactly scale(0.97), so match the rule prefix, not the
+  // whole declaration.
+  assert.ok(css.includes(".btn:active { transform: scale(0.97);"), "button press");
   assert.ok(css.includes("transform 0.15s ease-out"), "button press timing");
   // 3. Error shake.
   assert.ok(css.includes("@keyframes fx-shake"), "shake keyframes");
