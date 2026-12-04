@@ -1,11 +1,15 @@
 // Dispatcher tests (connectors layer): success, not-connected,
 // provider failure, validation, and idempotency — all against fakes,
 // never a real provider call.
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionAnswer } from "../lib/connections.server";
 import type { ConnectorQueryBuilder, ConnectorTable, ConnectorsDb } from "../lib/connectors/db";
-import { dispatchConnectorAction } from "../lib/connectors/dispatch";
+import { DISPATCH_RATE_LIMIT, dispatchConnectorAction, resetDispatchRateLimits } from "../lib/connectors/dispatch";
 import type { OwnerConnectionFetch, PersonConnectionFetch } from "../lib/connectors/gmail";
+
+// The rate limiter is module-level (R42): reset it between tests so
+// each test starts with a full budget, whatever earlier tests sent.
+beforeEach(() => resetDispatchRateLimits());
 
 // ── Fake Supabase client ────────────────────────────────────────────────
 // In-memory rows per table; supports the query shapes the dispatcher
@@ -302,7 +306,7 @@ describe("dispatchConnectorAction — slack", () => {
       ctx,
       { connectionFetch: async () => null, fetchFn, db },
     );
-    expect(result).toEqual({ ok: true, providerId: "123.456" });
+    expect(result).toEqual({ ok: true, providerId: "123.456", via: "webhook" });
     expect(posted).toHaveLength(1);
     expect(posted[0]!.url).toBe(webhook);
     expect(posted[0]!.body).toEqual({ text: "New booking!" });
@@ -322,20 +326,35 @@ describe("dispatchConnectorAction — slack", () => {
       ctx,
       { connectionFetch, fetchFn, db },
     );
-    expect(result).toEqual({ ok: true, providerId: "999.001" });
+    expect(result).toEqual({ ok: true, providerId: "999.001", via: "connection" });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it("falls back to the webhook when the Foundable connection refuses", async () => {
     const db = dbWithWebhook(null);
     const fetchFn = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, ts: "1.2" }), text: async () => "" });
-    const connectionFetch: OwnerConnectionFetch = async () => answer({ ok: false, error: "missing_scope" }, { ok: false, status: 200 });
-    const result = await dispatchConnectorAction(
-      { connector: "slack", action: "post_message", input: { text: "Hi" } },
-      ctx,
-      { connectionFetch, fetchFn, db },
-    );
-    expect(result).toEqual({ ok: true, providerId: "1.2" });
+    // HTTP 200 but Slack says ok: false — a refusal (missing scope),
+    // so the connection path throws with the Slack error code.
+    const connectionFetch: OwnerConnectionFetch = async () => answer({ ok: false, error: "missing_scope" });
+    const logged: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    try {
+      const result = await dispatchConnectorAction(
+        { connector: "slack", action: "post_message", input: { text: "Hi" } },
+        ctx,
+        { connectionFetch, fetchFn, db },
+      );
+      // The result names the path that delivered it (R40): the webhook
+      // is pinned to its own channel, which may not be the one asked
+      // for — the caller must be able to tell.
+      expect(result).toEqual({ ok: true, providerId: "1.2", via: "webhook" });
+      expect(logged.some((line) => line.includes("forge-slack-fallback-to-webhook"))).toBe(true);
+      expect(logged.some((line) => line.includes("missing_scope"))).toBe(true);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("returns notConnected when Slack has neither a connection nor a webhook", async () => {
@@ -450,7 +469,7 @@ describe("dispatchConnectorAction — a failed send is never recorded as sent (R
     }));
     const action = { connector: "slack" as const, action: "post_message" as const, input: { text: "Hi" } };
     const first = await dispatchConnectorAction(action, ctx, { connectionFetch, fetchFn, db });
-    expect(first).toEqual({ ok: true });
+    expect(first).toEqual({ ok: true, via: "connection" });
     const second = await dispatchConnectorAction(action, ctx, { connectionFetch, fetchFn, db });
     expect(second).toEqual({ ok: true });
     expect(connectionFetch).toHaveBeenCalledTimes(1);
@@ -486,7 +505,7 @@ describe("dispatchConnectorAction — a failed send is never recorded as sent (R
     const first = await dispatchConnectorAction(action, ctx, { connectionFetch: async () => null, fetchFn, db });
     expect(first.ok).toBe(false);
     const second = await dispatchConnectorAction(action, ctx, { connectionFetch: async () => null, fetchFn, db });
-    expect(second).toEqual({ ok: true, providerId: "9.9" });
+    expect(second).toEqual({ ok: true, providerId: "9.9", via: "webhook" });
     expect(fetchFn).toHaveBeenCalledTimes(2);
   });
 });
@@ -654,5 +673,68 @@ describe("dispatchConnectorAction — idempotency", () => {
     const second = await dispatchConnectorAction(action, ctx, { connectionFetch, db });
     expect(second).toEqual({ ok: true, providerId: "msg-2" });
     expect(connectionFetch).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("dispatchConnectorAction — per-owner rate limit (R42)", () => {
+  const email = {
+    connector: "gmail" as const,
+    action: "send_email" as const,
+    input: { to: "a@b.co", subject: "Hi", text: "Hi" },
+  };
+
+  it("caps one owner at 60 sends per rolling minute — the 61st is rate-limited, never sent", async () => {
+    const db = new FakeDb();
+    let nowMs = 1_000_000;
+    const connectionFetch = vi.fn(async () => answer({ id: "m1" }));
+    const deps = { connectionFetch, db, now: () => new Date(nowMs) };
+    for (let i = 0; i < DISPATCH_RATE_LIMIT.maxPerOwner; i++) {
+      const r = await dispatchConnectorAction(email, { ownerUserId: "owner-limit", idempotencyKey: `k-${i}` }, deps);
+      expect(r.ok).toBe(true);
+    }
+    expect(connectionFetch).toHaveBeenCalledTimes(DISPATCH_RATE_LIMIT.maxPerOwner);
+    const limited = await dispatchConnectorAction(email, { ownerUserId: "owner-limit", idempotencyKey: "k-61" }, deps);
+    expect(limited.ok).toBe(false);
+    if (!limited.ok) {
+      expect(limited.rateLimited).toBe(true);
+      expect(limited.error).toContain("rate limit");
+    }
+    // The limited call never reached the provider.
+    expect(connectionFetch).toHaveBeenCalledTimes(DISPATCH_RATE_LIMIT.maxPerOwner);
+    // The window passing resumes sending.
+    nowMs += DISPATCH_RATE_LIMIT.windowMs + 1000;
+    const resumed = await dispatchConnectorAction(email, { ownerUserId: "owner-limit", idempotencyKey: "k-62" }, deps);
+    expect(resumed.ok).toBe(true);
+    expect(connectionFetch).toHaveBeenCalledTimes(DISPATCH_RATE_LIMIT.maxPerOwner + 1);
+  });
+
+  it("a replayed idempotency key never consumes budget", async () => {
+    const db = new FakeDb();
+    const connectionFetch = vi.fn(async () => answer({ id: "m1" }));
+    const deps = { connectionFetch, db, now: () => new Date(2_000_000) };
+    const first = await dispatchConnectorAction(email, { ownerUserId: "owner-replay", idempotencyKey: "a" }, deps);
+    expect(first.ok).toBe(true);
+    for (let i = 0; i < 70; i++) {
+      const replay = await dispatchConnectorAction(email, { ownerUserId: "owner-replay", idempotencyKey: "a" }, deps);
+      expect(replay.ok).toBe(true);
+    }
+    expect(connectionFetch).toHaveBeenCalledTimes(1);
+    // A fresh key still sends: the 70 replays used no budget.
+    const fresh = await dispatchConnectorAction(email, { ownerUserId: "owner-replay", idempotencyKey: "b" }, deps);
+    expect(fresh.ok).toBe(true);
+    expect(connectionFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("owners are limited independently", async () => {
+    const db = new FakeDb();
+    const connectionFetch = vi.fn(async () => answer({ id: "m1" }));
+    const deps = { connectionFetch, db, now: () => new Date(3_000_000) };
+    for (let i = 0; i < DISPATCH_RATE_LIMIT.maxPerOwner; i++) {
+      await dispatchConnectorAction(email, { ownerUserId: "owner-a", idempotencyKey: `a-${i}` }, deps);
+    }
+    const limited = await dispatchConnectorAction(email, { ownerUserId: "owner-a", idempotencyKey: "a-61" }, deps);
+    expect(limited.ok).toBe(false);
+    const other = await dispatchConnectorAction(email, { ownerUserId: "owner-b", idempotencyKey: "b-1" }, deps);
+    expect(other.ok).toBe(true);
   });
 });

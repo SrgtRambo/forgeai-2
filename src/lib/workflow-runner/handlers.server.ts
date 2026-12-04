@@ -23,8 +23,11 @@
 //
 // Missing tables (migration pending): reads answer 503
 // "Workflows are unavailable — the migration has not been applied
-// yet."; a manual/webhook/cron run still executes and its record is
-// returned — the run happened, it just was not logged.
+// yet.", and no run executes at all — create, list, run, trigger and
+// cron all answer 503, because no workflow row can load without the
+// table. (A run whose record insert fails is still returned to its
+// caller once the tables exist; that best-effort path cannot occur
+// while the migration is missing.)
 import { cleanRunnableWorkflow, runWorkflow, triggerRunnability } from "./runner";
 import type { DispatchConnectorAction } from "./runner";
 import {

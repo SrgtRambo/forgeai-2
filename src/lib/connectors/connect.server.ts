@@ -37,8 +37,8 @@ export interface ConnectHandlerDeps {
   now?: () => Date;
 }
 
-const json = (status: number, body: Record<string, unknown>) =>
-  Response.json(body, { status });
+const json = (status: number, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+  Response.json(body, { status, headers });
 
 function bearerToken(request: Request): string | null {
   return /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
@@ -64,9 +64,13 @@ async function ownerId(deps: ConnectHandlerDeps, request: Request): Promise<stri
 
 function combineGoogle(gmail: ConnectorHealth, calendar: ConnectorHealth): ConnectorHealth {
   const connected = gmail.connected || calendar.connected;
+  // Per-half state rides along (R38): the panel's Gmail / Calendar
+  // rows read these instead of a second source of truth.
+  const halves = { gmailConnected: gmail.connected, calendarConnected: calendar.connected };
   if (!connected) {
     return {
       connected: false,
+      ...halves,
       message: "Google is not connected. Connect it in Foundable under Build → Tools → Integrations, or in Studio.",
     };
   }
@@ -79,6 +83,7 @@ function combineGoogle(gmail: ConnectorHealth, calendar: ConnectorHealth): Conne
   const partial = gmail.connected !== calendar.connected;
   return {
     connected: true,
+    ...halves,
     ...(partial ? { partial: true } : {}),
     ...(gmail.account ? { account: gmail.account } : calendar.account ? { account: calendar.account } : {}),
     message: `${parts.join("; ")}.`,
@@ -133,6 +138,9 @@ export function createConnectStatusHandler(deps: ConnectHandlerDeps) {
           lifecycle: entry.lifecycle,
           connected: health.connected,
           ...(health.partial ? { partial: true } : {}),
+          ...(health.gmailConnected !== undefined ? { gmailConnected: health.gmailConnected } : {}),
+          ...(health.calendarConnected !== undefined ? { calendarConnected: health.calendarConnected } : {}),
+          ...(health.slackState ? { slackState: health.slackState } : {}),
           ...(health.webhookSaved !== undefined ? { webhookSaved: health.webhookSaved } : {}),
           ...(health.account ? { account: health.account } : {}),
           message: health.message,
@@ -206,7 +214,13 @@ export function createSlackWebhookHandler(deps: ConnectHandlerDeps) {
  * Validation failures are 400, not-connected is 409 (the Studio UI
  * treats that as "connect first"), provider failures are 502, a
  * missing connections migration is 503 with the plain migration
- * message, and success is { ok: true, providerId? }.
+ * message, a rate-limited owner is 429 with Retry-After, and success
+ * is { ok: true, providerId?, via? }.
+ *
+ * Idempotency-key contract (R42): one key per logical send, at most
+ * 200 characters, no spaces. A repeat of a recorded key returns the
+ * first call's provider id without sending again — and without
+ * consuming rate-limit budget.
  */
 export function createConnectDispatchHandler(deps: ConnectHandlerDeps) {
   return async function handleConnectDispatch(request: Request): Promise<Response> {
@@ -240,6 +254,12 @@ export function createConnectDispatchHandler(deps: ConnectHandlerDeps) {
     if (!idempotencyKey) {
       return json(400, { error: "Add an idempotency key.", field: "idempotencyKey" });
     }
+    if (idempotencyKey.length > 200 || /\s/.test(idempotencyKey)) {
+      return json(400, {
+        error: "Keep the idempotency key to 200 characters or fewer, with no spaces — one key per logical send.",
+        field: "idempotencyKey",
+      });
+    }
     const action = { connector, action: actionName, input: actionInput as Record<string, unknown> } as ConnectorAction;
     let result: DispatchResult;
     try {
@@ -253,8 +273,9 @@ export function createConnectDispatchHandler(deps: ConnectHandlerDeps) {
     } catch {
       return json(502, { error: "The connector could not be reached right now. Try again shortly." });
     }
-    if (result.ok) return json(200, { ok: true, ...(result.providerId ? { providerId: result.providerId } : {}) });
+    if (result.ok) return json(200, { ok: true, ...(result.providerId ? { providerId: result.providerId } : {}), ...(result.via ? { via: result.via } : {}) });
     if (result.migrationPending) return json(503, { error: result.error });
+    if (result.rateLimited) return json(429, { error: result.error }, { "Retry-After": "60" });
     if (result.notConnected) return json(409, { error: result.error });
     if (result.error.startsWith("Invalid")) return json(400, { error: result.error });
     return json(502, { error: result.error });

@@ -21,7 +21,9 @@ function SharedProjectPage() {
     queryKey: ["shared-project", token],
     queryFn: () => getSharedProject(token),
     retry: false,
-    staleTime: 30_000,
+    // A revoked link must stop rendering as soon as it is revoked:
+    // no stale cache (R45). The query refetches on every visit.
+    staleTime: 0,
   });
 
   return (

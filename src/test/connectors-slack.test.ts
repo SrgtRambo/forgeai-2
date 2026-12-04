@@ -2,9 +2,17 @@
 // the webhook URL is stored server-side and NEVER echoed back to the
 // browser; the status endpoint reports honest per-connector state.
 // All against fakes — no real Slack or Google calls.
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
 import type { ConnectionAnswer } from "../lib/connections.server";
+import { slackWebhookStateFromEntry } from "../lib/api";
 import { createConnectStatusHandler, createSlackWebhookHandler, type ConnectHandlerDeps } from "../lib/connectors/connect.server";
+
+// slackWebhookStateFromEntry lives in api.ts; the backend client is
+// mocked so importing the module never touches the network.
+vi.mock("@/lib/backend", () => ({
+  backend: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}));
 import type { ConnectorQueryBuilder, ConnectorTable, ConnectorsDb } from "../lib/connectors/db";
 import type { OwnerConnectionFetch } from "../lib/connectors/gmail";
 
@@ -227,9 +235,12 @@ describe("GET /api/connect/status", () => {
       lifecycle: "available",
       connected: true,
       account: "owner@example.com",
+      gmailConnected: true,
+      calendarConnected: true,
     });
     expect(byId.slack).toMatchObject({ lifecycle: "available", connected: true, account: "Incoming webhook" });
     expect(byId.slack.webhookSaved).toBe(true);
+    expect(byId.slack.slackState).toBe("connected");
     expect(byId["microsoft-365"]).toMatchObject({ lifecycle: "planned", connected: false });
     expect(byId["microsoft-365"].message).toContain("planned");
     expect(byId.hubspot).toMatchObject({ lifecycle: "planned", connected: false });
@@ -252,10 +263,33 @@ describe("GET /api/connect/status", () => {
     const google = body.connectors.find((c: { id: string }) => c.id === "google-workspace");
     expect(google.connected).toBe(true);
     expect(google.partial).toBe(true);
+    // Per-half state (R38): the panel's Gmail/Calendar badges read
+    // these, not a second source.
+    expect(google.gmailConnected).toBe(true);
+    expect(google.calendarConnected).toBe(false);
     expect(google.message).toContain("Gmail connected as owner@example.com");
     expect(google.message).toContain("Google Calendar not connected");
     const slack = body.connectors.find((c: { id: string }) => c.id === "slack");
     expect(slack.webhookSaved).toBe(false);
+    expect(slack.slackState).toBe("not_connected");
+  });
+
+  it("reports a saved-but-unverified webhook as saved_unverified, not connected (R39)", async () => {
+    const db = new FakeDb();
+    db.tables.forge_connection_secrets = [
+      { owner_id: OWNER, connector: "slack", secret_name: "webhook_url", secret_value: WEBHOOK, verified_at: null },
+    ];
+    const response = await createConnectStatusHandler(deps(db))(
+      new Request("https://example.com/api/connect/status", {
+        headers: { authorization: "Bearer token-owner" },
+      }),
+    );
+    const body = await response.json();
+    const slack = body.connectors.find((c: { id: string }) => c.id === "slack");
+    expect(slack.connected).toBe(false);
+    expect(slack.webhookSaved).toBe(true);
+    expect(slack.slackState).toBe("saved_unverified");
+    expect(slack.message).toContain("saved but not verified");
   });
 
   it("reports google as not-connected when both probes find nothing", async () => {
@@ -275,5 +309,104 @@ describe("GET /api/connect/status", () => {
       new Request("https://example.com/api/connect/status"),
     );
     expect(response.status).toBe(401);
+  });
+});
+
+// The connections migration is the only thing standing between the
+// stored webhook URL (a bearer credential) and any authenticated
+// browser session: the server reads it through the service-role
+// client, so the SELECT grant must stay revoked (R37). Ted applies
+// this migration in the live database; the app code must never work
+// around it.
+describe("connections migration — the webhook secret is never SELECT-able (R37)", () => {
+  const SQL = readFileSync("supabase/migrations/20261203_forge_connections.sql", "utf8");
+
+  it("revokes SELECT on forge_connection_secrets from authenticated", () => {
+    expect(SQL).toContain("revoke select on public.forge_connection_secrets from authenticated");
+  });
+
+  it("keeps the owner RLS policy as the second layer for writes", () => {
+    expect(SQL).toContain("enable row level security");
+    expect(SQL).toContain("Owners manage their own connection secrets");
+    expect(SQL).toContain("owner_id = auth.uid()");
+  });
+});
+
+// The panel reads Slack webhook state from machine-readable fields,
+// never by matching the wording of the status message (R39): reword
+// the message and the state must not move.
+describe("slackWebhookStateFromEntry — state from fields, never prose (R39)", () => {
+  it("saved + connected = configured and verified", () => {
+    expect(
+      slackWebhookStateFromEntry({
+        id: "slack",
+        lifecycle: "available",
+        connected: true,
+        webhookSaved: true,
+        slackState: "connected",
+        message: "Slack connected via incoming webhook (verified by a real post).",
+      }),
+    ).toEqual({
+      configured: true,
+      verified: true,
+      available: true,
+      message: "Slack connected via incoming webhook (verified by a real post).",
+    });
+  });
+
+  it("saved + not connected = configured, not verified", () => {
+    expect(
+      slackWebhookStateFromEntry({
+        id: "slack",
+        lifecycle: "available",
+        connected: false,
+        webhookSaved: true,
+        slackState: "saved_unverified",
+        message: "Slack webhook saved but not verified yet — send a test message to verify it.",
+      }),
+    ).toEqual({
+      configured: true,
+      verified: false,
+      available: true,
+      message: "Slack webhook saved but not verified yet — send a test message to verify it.",
+    });
+  });
+
+  it("Foundable-only connection = not configured — no Remove button for a webhook that does not exist", () => {
+    expect(
+      slackWebhookStateFromEntry({
+        id: "slack",
+        lifecycle: "available",
+        connected: true,
+        webhookSaved: false,
+        slackState: "connected",
+        message: "Slack connected (Acme · jones).",
+      }),
+    ).toEqual({
+      configured: false,
+      verified: false,
+      available: true,
+      message: "Slack connected (Acme · jones).",
+    });
+  });
+
+  it("rewording the message cannot change the state", () => {
+    const state = slackWebhookStateFromEntry({
+      id: "slack",
+      lifecycle: "available",
+      connected: false,
+      webhookSaved: true,
+      slackState: "saved_unverified",
+      message: "Totally different words that never mention verification.",
+    });
+    expect(state).toMatchObject({ configured: true, verified: false });
+  });
+
+  it("no entry = everything off", () => {
+    expect(slackWebhookStateFromEntry(undefined)).toEqual({
+      configured: false,
+      verified: false,
+      available: false,
+    });
   });
 });

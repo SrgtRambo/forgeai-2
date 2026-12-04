@@ -33,6 +33,12 @@ create policy "Owners manage their project shares"
 
 -- Public links can only read a deliberately limited, read-only projection.
 -- The raw token is high entropy and is never returned by this function.
+-- The plan is redacted before it leaves the database: the owner's raw
+-- request facts (phone numbers, emails, prices, internal notes typed
+-- into the brief) and design internals are stripped, so a link holder
+-- sees only the generated summary — pages, sections, store products —
+-- never the brief facts behind it. The share page renders from those
+-- same fields, so nothing it shows is lost by the redaction.
 create or replace function public.get_forge_shared_project(p_token text)
 returns jsonb
 language sql
@@ -46,7 +52,7 @@ as $$
     'brief', p.brief,
     'category', p.category,
     'stage', p.stage,
-    'plan', p.plan,
+    'plan', p.plan - 'request' - 'design',
     'created_at', p.created_at,
     'shared_at', s.created_at,
     'expires_at', s.expires_at

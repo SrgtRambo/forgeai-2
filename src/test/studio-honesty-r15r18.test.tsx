@@ -112,14 +112,19 @@ describe("R15 — getSlackWebhookState tells a webhook apart from a Foundable co
     expect(state.verified).toBe(true);
   });
 
-  it("falls back to the message wording when the server sends no webhookSaved field", async () => {
+  it("does not guess from the message wording when the server sends no webhookSaved field (R39)", async () => {
+    // R39: "configured" comes from the webhookSaved fact, never from
+    // matching the wording of a status message — a status entry that
+    // says "via incoming webhook" but carries no webhookSaved field
+    // is not configured, and is not verified either.
     const viaWebhook = await stateFor({
       id: "slack",
       lifecycle: "available",
       connected: true,
       message: "Slack connected via incoming webhook (verified by a real post).",
     });
-    expect(viaWebhook.configured).toBe(true);
+    expect(viaWebhook.configured).toBe(false);
+    expect(viaWebhook.verified).toBe(false);
     const viaFoundable = await stateFor({
       id: "slack",
       lifecycle: "available",
@@ -127,6 +132,7 @@ describe("R15 — getSlackWebhookState tells a webhook apart from a Foundable co
       message: "Slack connected (Acme · jones).",
     });
     expect(viaFoundable.configured).toBe(false);
+    expect(viaFoundable.verified).toBe(false);
   });
 });
 

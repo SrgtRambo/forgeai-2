@@ -108,6 +108,21 @@ export function regoloTrialFree(nowMs: number): boolean {
  *  per deployment with FORGE_GENERATION_COST_CAP_USD (see
  *  resolveCostCapUsd), or per call through Deps.costCapUsd. */
 export const GENERATION_COST_CAP_USD = 0.05;
+
+/**
+ * Wall-clock budget for one generation (or one edit) in milliseconds
+ * (R46). The Studio aborts the request at 600s, and a generation that
+ * retries every provider — each attempt up to the 120s fetch timeout,
+ * plus the edit path's repeat — brushes that abort: the old worst case
+ * was ~7 provider attempts x 120s. The run therefore stops starting
+ * new attempts once it has run longer than 420s, and the per-attempt
+ * timeout is capped at the time left in the budget, so an attempt
+ * started late cannot run a full 120s past it. Worst case ≈ 420s +
+ * the in-flight attempt's remaining slice — still under the 600s
+ * abort — and the failure names the budget instead of timing out
+ * silently. Override per call through Deps.timeBudgetMs (tests).
+ */
+export const GENERATION_TIME_BUDGET_MS = 420_000;
 export const COST_CAP_ENV = "FORGE_GENERATION_COST_CAP_USD";
 
 /** The cap in force: an explicit per-call override wins, then the env
@@ -385,6 +400,9 @@ export interface Deps {
   /** Per-generation dollar ceiling override (see resolveCostCapUsd).
    *  Absent: FORGE_GENERATION_COST_CAP_USD, then the default. */
   costCapUsd?: number;
+  /** Wall-clock budget override in ms (tests). Absent:
+   *  GENERATION_TIME_BUDGET_MS (see above). */
+  timeBudgetMs?: number;
   /** Photo lookup for gallery items (Openverse). Absent: every gallery item gets site-specific art. */
   photos?: () => PhotoFinder;
 }
@@ -600,7 +618,13 @@ export async function attachImages(
   return { ...plan, pages, sections: pages.flatMap((p) => p.sections) };
 }
 
-// Per-isolate 429 cooldowns prevent repeat requests to a provider before its wait expires.
+// Per-isolate 429 cooldowns prevent repeat requests to a provider
+// before its wait expires. Per-isolate is accepted, not durable: a
+// Foundable isolate restarts empty, so a provider rate-limited in one
+// isolate can still be tried once in a fresh one — the cooldown is a
+// per-instance courtesy, not a cross-isolate backoff, which would need
+// a shared table and is not worth the write path for a 60s window
+// (R46).
 const coolUntil = new Map<string, number>();
 export const resetCooldowns = () => { coolUntil.clear(); authFailedUntil.clear(); };
 
@@ -773,6 +797,12 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // stops. Free providers project $0, so the ceiling never blocks them.
   const budget = new GenerationCostBudget(resolveCostCapUsd(deps.env, deps.costCapUsd), regoloTrialFree(nowMs));
   let costCapHit = false;
+  // The wall-clock budget (R46): the run stops starting new attempts
+  // once it has run longer than this, so a generation never brushes
+  // the Studio's 600s abort. `nowMs` (captured above, before the
+  // provider loop) is the run's start.
+  const timeBudgetMs = deps.timeBudgetMs ?? GENERATION_TIME_BUDGET_MS;
+  let timeBudgetHit = false;
   const successBody = (winner: Candidate) => ({
     plan: { ...winner.plan, warnings: [] },
     provider: winner.provider,
@@ -786,6 +816,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   });
 
   for (const [index, { provider, key }] of configured.entries()) {
+    if (timeBudgetHit) break;
     if (candidateCount >= BEST_OF_N_MAX_CANDIDATES) break;
     if (request.signal.aborted) return json(499, { error: "Generation cancelled." });
     if ((coolUntil.get(provider.id) ?? 0) > now()) {
@@ -804,6 +835,18 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     for (;;) {
       if (request.signal.aborted) return json(499, { error: "Generation cancelled." });
       if (candidateCount >= BEST_OF_N_MAX_CANDIDATES) break;
+      // Time budget (R46): stop starting new attempts once the run
+      // has spent its budget — a fresh generation gets a fresh
+      // budget. The remaining time also caps this attempt's fetch
+      // timeout, so an attempt started late cannot run a full 120s
+      // past the budget.
+      const elapsedMs = now() - nowMs;
+      const remainingMs = timeBudgetMs - elapsedMs;
+      if (remainingMs <= 0) {
+        timeBudgetHit = true;
+        diagnostics.push(`${provider.id}: stopped — generation time budget of ${Math.round(timeBudgetMs / 1000)}s reached before the Studio timeout`);
+        break;
+      }
       // The cost ceiling binds before the attempt is made: a paid attempt
       // whose worst-case cost would push the generation over the cap never
       // runs. A free provider's projection is $0, so it is never blocked.
@@ -825,7 +868,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
           body: JSON.stringify(buildBody(provider, userMessage, referenceNotes, direction)),
           signal: AbortSignal.any([
             request.signal,
-            AbortSignal.timeout(LIMITS.timeoutMs),
+            AbortSignal.timeout(Math.min(LIMITS.timeoutMs, remainingMs)),
           ]),
         });
         const usage: AttemptLog["usage"] = { prompt: null, completion: null, reasoning: null };
@@ -996,6 +1039,17 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     return json(503, {
       error: `Generation stopped: it would cost more than the $${budget.capUsd} limit for one generation ($${budget.spentUsd.toFixed(4)} spent so far). Try again — a fresh generation gets a fresh budget.`,
       diagnostics: [...diagnostics, costNote].filter(Boolean).join("; "),
+      cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
+    });
+  }
+
+  // The time budget stopped the run before it could try more providers
+  // (R46): say so plainly, with the time spent, instead of the generic
+  // "no provider" sentence. A fresh generation gets a fresh budget.
+  if (timeBudgetHit) {
+    return json(503, {
+      error: `Generation stopped: it ran longer than the ${Math.round(timeBudgetMs / 1000)}s time budget for one generation. Try again — a fresh generation gets a fresh budget.`,
+      diagnostics: [...diagnostics].filter(Boolean).join("; "),
       cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
     });
   }

@@ -68,6 +68,13 @@ Two paths, in priority order:
      `POST /api/connect/dispatch` (`{ connector: "slack", action:
      "post_message", input: { text: "…" } }`).
    - Removing it: `DELETE /api/connect/slack` (or delete the row).
+   - Rotating it (if a URL leaks): revoke the old webhook in Slack
+     first (Apps → Incoming Webhooks → remove it), then delete the
+     stored URL here (`DELETE /api/connect/slack`), then create a
+     fresh webhook in Slack and paste the new URL. Deleting it here
+     alone does not stop posts through the old URL — a leaked webhook
+     URL lets anyone post to that Slack channel until it is revoked
+     in Slack.
 2. **Foundable Slack connection (probed, not assumed).** If the owner
    also connects Slack in Foundable → Build → Tools → Integrations,
    the dispatcher tries `chat.postMessage` through it first and the

@@ -18,7 +18,7 @@ import {
 import type { ConnectionAnswer } from "../lib/connections.server";
 import { createConnectDispatchHandler, createSlackWebhookHandler, type ConnectHandlerDeps } from "../lib/connectors/connect.server";
 import type { ConnectorQueryBuilder, ConnectorTable, ConnectorsDb } from "../lib/connectors/db";
-import { dispatchConnectorAction } from "../lib/connectors/dispatch";
+import { dispatchConnectorAction, resetDispatchRateLimits } from "../lib/connectors/dispatch";
 import type { OwnerConnectionFetch, PersonConnectionFetch } from "../lib/connectors/gmail";
 import { checkSlackHealth } from "../lib/connectors/health";
 import { deleteSlackWebhook, readSlackWebhook, saveSlackWebhook } from "../lib/connectors/slack";
@@ -304,5 +304,60 @@ describe("R23 — a missing table does not mask the Slack webhook fallback", () 
     const health = await checkSlackHealth({ connectionFetch, db: missingDb(), ownerUserId: "owner-1" });
     expect(health.connected).toBe(false);
     expect(health.message).toBe(CONNECTIONS_MIGRATION_MESSAGE);
+  });
+});
+
+// ── R42: per-owner dispatch rate limit + key contract ─────────────────
+
+describe("R42 — dispatch is rate-limited per owner and keys are contracted", () => {
+  it("rejects an idempotency key over 200 characters", async () => {
+    const handler = createConnectDispatchHandler(handlerDeps(missingDb()));
+    const response = await handler(
+      request("https://forge.local/api/connect/dispatch", "POST", {
+        connector: "gmail",
+        action: "send_email",
+        input: { to: "a@example.com", subject: "Hi", text: "Hello" },
+        idempotencyKey: "k".repeat(201),
+      }),
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { error: string; field?: string };
+    expect(body.field).toBe("idempotencyKey");
+    expect(body.error).toContain("200 characters");
+  });
+
+  it("rejects an idempotency key with a space", async () => {
+    const handler = createConnectDispatchHandler(handlerDeps(missingDb()));
+    const response = await handler(
+      request("https://forge.local/api/connect/dispatch", "POST", {
+        connector: "gmail",
+        action: "send_email",
+        input: { to: "a@example.com", subject: "Hi", text: "Hello" },
+        idempotencyKey: "two words",
+      }),
+    );
+    expect(response.status).toBe(400);
+  });
+
+  it("answers 429 with Retry-After once one owner passes 60 sends in a minute", async () => {
+    resetDispatchRateLimits();
+    const sending: OwnerConnectionFetch = async () => answer({ id: "m1" });
+    const handler = createConnectDispatchHandler(handlerDeps(missingDb(), { connectionFetch: sending }));
+    const send = (key: string) =>
+      handler(
+        request("https://forge.local/api/connect/dispatch", "POST", {
+          connector: "gmail",
+          action: "send_email",
+          input: { to: "a@example.com", subject: "Hi", text: "Hello" },
+          idempotencyKey: key,
+        }),
+      );
+    for (let i = 0; i < 60; i++) {
+      expect((await send(`h-${i}`)).status).toBe(200);
+    }
+    const limited = await send("h-60");
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("Retry-After")).toBe("60");
+    expect(((await limited.json()) as { error: string }).error).toContain("rate limit");
   });
 });

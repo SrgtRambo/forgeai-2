@@ -33,6 +33,7 @@ function ProjectsPage() {
   const [sharingId, setSharingId] = useState<string | null>(null);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const [shareDays, setShareDays] = useState<7 | 14 | 30>(14);
 
   const filtered = (projects ?? [])
     .filter((p) => kind === "all" || p.category === kind)
@@ -48,13 +49,13 @@ function ProjectsPage() {
     setShareNotice(null);
     setShareUrl(null);
     try {
-      const url = await createProjectShare(id, 14);
+      const url = await createProjectShare(id, shareDays);
       setShareUrl(url);
       try {
         await navigator.clipboard.writeText(url);
-        setShareNotice("Share link copied. It expires in 14 days and can be revoked.");
+        setShareNotice(`Share link copied. It expires in ${shareDays} days and can be revoked.`);
       } catch {
-        setShareNotice("Share link created. Copy the link shown below; it expires in 14 days.");
+        setShareNotice(`Share link created. Copy the link shown below; it expires in ${shareDays} days.`);
       }
     } catch (error) {
       setShareNotice(error instanceof Error ? error.message : "Could not create a share link.");
@@ -200,6 +201,17 @@ function ProjectsPage() {
                   </Link>
                 </Button>
               )}
+              <select
+                value={shareDays}
+                onChange={(e) => setShareDays(Number(e.target.value) as 7 | 14 | 30)}
+                disabled={sharingId === p.id}
+                aria-label="Share link expires in"
+                className="rounded-md border border-input bg-background px-2 py-1 text-sm"
+              >
+                <option value={7}>Expires in 7 days</option>
+                <option value={14}>Expires in 14 days</option>
+                <option value={30}>Expires in 30 days</option>
+              </select>
               <Button
                 size="sm"
                 variant="outline"

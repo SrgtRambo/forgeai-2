@@ -7,8 +7,12 @@
 //              action: "send_email" | "create_event" | "post_message",
 //              input: Record<string, unknown> }
 //   ctx    = { ownerUserId: string, sessionToken?: string, idempotencyKey: string }
-//   → Promise<{ ok: true, providerId?: string }
+//   → Promise<{ ok: true, providerId?: string, via?: "connection" | "webhook" }
 //            | { ok: false, error: string, notConnected?: boolean }>
+//
+//   Slack's `via` names the path that delivered the message — the
+//   Foundable connection or the stored webhook — because the two can
+//   reach different channels (R40).
 //
 // Input shapes:
 //   send_email   { to, subject, text }
@@ -30,7 +34,9 @@
 //   comes back, or an error string.
 //
 // Idempotency: ctx.idempotencyKey is the caller's dedupe key (one per
-// logical send, e.g. `reply:<submission-id>`). The interactive path
+// logical send, e.g. `reply:<submission-id>`, at most 200 characters —
+// the connect route rejects longer keys; the app-action seam derives
+// one when the caller supplies none). The interactive path
 // passes it as the kit actionKey. The owner path cannot — the kit's
 // connectionFetch takes no actionKey — so when deps.db is given, the
 // dispatcher records the key with the provider id in
@@ -44,7 +50,8 @@
 // (OwnerSendResult) — a send is recorded only when the adapter says
 // it went out. A failed or never-attempted send records nothing, so
 // a retry of the same key tries the provider again; only a genuinely
-// delivered send is deduped.
+// delivered send is deduped. Sends are also rate-limited per owner
+// (R42, DISPATCH_RATE_LIMIT) — a replayed key never consumes budget.
 
 import { createCalendarEventAsOwner, createCalendarEventAsUser, validateCalendarEventInput, type CalendarEventInput } from "./google-calendar";
 import { isValidEmailAddress, sendGmailAsOwner, sendGmailAsUser, type OwnerConnectionFetch, type PersonConnectionFetch } from "./gmail";
@@ -78,10 +85,38 @@ export interface DispatchDeps {
 }
 
 export type DispatchResult =
-  | { ok: true; providerId?: string }
-  | { ok: false; error: string; notConnected?: boolean; migrationPending?: boolean };
+  | { ok: true; providerId?: string; via?: "connection" | "webhook" }
+  | { ok: false; error: string; notConnected?: boolean; migrationPending?: boolean; rateLimited?: boolean };
 
 export const IDEMPOTENCY_TABLE = "forge_connector_idempotency";
+
+/**
+ * Per-owner dispatch rate limit (R42): a buggy or looping workflow
+ * must not be able to send unbounded Gmail/Slack traffic through the
+ * dispatcher. 60 sends per owner per rolling 60 seconds — far above
+ * any legitimate burst (a workflow run is bounded by its action list
+ * and its timeout), low enough that a loop is capped, not endless.
+ * In-memory per isolate (like the generation 429 cooldowns): a loop
+ * hammering one isolate is capped there; the limit is a guardrail,
+ * not a global quota. Replayed idempotency keys never consume budget
+ * (they return before this check), and validation failures don't
+ * either. Tests reset it with resetDispatchRateLimits().
+ */
+export const DISPATCH_RATE_LIMIT = { windowMs: 60_000, maxPerOwner: 60 } as const;
+const dispatchRateWindows = new Map<string, number[]>();
+export const resetDispatchRateLimits = () => { dispatchRateWindows.clear(); };
+
+function dispatchRateLimited(ownerUserId: string, nowMs: number): boolean {
+  const windowStart = nowMs - DISPATCH_RATE_LIMIT.windowMs;
+  const stamps = (dispatchRateWindows.get(ownerUserId) ?? []).filter((t) => t > windowStart);
+  if (stamps.length >= DISPATCH_RATE_LIMIT.maxPerOwner) {
+    dispatchRateWindows.set(ownerUserId, stamps);
+    return true;
+  }
+  stamps.push(nowMs);
+  dispatchRateWindows.set(ownerUserId, stamps);
+  return false;
+}
 
 const CONNECTOR_ACTIONS: Record<DispatchConnector, DispatchActionName> = {
   gmail: "send_email",
@@ -245,14 +280,25 @@ export async function dispatchConnectorAction(
   if (problem) return { ok: false, error: problem };
 
   // A repeat of a recorded key returns the first call's provider id
-  // without touching the provider again.
+  // without touching the provider again — and without consuming
+  // rate-limit budget (R42): a retry is free, only a new send counts.
   if (deps.db) {
     const recorded = await findRecorded(deps.db, ctx.ownerUserId, ctx.idempotencyKey);
     if (recorded !== undefined) {
       return { ok: true, ...(recorded ? { providerId: recorded } : {}) };
     }
   }
-  const finish = async (providerId: string | null): Promise<DispatchResult> => {
+  // Rate limit (R42): per owner, per rolling minute, checked after the
+  // replay above so a retried key is never the thing that trips it.
+  const nowMs = deps.now ? deps.now().getTime() : Date.now();
+  if (dispatchRateLimited(ctx.ownerUserId, nowMs)) {
+    return {
+      ok: false,
+      error: "Too many sends — the connector rate limit was reached. Wait a minute and try again.",
+      rateLimited: true,
+    };
+  }
+  const finish = async (providerId: string | null, via?: "connection" | "webhook"): Promise<DispatchResult> => {
     if (deps.db) {
       await recordSent(deps.db, {
         ownerUserId: ctx.ownerUserId,
@@ -262,7 +308,7 @@ export async function dispatchConnectorAction(
         providerId,
       });
     }
-    return { ok: true, ...(providerId ? { providerId } : {}) };
+    return { ok: true, ...(providerId ? { providerId } : {}), ...(via ? { via } : {}) };
   };
 
   try {
@@ -368,15 +414,24 @@ export async function dispatchConnectorAction(
     if (deps.connectionFetch) {
       try {
         const sent = await postSlackViaConnection(deps.connectionFetch, { channel, text });
-        if (sent.outcome === "sent") return finish(sent.id);
+        if (sent.outcome === "sent") return finish(sent.id, "connection");
         // "not-connected": no Foundable Slack connection — fall
         // through to the webhook. A "sent" with no timestamp still
         // counts as sent: it went out, so it must not be posted a
         // second time through the webhook.
-      } catch {
+      } catch (error) {
         // A Foundable Slack connection that refuses (missing scope,
         // bad token) falls through to the webhook — a stored webhook
-        // is the supported path, not an error.
+        // is the supported path, not an error. But the webhook is
+        // pinned to the channel chosen at creation, which may not be
+        // the channel the caller asked for, so the fallback is logged
+        // and named in the result (via) instead of silently switching
+        // channels behind the caller's back (R40).
+        console.log(JSON.stringify({
+          event: "forge-slack-fallback-to-webhook",
+          reason: error instanceof Error ? error.message : "Slack connection refused the post",
+          ...(channel ? { requestedChannel: channel } : {}),
+        }));
       }
     }
     if (deps.db) {
@@ -400,7 +455,7 @@ export async function dispatchConnectorAction(
       const fetchFn = deps.fetchFn ?? (globalThis.fetch as unknown as SlackFetch);
       const ts = await postSlackWebhook(fetchFn, stored.webhookUrl, { channel, text });
       await markSlackWebhookVerified(deps.db, ctx.ownerUserId, deps.now);
-      return finish(ts);
+      return finish(ts, "webhook");
     }
     return { ok: false, error: "Connect Slack in Studio first.", notConnected: true };
   } catch (error) {

@@ -30,6 +30,14 @@ create index if not exists forge_connection_secrets_owner_idx
 alter table public.forge_connection_secrets enable row level security;
 revoke all on public.forge_connection_secrets from anon, authenticated;
 grant select, insert, update, delete on public.forge_connection_secrets to authenticated;
+-- The webhook URL is a bearer credential: the server reads it through
+-- the service-role client (which bypasses RLS), so no browser session
+-- ever needs to SELECT it back. Revoke the read grant so an
+-- authenticated session — or script running in the browser — cannot
+-- read the stored URL out of the table. Insert/update/delete stay
+-- granted for the owner policy (the server uses service role, but the
+-- policy is the second layer if a client ever writes directly).
+revoke select on public.forge_connection_secrets from authenticated;
 
 drop policy if exists "Owners manage their own connection secrets" on public.forge_connection_secrets;
 create policy "Owners manage their own connection secrets"

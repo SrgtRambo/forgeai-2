@@ -297,11 +297,14 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest, opts?: { recentF
   });
 
   const mismatches = all.map(countMismatch).filter((m): m is string => !!m);
-  const badProcess = all.filter((s) => s.type === "process" && (s.items.length < 3 || s.items.length > 4));
+  // A process is a short guided sequence: fewer than 3 steps is not a
+  // process, more than 5 is a manual. The bound is 3–5 (R44 — a
+  // legitimate 5-step process used to fail this weight-10 check).
+  const badProcess = all.filter((s) => s.type === "process" && (s.items.length < 3 || s.items.length > 5));
   checks.push({
     id: "count-match", label: "Heading numbers match their lists", weight: 10,
     passed: mismatches.length === 0 && badProcess.length === 0,
-    detail: [...mismatches, ...badProcess.map(() => "Process section needs 3 or 4 steps")].join("; ") || "All heading numbers match",
+    detail: [...mismatches, ...badProcess.map(() => "Process section needs 3 to 5 steps")].join("; ") || "All heading numbers match",
   });
 
   // No invented contact, prices, hours or claims: nothing in the plan that

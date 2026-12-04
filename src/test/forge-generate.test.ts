@@ -513,16 +513,16 @@ describe("forge generation", () => {
     expect(body.diagnostics).toBe("server error before a draft was produced");
   });
   it("still ends the stream with a 503 final line when generation fails after stages started", async () => {
-    // A clock that explodes on its third read: OpenRouter fails with an
+    // A clock that explodes on its fourth read: OpenRouter fails with an
     // HTTP 503 first (stages emitted), then the Groq iteration's cooldown
     // check throws — the failure the old streamGenerate never recovered
     // from, leaving the Studio hanging until its own timeout. The first
-    // two reads are the trial-guard clock read and OpenRouter's cooldown
-    // check (2026-12-04, R6).
+    // three reads are the trial-guard clock read, OpenRouter's cooldown
+    // check, and the time-budget gate read before its attempt (R46).
     let reads = 0;
     const { d } = mk(
       () => new Response("unavailable", { status: 503 }),
-      { now: () => { reads += 1; if (reads > 2) throw new Error("clock exploded"); return 1; } },
+      { now: () => { reads += 1; if (reads > 3) throw new Error("clock exploded"); return 1; } },
     );
     const res = await streamGenerate(req(), d);
     expect(res.headers.get("content-type")).toContain("ndjson");
@@ -703,5 +703,38 @@ describe("provider chain guards (R6)", () => {
     expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL]);
     expect(body.cost.capUsd).toBe(0.05);
     expect(body.cost.estimatedUsd).toBe(0);
+  });
+});
+
+describe("generation time budget (R46)", () => {
+  it("stops starting new attempts once the budget is spent, and names the budget", async () => {
+    let t = 0;
+    const { d, seen } = mk(() => new Response("unavailable", { status: 500 }), {
+      // Each clock read advances 200s: the first provider is tried
+      // (400s elapsed), the second is stopped (800s elapsed).
+      now: () => (t += 200_000),
+      timeBudgetMs: 500_000,
+    });
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(503);
+    expect(body.error).toMatch(/time budget for one generation/);
+    expect(body.diagnostics).toContain("time budget");
+    // Only the first of three configured providers was tried — the
+    // run stopped instead of retrying through the chain toward the
+    // 600s Studio abort.
+    expect(seen).toHaveLength(1);
+  });
+
+  it("a zero budget makes no provider call at all", async () => {
+    const { d, seen } = mk(() => new Response("unavailable", { status: 500 }), {
+      now: () => 1_000_000,
+      timeBudgetMs: 0,
+    });
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(503);
+    expect(body.error).toMatch(/time budget for one generation/);
+    expect(seen).toHaveLength(0);
   });
 });

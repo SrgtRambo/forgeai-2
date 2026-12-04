@@ -106,6 +106,8 @@ describe("ConnectionsPanel", () => {
           lifecycle: "available",
           connected: true,
           partial: true,
+          gmailConnected: true,
+          calendarConnected: false,
           account: "status@gmail.com",
           message: "Gmail connected as status@gmail.com; Google Calendar not connected.",
         },
@@ -122,6 +124,40 @@ describe("ConnectionsPanel", () => {
     const slackRow = screen.getByTestId("connector-row-slack");
     expect(within(slackRow).getByText(/Paste an incoming-webhook URL in Studio/)).toBeInTheDocument();
     expect(screen.queryByText(/connection-status service is not available yet/)).not.toBeInTheDocument();
+  });
+
+  it("Gmail/Calendar badges follow the status entry, not the per-user checks, when they disagree (R38)", async () => {
+    // The per-user checks say Gmail connected, Calendar not — the
+    // status service's live probes say the opposite. One source of
+    // truth wins: the badges follow the status entry.
+    mocked.getGmailConnectionState.mockResolvedValue({
+      connected: true, account: "owner@gmail.com", connectedAt: "2026-12-03T10:00:00.000Z",
+    });
+    mocked.getCalendarConnectionState.mockResolvedValue({
+      connected: false, account: null, connectedAt: null, watchingCalendar: false,
+    });
+    mocked.getConnectStatus.mockResolvedValue({
+      connectors: [
+        {
+          id: "google-workspace",
+          lifecycle: "available",
+          connected: true,
+          partial: true,
+          gmailConnected: false,
+          calendarConnected: true,
+          account: "owner@gmail.com",
+          message: "Gmail not connected; Google Calendar connected (owner@gmail.com).",
+        },
+        { id: "slack", lifecycle: "available", connected: false, message: "Slack is not connected." },
+        { id: "microsoft-365", lifecycle: "planned", connected: false, message: "Microsoft 365 is not available yet — planned connector." },
+        { id: "hubspot", lifecycle: "planned", connected: false, message: "HubSpot is not available yet — planned connector." },
+      ],
+    });
+    render(<ConnectionsPanel />);
+    const gmailRow = await screen.findByTestId("connector-row-gmail");
+    expect(within(gmailRow).getByText("Not connected")).toBeInTheDocument();
+    const calendarRow = screen.getByTestId("connector-row-google_calendar");
+    expect(within(calendarRow).getByText("Connected")).toBeInTheDocument();
   });
 
   it("shows a saved-but-unverified Slack webhook as saved, not connected", async () => {

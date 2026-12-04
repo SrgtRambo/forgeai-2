@@ -158,6 +158,33 @@ describe("generation quality gate", () => {
     expect(score.score).toBeLessThan(QUALITY_MINIMUM);
   });
 
+  it("northside: a 5-step process passes count-match, a 6-step one fails it (R44)", () => {
+    const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
+    const fiveItems = [
+      { title: "Drop it off", text: "Bring the bike in before work and tell us what is wrong." },
+      { title: "We look", text: "A free look at the bike, so you know the cost before any work begins." },
+      { title: "We fix it", text: "Same-day repairs while you wait." },
+      { title: "We test it", text: "Every repair is tested before pickup." },
+      { title: "Ride home", text: "Pick it up on your way back, tested and ready to ride." },
+    ];
+    const withProcess = (items: typeof fiveItems, title: string) =>
+      cleanPlan({
+        ...northsidePlan(),
+        pages: northsidePlan().pages.map((p) => ({
+          ...p,
+          sections: p.sections.map((s) => (s.type === "process" ? { ...s, title, items } : s)),
+        })),
+      })!;
+    const five = scoreDraft(withProcess(fiveItems, "Five easy steps"), brief.request);
+    expect(failedIds(five)).not.toContain("count-match");
+    const six = scoreDraft(
+      withProcess([...fiveItems, { title: "Come back", text: "Bring it back any time for a free check." }], "Six easy steps"),
+      brief.request,
+    );
+    expect(failedIds(six)).toContain("count-match");
+    expect(six.checks.find((c) => c.id === "count-match")!.detail).toContain("3 to 5 steps");
+  });
+
   it("northside: a dead # link in the built site fails built-no-dead-links", async () => {
     const { brief, plan, files } = await buildGolden("northside");
     const broken = { ...files, "index.html": String(files["index.html"]).replace("</body>", '<a href="#">dead</a></body>') };

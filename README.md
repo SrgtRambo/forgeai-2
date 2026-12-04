@@ -101,4 +101,4 @@ Read-only project sharing requires applying `supabase/migrations/20261202_forge_
 
 ### Product generators and connectors
 
-The Studio also generates custom software blueprints, Excel workbooks, social media kits, and work management systems — see [docs/PRODUCT_GENERATORS.md](docs/PRODUCT_GENERATORS.md). The connector catalog ([src/lib/connectors/catalog.ts](src/lib/connectors/catalog.ts)) lists Google Workspace, Microsoft 365, Slack, and HubSpot as **planned** integrations only; none of them is connected or working yet, and no provider credentials are stored anywhere.
+The Studio also generates custom software blueprints, Excel workbooks, social media kits, and work management systems — see [docs/PRODUCT_GENERATORS.md](docs/PRODUCT_GENERATORS.md). The connector catalog ([src/lib/connectors/catalog.ts](src/lib/connectors/catalog.ts)) lists Google Workspace (Gmail + Calendar) and Slack (incoming webhook) as **available** integrations with live adapters and health checks; Microsoft 365 and HubSpot remain **planned**. The one stored provider credential is the Slack webhook URL in `forge_connection_secrets`.

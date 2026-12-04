@@ -40,6 +40,20 @@ export interface ConnectorHealth {
    * half connected is not "Connected".
    */
   partial?: boolean;
+  /**
+   * Google Workspace only: per-half connection state, so the panel's
+   * Gmail / Calendar rows can share one source of truth with the
+   * combined Workspace row instead of reading a second one (R38).
+   */
+  gmailConnected?: boolean;
+  calendarConnected?: boolean;
+  /**
+   * Slack only: the machine-readable state — "connected", a webhook
+   * "saved_unverified" (saved but no real post through it yet), or
+   * "not_connected". Readers must use this, never the wording of the
+   * message (R39).
+   */
+  slackState?: "connected" | "saved_unverified" | "not_connected";
 }
 
 export interface HealthFetchers {
@@ -109,8 +123,21 @@ export async function checkSlackHealth(fetchers: HealthFetchers): Promise<Connec
       else storedReadFailed = true;
     }
   }
-  const withSaved = (h: ConnectorHealth): ConnectorHealth =>
-    webhookSaved === undefined ? h : { ...h, webhookSaved };
+  const withSaved = (h: ConnectorHealth): ConnectorHealth => {
+    // Machine-readable Slack state (R39): connected, a webhook saved
+    // but not yet verified by a real post, or not connected. Derived
+    // from the facts, never from the message wording.
+    const slackState: ConnectorHealth["slackState"] = h.connected
+      ? "connected"
+      : stored && !stored.verifiedAt
+        ? "saved_unverified"
+        : "not_connected";
+    return {
+      ...h,
+      slackState,
+      ...(webhookSaved === undefined ? {} : { webhookSaved }),
+    };
+  };
 
   let probeError: Error | null = null;
   try {

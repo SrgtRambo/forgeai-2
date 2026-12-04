@@ -11,10 +11,15 @@
 // Missing tables are tolerated everywhere: until Ted applies the
 // migration in the live DB, every read answers { unavailable: true }
 // and every write is a silent no-op — the API turns that into
-// "workflows unavailable, migration pending" and a run still executes
-// and is returned to the caller, never crashed and never faked as
-// recorded. A missing table is detected from Supabase's "does not
-// exist" error text (the DbResult error shape carries no code).
+// "workflows unavailable, migration pending" and nothing executes:
+// without the workflows table no workflow can be loaded, so create,
+// list, run, trigger and cron all answer 503. (insertRun's
+// best-effort insert only matters once the tables exist — a run whose
+// record insert fails is still returned to its caller; that state
+// cannot occur while the migration is missing, since both tables
+// come from the same migration.) A missing table is detected from
+// Supabase's "does not exist" error text (the DbResult error shape
+// carries no code).
 import type { SubmissionsDb } from "../site-submissions.server";
 import type { RunRecord, RunnableWorkflow, TriggerKind } from "./types";
 import { isMissingTableError } from "../db-errors";
@@ -237,10 +242,12 @@ export async function listEnabledWorkflowsForTrigger(
   };
 }
 
-/** Record one finished run. Best-effort: a missing runs table (or
- *  any write failure) answers { recorded: false } and the caller
- *  still returns the run to whoever started it — the run happened,
- *  it just was not logged. Never throws. */
+/** Record one finished run. Best-effort, once the tables exist: a
+ *  failed write answers { recorded: false } and the caller still
+ *  returns the run to whoever started it — the run happened, it just
+ *  was not logged. That only applies after the migration is applied:
+ *  while it is missing, no run can start at all (the workflow row
+ *  cannot load), so nothing executes. Never throws. */
 export async function insertRun(
   db: SubmissionsDb,
   run: RunRecord,

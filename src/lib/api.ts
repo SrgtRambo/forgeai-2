@@ -186,10 +186,30 @@ export interface SharedProjectPayload {
   expires_at: string | null;
 }
 
+/**
+ * The shared-plan redaction, mirrored in SQL
+ * (get_forge_shared_project returns p.plan - 'request' - 'design').
+ * Strips the owner's raw request facts and design internals from a
+ * shared plan; the generated summary — business name, pages, sections,
+ * store products — passes through. Applied here too so a live database
+ * still running the pre-redaction migration cannot leak the request
+ * through this read path; the RPC itself is the real boundary (anyone
+ * with the link can call it directly), so the SQL redaction is the
+ * fix and this is defence in depth. Pure, so tests can pin it without
+ * a database.
+ */
+export function redactSharedPlan(plan: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  if (!plan || typeof plan !== "object") return {};
+  const { request: _request, design: _design, ...rest } = plan as Record<string, unknown>;
+  return rest;
+}
+
 export async function getSharedProject(token: string): Promise<SharedProjectPayload | null> {
   const { data, error } = await backend.rpc("get_forge_shared_project", { p_token: token });
   if (error) throw new Error(error.message);
-  return (data as SharedProjectPayload | null) ?? null;
+  const payload = (data as SharedProjectPayload | null) ?? null;
+  if (!payload) return null;
+  return { ...payload, plan: redactSharedPlan(payload.plan) };
 }
 
 // ── The signed-in person's private business profile: one row, theirs alone ──
@@ -630,8 +650,15 @@ export interface ConnectStatusEntry {
   connected: boolean;
   /** Google Workspace only: exactly one of Gmail / Calendar is connected. */
   partial?: boolean;
+  /** Google Workspace only: per-half state, the single source for the
+   *  panel's Gmail / Calendar badges (R38). */
+  gmailConnected?: boolean;
+  calendarConnected?: boolean;
   /** Slack only: the owner has a webhook URL saved in Studio. */
   webhookSaved?: boolean;
+  /** Slack only: machine-readable state — "connected", a webhook
+   *  "saved_unverified", or "not_connected" (R39). */
+  slackState?: "connected" | "saved_unverified" | "not_connected";
   account?: string | null;
   message?: string | null;
 }
@@ -668,36 +695,42 @@ export interface SlackWebhookState {
 }
 
 /**
- * The owner's Slack webhook state, read from GET /api/connect/status
- * (the canonical store is forge_connection_secrets; the status entry
- * is the only read path — there is no GET on /api/connect/slack).
- * A saved-but-unverified webhook counts as configured, not verified:
- * the status message says so ("Slack webhook saved but not verified
- * yet — send a test message to verify it.").
+ * The owner's Slack webhook state from one status entry. Pure, so
+ * tests can pin it without a network call. Both facts come from
+ * machine-readable fields (R39): webhookSaved says a URL is stored,
+ * slackState says whether it has carried a real post. The message is
+ * human wording only — no reader may regex it for state.
+ *
+ * "configured" means a webhook URL is saved in Studio — NOT merely
+ * that Slack is connected. A Foundable-only connection must never
+ * make the panel offer to remove a webhook that does not exist.
+ * "verified" means a real post went out through the saved webhook
+ * (so: saved AND the entry connected).
  */
-export async function getSlackWebhookState(): Promise<SlackWebhookState> {
+export function slackWebhookStateFromEntry(entry: ConnectStatusEntry | undefined): SlackWebhookState {
   const off: SlackWebhookState = { configured: false, verified: false, available: false };
-  const status = await getConnectStatus();
-  if (!status) return off;
-  const entry = status.connectors.find((c) => c.id === "slack");
   if (!entry) return off;
   const message = typeof entry.message === "string" ? entry.message : null;
-  const savedUnverified = !!message && /saved but not verified/i.test(message);
-  // "configured" means a webhook URL is saved in Studio — NOT merely
-  // that Slack is connected. A Foundable-only connection must never
-  // make the panel offer to remove a webhook that does not exist.
-  // Prefer the machine-readable field; fall back to the message
-  // wording when the server did not send it.
-  const webhookSaved =
-    typeof entry.webhookSaved === "boolean"
-      ? entry.webhookSaved
-      : savedUnverified || /connected via incoming webhook/i.test(message ?? "");
+  const webhookSaved = entry.webhookSaved === true;
   return {
     configured: webhookSaved,
     verified: webhookSaved && entry.connected,
     available: true,
     ...(message ? { message } : {}),
   };
+}
+
+/**
+ * The owner's Slack webhook state, read from GET /api/connect/status
+ * (the canonical store is forge_connection_secrets; the status entry
+ * is the only read path — there is no GET on /api/connect/slack).
+ * A saved-but-unverified webhook counts as configured, not verified:
+ * the entry's slackState says so ("saved_unverified").
+ */
+export async function getSlackWebhookState(): Promise<SlackWebhookState> {
+  const status = await getConnectStatus();
+  if (!status) return { configured: false, verified: false, available: false };
+  return slackWebhookStateFromEntry(status.connectors.find((c) => c.id === "slack"));
 }
 
 /** POST /api/connect/slack { webhookUrl } — canonical save. Answers

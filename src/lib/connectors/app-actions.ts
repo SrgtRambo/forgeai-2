@@ -188,6 +188,16 @@ export class ProviderError extends Error {
   }
 }
 
+/** The canonical dispatcher's per-owner rate limit was reached (R42).
+ *  The handler turns this into 429 with a Retry-After — never a 502,
+ *  which would blame the provider for a limit this side imposed. */
+export class RateLimitedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RateLimitedError";
+  }
+}
+
 /** Minimal shape of the kit's myConnectionFetch answer that the
  *  dispatcher reads. The real ConnectionAnswer satisfies this. */
 export interface DispatchAnswer {
@@ -417,13 +427,14 @@ export function toConnectorAction(call: ConnectorActionCall): CanonicalConnector
 
 /** The canonical dispatcher's result shape. */
 export type CanonicalDispatchResult =
-  | { ok: true; providerId?: string }
-  | { ok: false; error: string; notConnected?: boolean };
+  | { ok: true; providerId?: string; via?: "connection" | "webhook" }
+  | { ok: false; error: string; notConnected?: boolean; rateLimited?: boolean };
 
 /**
  * Turns a canonical dispatch result into this handler's contract:
  * success → { delivered: true, providerId }, not-connected → throws
- * NotConnectedError (the handler answers 409), anything else → throws
+ * NotConnectedError (the handler answers 409), rate-limited → throws
+ * RateLimitedError (the handler answers 429), anything else → throws
  * ProviderError (the handler answers 502).
  */
 export function adaptDispatchResult(
@@ -432,6 +443,7 @@ export function adaptDispatchResult(
 ): DispatchResult {
   if (result.ok) return { delivered: true, providerId: result.providerId ?? null };
   if (result.notConnected) throw new NotConnectedError(connector);
+  if (result.rateLimited) throw new RateLimitedError(result.error);
   throw new ProviderError(result.error);
 }
 
@@ -473,7 +485,8 @@ export interface AppActionsHandlerDeps {
   loadSlackWebhook?: (ownerUserId: string) => Promise<string | null>;
 }
 
-const json = (status: number, body: Record<string, unknown>) => Response.json(body, { status });
+const json = (status: number, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+  Response.json(body, { status, headers });
 
 function bearerToken(request: Request): string | null {
   return /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1] ?? null;
@@ -630,6 +643,9 @@ export function createAppActionsHandler(deps: AppActionsHandlerDeps) {
       return json(200, { delivered: true, providerId: result.providerId });
     } catch (error) {
       if (error instanceof NotConnectedError) return json(409, { error: error.message });
+      if (error instanceof RateLimitedError) {
+        return json(429, { error: error.message }, { "Retry-After": "60" });
+      }
       if (error instanceof ProviderError) return json(502, { error: error.message });
       return json(502, { error: "That action could not be delivered right now. Try again shortly." });
     }

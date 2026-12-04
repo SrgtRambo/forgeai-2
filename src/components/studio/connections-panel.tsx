@@ -29,20 +29,23 @@ import {
 // gmail/google_calendar. The Google row is COMBINED: connected when
 // Gmail or Calendar is connected, "Partially connected" when only one
 // half works, with a message naming each ("Gmail connected as …;
-// Google Calendar not connected."). The per-row Gmail and Calendar
-// connect/disconnect buttons below it use the live per-user checks
-// (listMyConnections through Foundable), which are also the fallback
-// when the status service is not available yet.
-// Owner-level Google OAuth starts in Foundable under Build → Tools →
-// Integrations — the panel says that in the status service's own
-// words instead of offering a button that cannot work from Studio.
-// Slack has three honest states: not connected, webhook saved but not
-// verified yet (a real post has not succeeded through it), and
-// connected (verified). The webhook URL is stored server-side only
-// (forge_connection_secrets) and never echoed back. "Remove webhook"
-// appears only when a webhook is actually saved in Studio — never
-// for a Foundable-only Slack connection, which can only be removed
-// in Foundable.
+// Google Calendar not connected."). The Gmail and Calendar rows below
+// it take their BADGE from that same status entry's per-half fields
+// (R38) — one source of truth, so the rows can never contradict the
+// Workspace row for the same account. The per-user checks
+// (listMyConnections through Foundable) are only the fallback when
+// the status service is not available yet, and they drive the
+// Connect/Disconnect buttons, which manage the Studio connection
+// itself. Owner-level Google OAuth starts in Foundable under Build →
+// Tools → Integrations — the panel says that in the status service's
+// own words instead of offering a button that cannot work from
+// Studio. Slack has three honest states: not connected, webhook saved
+// but not verified yet (a real post has not succeeded through it),
+// and connected (verified). The webhook URL is stored server-side
+// only (forge_connection_secrets) and never echoed back. "Remove
+// webhook" appears only when a webhook is actually saved in Studio —
+// never for a Foundable-only Slack connection, which can only be
+// removed in Foundable.
 
 type RowId = "gmail" | "google_calendar" | "google-workspace" | "slack" | "microsoft-365" | "hubspot";
 
@@ -140,9 +143,21 @@ export function ConnectionsPanel() {
 
   const googleStatus = statusFor(statusEntries, "google-workspace");
   const slackStatus = statusFor(statusEntries, "slack");
+  // Gmail / Calendar badges: the status entry's per-half fields when
+  // it answered (R38), the per-user checks only as the fallback. The
+  // entry may not carry the fields (an older server) — then the
+  // per-user check is the answer, as before.
+  const gmailBadge =
+    statusAvailable && googleStatus && typeof googleStatus.gmailConnected === "boolean"
+      ? googleStatus.gmailConnected
+      : gmail.connected;
+  const calendarBadge =
+    statusAvailable && googleStatus && typeof googleStatus.calendarConnected === "boolean"
+      ? googleStatus.calendarConnected
+      : calendar.connected;
   // Slack's state comes from the status entry when it answered
-  // (connected, or saved-but-unverified in its message); the webhook
-  // state read is the fallback, and the local save below.
+  // (connected, or saved-but-unverified in its slackState field); the
+  // webhook state read is the fallback, and the local save below.
   const slackConnected = slackStatus?.connected ?? slackVerified;
   const slackNote = slackStatus?.message ?? slackMessage;
   // "Saved" for the badge is broad — a webhook saved, or Slack
@@ -220,7 +235,12 @@ export function ConnectionsPanel() {
           const status = statusFor(statusEntries, row.id);
 
           if (row.id === "gmail" || row.id === "google_calendar") {
-            const connected = row.id === "gmail" ? gmail.connected : calendar.connected;
+            // Badge: the single source (status entry, per-user fallback).
+            // Button: the Studio connection this row manages — it can
+            // read "Connect" under a "Connected" badge when Gmail works
+            // through the owner connection in Foundable instead.
+            const connected = row.id === "gmail" ? gmailBadge : calendarBadge;
+            const userConnected = row.id === "gmail" ? gmail.connected : calendar.connected;
             const account = row.id === "gmail" ? gmail.account : calendar.account;
             const isGmail = row.id === "gmail";
             return (
@@ -235,7 +255,7 @@ export function ConnectionsPanel() {
                     {connected ? "Connected" : "Not connected"}
                   </Badge>
                 </div>
-                {connected ? (
+                {userConnected ? (
                   <div>
                     <Button
                       type="button"

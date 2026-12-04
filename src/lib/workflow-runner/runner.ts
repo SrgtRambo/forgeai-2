@@ -75,7 +75,7 @@ export type DispatchConnectorAction = (
     input: Record<string, unknown>;
   },
   ctx: { ownerUserId: string; sessionToken?: string; idempotencyKey: string },
-) => Promise<{ ok: true; providerId?: string } | { ok: false; error: string; notConnected?: boolean }>;
+) => Promise<{ ok: true; providerId?: string; via?: "connection" | "webhook" } | { ok: false; error: string; notConnected?: boolean; rateLimited?: boolean }>;
 
 export interface RunnerDeps {
   dispatch: DispatchConnectorAction;
@@ -596,6 +596,7 @@ export async function runWorkflow(
     const maxAttempts = action.onFailure === "retry" ? 1 + action.retries : 1;
     let lastError = "The action could not be completed.";
     let providerId: string | undefined;
+    let via: "connection" | "webhook" | undefined;
     let attempts = 0;
     let ok = false;
     const validationError = validateActionConfig(action, payload);
@@ -629,6 +630,7 @@ export async function runWorkflow(
         if (answer.ok) {
           ok = true;
           providerId = answer.providerId;
+          via = answer.via;
           break;
         }
         lastError = answer.error || lastError;
@@ -643,6 +645,10 @@ export async function runWorkflow(
         actionId: action.id,
         status: "succeeded",
         ...(providerId ? { providerId } : {}),
+        // Which path delivered it (R40): a Slack post that fell back
+        // to the stored webhook may have reached a different channel
+        // than the one the action asked for, so the run log says so.
+        ...(via ? { via } : {}),
         attempts,
       };
       steps.push(step);

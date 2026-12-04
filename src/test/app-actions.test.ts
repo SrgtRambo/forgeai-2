@@ -13,6 +13,7 @@ import {
   getAppAction,
   NotConnectedError,
   ProviderError,
+  RateLimitedError,
   toConnectorAction,
   type AppActionsDb,
   type AppActionQueryBuilder,
@@ -246,6 +247,16 @@ describe("canonical dispatcher adapter", () => {
       expect.unreachable();
     } catch (error) {
       expect(error).toBeInstanceOf(ProviderError);
+    }
+  });
+
+  it("turns a rate-limited result into RateLimitedError, never a provider error (R42)", () => {
+    try {
+      adaptDispatchResult({ ok: false, error: "Too many sends — the connector rate limit was reached.", rateLimited: true }, "gmail");
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(RateLimitedError);
+      expect(error).not.toBeInstanceOf(ProviderError);
     }
   });
 });

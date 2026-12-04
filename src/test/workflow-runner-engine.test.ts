@@ -139,6 +139,22 @@ describe("runWorkflow", () => {
     expect(run.steps.map((s) => s.actionId)).toEqual(["c1", "s1"]);
   });
 
+  it("records the Slack delivery path on the step when the dispatcher names it (R40)", async () => {
+    const calls: Array<{ action: unknown; ctx: unknown }> = [];
+    const dispatch: DispatchConnectorAction = async (action, ctx) => {
+      calls.push({ action, ctx });
+      return { ok: true, providerId: "1.2", via: "webhook" };
+    };
+    const wf = baseWorkflow({
+      actions: [
+        { id: "s1", type: "post_slack", config: { channel: "#leads", text: "New lead" }, dependsOn: [], onFailure: "stop", retries: 0 },
+      ],
+    });
+    const run = await runWorkflow(wf, payload, { dispatch, runId: "run-via" });
+    expect(run.status).toBe("succeeded");
+    expect(run.steps).toEqual([{ actionId: "s1", status: "succeeded", providerId: "1.2", via: "webhook", attempts: 1 }]);
+  });
+
   it("records a conditions failure as skipped — never succeeded, no dispatch", async () => {
     const { dispatch, calls } = okDispatch();
     const wf = baseWorkflow({

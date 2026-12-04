@@ -1,5 +1,11 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+import { redactSharedPlan } from "@/lib/api";
+
+vi.mock("@/lib/backend", () => ({
+  backend: { auth: { getSession: async () => ({ data: { session: null } }) } },
+}));
 
 // Project sharing (2026-12-02): the share feature is only as safe as its
 // migration. These tests read the migration file itself and pin the rules
@@ -62,5 +68,46 @@ describe("project sharing migration", () => {
     ]) {
       expect(fn).toContain(field);
     }
+  });
+
+  it("redacts the owner's raw request facts and design internals from the shared plan (R36)", () => {
+    const fn = SQL.slice(SQL.indexOf("create or replace function"));
+    const projection = fn.slice(
+      fn.indexOf("jsonb_build_object"),
+      fn.indexOf("from public.forge_project_shares"),
+    );
+    // The plan leaves the database without `request` (phone numbers,
+    // emails, prices, internal notes from the brief) or `design`.
+    expect(projection).toContain("p.plan - 'request' - 'design'");
+    expect(projection).not.toContain("'plan', p.plan,");
+  });
+});
+
+// The client-side mirror of the SQL redaction (R36): getSharedProject
+// strips the same keys, so a live database still running the
+// pre-redaction migration cannot leak the request through this path.
+describe("redactSharedPlan", () => {
+  it("strips request and design, keeps the generated summary", () => {
+    const plan = {
+      businessName: "Northside Bike Works",
+      request: { name: "Northside", facts: "Call 555-123-4567, owner@email.com" },
+      design: { accent: "teal", layout: "editorial" },
+      pages: [{ key: "home", label: "Home", sections: [] }],
+      sections: [],
+      store: { products: [{ title: "Tune-up", price: 45 }] },
+    };
+    const redacted = redactSharedPlan(plan);
+    expect(redacted).not.toHaveProperty("request");
+    expect(redacted).not.toHaveProperty("design");
+    expect(redacted.businessName).toBe("Northside Bike Works");
+    expect(redacted.pages).toEqual(plan.pages);
+    expect(redacted.store).toEqual(plan.store);
+    // The input is untouched — the redaction copies, never mutates.
+    expect(plan.request).toBeDefined();
+  });
+
+  it("answers an empty object for a missing or non-object plan", () => {
+    expect(redactSharedPlan(null)).toEqual({});
+    expect(redactSharedPlan(undefined)).toEqual({});
   });
 });

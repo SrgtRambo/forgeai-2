@@ -72,6 +72,9 @@ export interface RunStep {
    *  message id, Calendar event id, Slack message ts), when the
    *  dispatcher reports one. */
   providerId?: string;
+  /** Slack only: which path delivered the message — the Foundable
+   *  connection or the stored webhook (R40). */
+  via?: "connection" | "webhook";
   error?: string;
   attempts: number;
 }
