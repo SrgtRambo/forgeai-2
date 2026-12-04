@@ -18,9 +18,13 @@
 // Routing per action:
 //   gmail / google_calendar — owner-level connectionFetch first
 //   (cloud-runnable, no user session); when the owner connection is
-//   absent and a sessionToken is present, the signed-in owner's own
-//   connection via myConnectionFetch, with an actionKey so a retry
-//   sends once. Slack — a Foundable Slack connection first
+//   absent OR refuses (lapsed token, missing scope, transient), the
+//   signed-in owner's own connection via myConnectionFetch, with an
+//   actionKey so a retry sends once. A broken owner connection must
+//   never short-circuit the per-user fallback: the owner call is
+//   wrapped per-path, and only when both paths fail does the
+//   dispatcher answer with a failure naming the owner cause.
+//   Slack — a Foundable Slack connection first
 //   (chat.postMessage); otherwise the stored incoming webhook.
 //   Tokens are never returned: only a provider id (message/event/ts)
 //   comes back, or an error string.
@@ -85,6 +89,54 @@ const CONNECTOR_ACTIONS: Record<DispatchConnector, DispatchActionName> = {
 };
 
 const asString = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/**
+ * Plain-language guidance for the two owner-connection failures a
+ * user can actually fix. 401 = the Foundable token lapsed; 403 = the
+ * connection exists but the scope for this action was not granted.
+ * Anything else is a transient provider failure — no guidance, just
+ * the raw failure.
+ */
+const OWNER_FAILURE_GUIDANCE: Record<"gmail" | "google_calendar", { expired: string; forbidden: string }> = {
+  gmail: {
+    expired: "The Foundable Google connection looks expired — reconnect Google in Foundable, or connect Gmail in Studio.",
+    forbidden: "Gmail is connected but sending is not permitted — check the scopes in Foundable → Integrations, or reconnect.",
+  },
+  google_calendar: {
+    expired: "The Foundable Google connection looks expired — reconnect Google in Foundable, or connect Google Calendar in Studio.",
+    forbidden: "Google Calendar is connected but creating events is not permitted — check the scopes in Foundable → Integrations, or reconnect.",
+  },
+};
+
+function explainOwnerFailure(connector: "gmail" | "google_calendar", failure: string): string {
+  const guidance = OWNER_FAILURE_GUIDANCE[connector];
+  if (/HTTP 401\b/.test(failure)) return `${failure} ${guidance.expired}`;
+  if (/HTTP 403\b/.test(failure)) return `${failure} ${guidance.forbidden}`;
+  return failure;
+}
+
+/**
+ * A lapsed token (401) or a missing scope (403) is a reconnect, not
+ * a missing connection — the fix is to reconnect, so the answer is
+ * notConnected and the route maps it to 409 ("connect first").
+ */
+function ownerFailureIsReconnect(failure: string): boolean {
+  return /HTTP 40[13]\b/.test(failure);
+}
+
+/**
+ * The honest failure when the owner connection broke and the
+ * per-user path cannot help: the owner failure named (with reconnect
+ * guidance for a lapsed token / missing scope). Records nothing —
+ * the caller never reached finish, so a retry really retries (R1).
+ */
+function ownerFailed(connector: "gmail" | "google_calendar", failure: string): DispatchResult {
+  return {
+    ok: false,
+    error: explainOwnerFailure(connector, failure),
+    ...(ownerFailureIsReconnect(failure) ? { notConnected: true as const } : {}),
+  };
+}
 
 async function findRecorded(
   db: ConnectorsDb,
@@ -190,30 +242,49 @@ export async function dispatchConnectorAction(
       const to = asString(action.input.to);
       const subject = asString(action.input.subject);
       const text = asString(action.input.text);
+      // A broken owner connection (lapsed token, missing scope,
+      // transient) falls through to the per-user connection below —
+      // it never short-circuits the send. Only "not-connected" (no
+      // owner connection at all) and a refusal behave the same way:
+      // no send was attempted, so nothing is recorded (R1).
+      let ownerFailure: string | null = null;
       if (deps.connectionFetch) {
-        const sent = await sendGmailAsOwner(deps.connectionFetch, { to, subject, text });
-        if (sent.outcome === "sent") return finish(sent.id);
-        // "not-connected" means no send was attempted — fall through
-        // to the interactive path below. Never record a send here:
-        // a failed probe used to be read as success, which recorded
-        // a send that never happened and poisoned the idempotency
-        // key so the retry could never go out.
+        try {
+          const sent = await sendGmailAsOwner(deps.connectionFetch, { to, subject, text });
+          if (sent.outcome === "sent") return finish(sent.id);
+        } catch (error) {
+          ownerFailure = error instanceof Error ? error.message : "The owner Gmail connection could not be reached.";
+        }
       }
       if (deps.myConnectionFetch && ctx.sessionToken) {
-        const sent = await sendGmailAsUser(deps.myConnectionFetch, {
-          sessionToken: ctx.sessionToken,
-          to,
-          subject,
-          text,
-          actionKey: `gmail-send:${ctx.idempotencyKey}`,
-        });
-        if (!sent.connected) {
-          return { ok: false, error: "Connect Gmail in Studio first.", notConnected: true };
+        try {
+          const sent = await sendGmailAsUser(deps.myConnectionFetch, {
+            sessionToken: ctx.sessionToken,
+            to,
+            subject,
+            text,
+            actionKey: `gmail-send:${ctx.idempotencyKey}`,
+          });
+          if (!sent.connected) {
+            // No Studio connection either — name the owner failure
+            // when there is one (lapsed vs. missing are different
+            // fixes), instead of a bare "connect first".
+            if (ownerFailure) return ownerFailed("gmail", ownerFailure);
+            return { ok: false, error: "Connect Gmail in Studio first.", notConnected: true };
+          }
+          // connected (fresh send or a repeated "done") is a success;
+          // a repeated send carries no new id.
+          return finish(sent.id);
+        } catch (error) {
+          // A per-user send that threw (e.g. repeated "unknown" —
+          // retry is safe) is a failure, never a success; name the
+          // owner failure too when the fallback was reached because
+          // the owner path broke.
+          const userFailure = error instanceof Error ? error.message : "The Studio Gmail connection could not be reached.";
+          return { ok: false, error: ownerFailure ? `${explainOwnerFailure("gmail", ownerFailure)} ${userFailure}` : userFailure };
         }
-        // connected (fresh send or a repeated "done") is a success;
-        // a repeated send carries no new id.
-        return finish(sent.id);
       }
+      if (ownerFailure) return ownerFailed("gmail", ownerFailure);
       return { ok: false, error: "Connect Gmail in Studio first.", notConnected: true };
     }
 
@@ -225,24 +296,37 @@ export async function dispatchConnectorAction(
         endIso: asString(action.input.endIso),
         attendeeEmail: asString(action.input.attendeeEmail) || undefined,
       };
+      // Same rule as Gmail: a broken owner connection falls through
+      // to the per-user connection — it never short-circuits the
+      // create. "not-connected" means no event was attempted, so
+      // nothing is recorded (R1).
+      let ownerFailure: string | null = null;
       if (deps.connectionFetch) {
-        const sent = await createCalendarEventAsOwner(deps.connectionFetch, input);
-        if (sent.outcome === "sent") return finish(sent.id);
-        // "not-connected" means no event was attempted — fall through
-        // to the interactive path below. Same rule as Gmail: never
-        // record a send that did not happen.
+        try {
+          const sent = await createCalendarEventAsOwner(deps.connectionFetch, input);
+          if (sent.outcome === "sent") return finish(sent.id);
+        } catch (error) {
+          ownerFailure = error instanceof Error ? error.message : "The owner Google Calendar connection could not be reached.";
+        }
       }
       if (deps.myConnectionFetch && ctx.sessionToken) {
-        const created = await createCalendarEventAsUser(deps.myConnectionFetch, {
-          sessionToken: ctx.sessionToken,
-          actionKey: `calendar-event:${ctx.idempotencyKey}`,
-          ...input,
-        });
-        if (!created.connected) {
-          return { ok: false, error: "Connect Google Calendar in Studio first.", notConnected: true };
+        try {
+          const created = await createCalendarEventAsUser(deps.myConnectionFetch, {
+            sessionToken: ctx.sessionToken,
+            actionKey: `calendar-event:${ctx.idempotencyKey}`,
+            ...input,
+          });
+          if (!created.connected) {
+            if (ownerFailure) return ownerFailed("google_calendar", ownerFailure);
+            return { ok: false, error: "Connect Google Calendar in Studio first.", notConnected: true };
+          }
+          return finish(created.id);
+        } catch (error) {
+          const userFailure = error instanceof Error ? error.message : "The Studio Google Calendar connection could not be reached.";
+          return { ok: false, error: ownerFailure ? `${explainOwnerFailure("google_calendar", ownerFailure)} ${userFailure}` : userFailure };
         }
-        return finish(created.id);
       }
+      if (ownerFailure) return ownerFailed("google_calendar", ownerFailure);
       return { ok: false, error: "Connect Google Calendar in Studio first.", notConnected: true };
     }
 

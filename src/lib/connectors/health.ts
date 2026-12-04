@@ -9,10 +9,13 @@
 //
 // Probe order is owner connection first, then the signed-in owner's
 // own connection (myConnectionFetch) when a session token is given.
-// A null answer on both paths means "not connected"; a provider
-// failure (non-2xx, bad payload) is reported as not-connected WITH
-// the failure as the message, never thrown — the status endpoint
-// must answer for every connector even when one provider is down.
+// A broken owner connection falls through to the per-user connection
+// (and, for Slack, to the stored webhook) before any conclusion is
+// drawn. A null answer on both paths means "not connected"; a
+// provider failure (non-2xx, bad payload) is reported as
+// not-connected WITH the failure as the message, never thrown — the
+// status endpoint must answer for every connector even when one
+// provider is down.
 
 import { readCalendarList } from "./google-calendar";
 import { readGmailProfile, type OwnerConnectionFetch, type PersonConnectionFetch } from "./gmail";
@@ -69,8 +72,11 @@ export async function checkCalendarHealth(fetchers: HealthFetchers): Promise<Con
  * otherwise the stored incoming webhook — connected only once a real
  * post through it has succeeded (verified_at). A stored-but-unverified
  * webhook is honest about it: not connected yet, with the next step.
+ * A refusing Foundable connection falls through to the webhook
+ * branch below — it never hides a stored webhook that works.
  */
 export async function checkSlackHealth(fetchers: HealthFetchers): Promise<ConnectorHealth> {
+  let probeError: Error | null = null;
   try {
     const probed = await probeSlackConnection(fetchers);
     if (probed) {
@@ -78,9 +84,7 @@ export async function checkSlackHealth(fetchers: HealthFetchers): Promise<Connec
       return { connected: true, account, message: `Slack connected (${account}).` };
     }
   } catch (error) {
-    return notConnected(
-      `Slack could not be checked right now (${error instanceof Error ? error.message : "unknown error"}).`,
-    );
+    probeError = error instanceof Error ? error : new Error("unknown error");
   }
   if (fetchers.db && fetchers.ownerUserId) {
     let stored: Awaited<ReturnType<typeof readSlackWebhook>> = null;
@@ -90,6 +94,9 @@ export async function checkSlackHealth(fetchers: HealthFetchers): Promise<Connec
       return notConnected("Slack could not be checked right now (the saved webhook could not be read).");
     }
     if (!stored) {
+      // No webhook to fall back to — the probe failure is the honest
+      // answer, not "not connected".
+      if (probeError) return notConnected(`Slack could not be checked right now (${probeError.message}).`);
       return notConnected("Slack is not connected. Paste an incoming-webhook URL in Studio, or connect Slack in Foundable.");
     }
     if (!stored.verifiedAt) {
@@ -97,6 +104,7 @@ export async function checkSlackHealth(fetchers: HealthFetchers): Promise<Connec
     }
     return { connected: true, account: "Incoming webhook", message: "Slack connected via incoming webhook (verified by a real post)." };
   }
+  if (probeError) return notConnected(`Slack could not be checked right now (${probeError.message}).`);
   return notConnected("Slack is not connected. Paste an incoming-webhook URL in Studio, or connect Slack in Foundable.");
 }
 

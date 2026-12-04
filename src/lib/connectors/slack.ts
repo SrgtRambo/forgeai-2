@@ -119,7 +119,10 @@ export async function postSlackViaConnection(
 /**
  * Probe a Foundable Slack connection with auth.test. Returns the
  * team/user label, null where no connection exists, and throws where
- * Slack refuses the call (bad token, missing scope).
+ * Slack refuses the call (bad token, missing scope). A broken owner
+ * connection falls through to the per-user connection before any
+ * conclusion is drawn — the owner failure is only reported when the
+ * per-user path yields nothing either.
  */
 export async function probeSlackConnection(
   fetchers: { connectionFetch?: OwnerConnectionFetch; myConnectionFetch?: PersonConnectionFetch; sessionToken?: string },
@@ -139,13 +142,22 @@ export async function probeSlackConnection(
       ...(typeof user === "string" && user ? { user } : {}),
     };
   };
+  let ownerError: Error | null = null;
   if (fetchers.connectionFetch) {
-    const found = await read(await fetchers.connectionFetch("slack", SLACK_AUTH_TEST_URL));
-    if (found) return found;
+    try {
+      const found = await read(await fetchers.connectionFetch("slack", SLACK_AUTH_TEST_URL));
+      if (found) return found;
+    } catch (error) {
+      ownerError = error instanceof Error ? error : new Error("Slack auth.test failed.");
+    }
   }
   if (fetchers.myConnectionFetch && fetchers.sessionToken) {
-    return read(await fetchers.myConnectionFetch(fetchers.sessionToken, "slack", SLACK_AUTH_TEST_URL));
+    const found = await read(await fetchers.myConnectionFetch(fetchers.sessionToken, "slack", SLACK_AUTH_TEST_URL));
+    if (found) return found;
+    if (ownerError) throw ownerError;
+    return null;
   }
+  if (ownerError) throw ownerError;
   return null;
 }
 

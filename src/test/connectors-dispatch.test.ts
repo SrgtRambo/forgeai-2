@@ -491,6 +491,145 @@ describe("dispatchConnectorAction — a failed send is never recorded as sent (R
   });
 });
 
+describe("dispatchConnectorAction — R3: a broken owner connection falls back to the per-user connection", () => {
+  const emailAction = {
+    connector: "gmail" as const,
+    action: "send_email" as const,
+    input: { to: "a@b.co", subject: "Hi", text: "Hi" },
+  };
+  const eventAction = {
+    connector: "google_calendar" as const,
+    action: "create_event" as const,
+    input: {
+      summary: "Booking: Ana",
+      startIso: "2026-12-10T15:00:00.000Z",
+      endIso: "2026-12-10T16:00:00.000Z",
+    },
+  };
+
+  it("gmail: owner 401 (lapsed token) + working Studio connection → the mail goes out via Studio", async () => {
+    const db = new FakeDb();
+    const ownerCalls: string[] = [];
+    const connectionFetch: OwnerConnectionFetch = async (_provider, address) => {
+      ownerCalls.push(address);
+      // The lapsed Foundable token: the owner call throws, as the
+      // adapter does on any non-2xx.
+      return answer({ error: "invalid_grant" }, { ok: false, status: 401 });
+    };
+    let seenKey: string | undefined;
+    const myConnectionFetch: PersonConnectionFetch = async (_person, app, _address, init) => {
+      seenKey = init?.actionKey;
+      expect(app).toBe("gmail");
+      return answer({ id: "msg-studio" });
+    };
+    const result = await dispatchConnectorAction(emailAction, { ...ctx, sessionToken: "sess-1" }, {
+      connectionFetch,
+      myConnectionFetch,
+      db,
+    });
+    expect(result).toEqual({ ok: true, providerId: "msg-studio" });
+    expect(ownerCalls).toHaveLength(1);
+    expect(seenKey).toBe("gmail-send:key-1");
+    // The successful Studio send is recorded (R1) — a retry of the
+    // same key returns the recorded id without re-sending.
+    expect(db.tables.forge_connector_idempotency ?? []).toHaveLength(1);
+    const again = await dispatchConnectorAction(emailAction, { ...ctx, sessionToken: "sess-1" }, {
+      connectionFetch,
+      myConnectionFetch,
+      db,
+    });
+    expect(again).toEqual({ ok: true, providerId: "msg-studio" });
+    expect(ownerCalls).toHaveLength(1);
+  });
+
+  it("gmail: owner 401 + no Studio connection → an honest failure naming the lapsed token, nothing recorded", async () => {
+    const db = new FakeDb();
+    const connectionFetch: OwnerConnectionFetch = async () => answer({ error: "invalid_grant" }, { ok: false, status: 401 });
+    const result = await dispatchConnectorAction(emailAction, ctx, { connectionFetch, db });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("401");
+      expect(result.error).toContain("expired");
+      expect(result.notConnected).toBe(true);
+    }
+    expect(db.tables.forge_connector_idempotency ?? []).toHaveLength(0);
+    // And the retry really retries once the owner token works again.
+    const workingFetch: OwnerConnectionFetch = async () => answer({ id: "msg-2" });
+    const second = await dispatchConnectorAction(emailAction, ctx, { connectionFetch: workingFetch, db });
+    expect(second).toEqual({ ok: true, providerId: "msg-2" });
+  });
+
+  it("gmail: owner 403 + Studio connection absent → the failure names the missing scope", async () => {
+    const result = await dispatchConnectorAction(
+      emailAction,
+      ctx,
+      { connectionFetch: async () => answer({ error: "insufficient_permissions" }, { ok: false, status: 403 }), db: new FakeDb() },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("403");
+      expect(result.error).toContain("not permitted");
+      expect(result.notConnected).toBe(true);
+    }
+  });
+
+  it("gmail: owner 500 + no Studio connection → a plain provider failure, not not-connected", async () => {
+    const result = await dispatchConnectorAction(
+      emailAction,
+      ctx,
+      { connectionFetch: async () => answer({ error: "x" }, { ok: false, status: 500 }), db: new FakeDb() },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("500");
+      expect(result.notConnected).toBeUndefined();
+    }
+  });
+
+  it("gmail: a working owner connection still takes the normal path — the Studio connection is never called", async () => {
+    const myConnectionFetch = vi.fn(async () => answer({ id: "msg-studio" }));
+    const connectionFetch = vi.fn(async () => answer({ id: "msg-owner" }));
+    const result = await dispatchConnectorAction(
+      emailAction,
+      { ...ctx, sessionToken: "sess-1" },
+      { connectionFetch, myConnectionFetch, db: new FakeDb() },
+    );
+    expect(result).toEqual({ ok: true, providerId: "msg-owner" });
+    expect(connectionFetch).toHaveBeenCalledTimes(1);
+    expect(myConnectionFetch).not.toHaveBeenCalled();
+  });
+
+  it("google_calendar: owner 401 + working Studio connection → the event is created via Studio", async () => {
+    const connectionFetch: OwnerConnectionFetch = async () =>
+      answer({ error: "invalid_grant" }, { ok: false, status: 401 });
+    const myConnectionFetch: PersonConnectionFetch = async (_person, app, _address, init) => {
+      expect(app).toBe("google_calendar");
+      expect(init?.actionKey).toBe("calendar-event:key-1");
+      return answer({ id: "evt-studio" });
+    };
+    const result = await dispatchConnectorAction(eventAction, { ...ctx, sessionToken: "sess-1" }, {
+      connectionFetch,
+      myConnectionFetch,
+      db: new FakeDb(),
+    });
+    expect(result).toEqual({ ok: true, providerId: "evt-studio" });
+  });
+
+  it("google_calendar: owner 401 + no Studio connection → an honest failure naming the lapsed token, nothing recorded", async () => {
+    const db = new FakeDb();
+    const connectionFetch: OwnerConnectionFetch = async () =>
+      answer({ error: "invalid_grant" }, { ok: false, status: 401 });
+    const result = await dispatchConnectorAction(eventAction, ctx, { connectionFetch, db });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("401");
+      expect(result.error).toContain("expired");
+      expect(result.notConnected).toBe(true);
+    }
+    expect(db.tables.forge_connector_idempotency ?? []).toHaveLength(0);
+  });
+});
+
 describe("dispatchConnectorAction — idempotency", () => {
   it("sends once and returns the recorded id on a repeat key", async () => {
     const db = new FakeDb();

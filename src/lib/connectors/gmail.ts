@@ -148,28 +148,44 @@ export async function sendGmailAsUser(
   return { connected: true, repeated: false, id: typeof id === "string" && id ? id : null };
 }
 
-/** Read the Gmail profile (email address) for the health check. */
+/** Read the Gmail profile (email address) for the health check. A
+ *  broken owner connection (lapsed token, bad scope) falls through
+ *  to the per-user connection before any conclusion is drawn — the
+ *  owner failure is only reported when the per-user path yields
+ *  nothing either, so a working Studio connection still reads
+ *  healthy. */
 export async function readGmailProfile(
   fetchers: { connectionFetch?: OwnerConnectionFetch; myConnectionFetch?: PersonConnectionFetch; sessionToken?: string },
 ): Promise<{ emailAddress: string } | null> {
+  let ownerError: Error | null = null;
   if (fetchers.connectionFetch) {
-    const answer = await fetchers.connectionFetch("gmail", GMAIL_PROFILE_URL);
-    if (answer !== null) {
-      if (!answer.ok) throw new Error(`Gmail profile read failed (HTTP ${answer.status}).`);
-      const body = await answer.json().catch(() => null);
-      const email = (body as { emailAddress?: unknown } | null)?.emailAddress;
-      if (typeof email === "string" && email) return { emailAddress: email };
-      throw new Error("Gmail answered without an email address.");
+    try {
+      const answer = await fetchers.connectionFetch("gmail", GMAIL_PROFILE_URL);
+      if (answer !== null) {
+        if (!answer.ok) throw new Error(`Gmail profile read failed (HTTP ${answer.status}).`);
+        const body = await answer.json().catch(() => null);
+        const email = (body as { emailAddress?: unknown } | null)?.emailAddress;
+        if (typeof email === "string" && email) return { emailAddress: email };
+        throw new Error("Gmail answered without an email address.");
+      }
+    } catch (error) {
+      ownerError = error instanceof Error ? error : new Error("Gmail profile read failed.");
     }
   }
   if (fetchers.myConnectionFetch && fetchers.sessionToken) {
     const answer = await fetchers.myConnectionFetch(fetchers.sessionToken, "gmail", GMAIL_PROFILE_URL);
-    if (answer === null) return null;
+    if (answer === null) {
+      // No per-user connection either — the owner failure is the
+      // honest answer, not "not connected".
+      if (ownerError) throw ownerError;
+      return null;
+    }
     if (!answer.ok) throw new Error(`Gmail profile read failed (HTTP ${answer.status}).`);
     const body = await answer.json().catch(() => null);
     const email = (body as { emailAddress?: unknown } | null)?.emailAddress;
     if (typeof email === "string" && email) return { emailAddress: email };
     throw new Error("Gmail answered without an email address.");
   }
+  if (ownerError) throw ownerError;
   return null;
 }

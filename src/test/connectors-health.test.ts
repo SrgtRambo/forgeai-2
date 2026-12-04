@@ -221,6 +221,73 @@ describe("slack health — webhook is only connected once verified", () => {
   });
 });
 
+describe("R3 — a broken owner connection falls back to the per-user connection (health)", () => {
+  it("gmail: owner profile 401 + working Studio connection → healthy as the Studio account", async () => {
+    const connectionFetch: OwnerConnectionFetch = async () =>
+      answer({ error: "invalid_grant" }, { ok: false, status: 401 });
+    const myConnectionFetch: PersonConnectionFetch = async (person, app) => {
+      expect(person).toBe("sess-1");
+      expect(app).toBe("gmail");
+      return answer({ emailAddress: "me@example.com" });
+    };
+    const health = await checkGmailHealth({ connectionFetch, myConnectionFetch, sessionToken: "sess-1" });
+    expect(health).toEqual({
+      connected: true,
+      account: "me@example.com",
+      message: "Gmail connected as me@example.com.",
+    });
+  });
+
+  it("gmail: owner profile 401 + no Studio connection → not-connected with the 401 named, not a bare failure", async () => {
+    const health = await checkGmailHealth({
+      connectionFetch: async () => answer({ error: "invalid_grant" }, { ok: false, status: 401 }),
+    });
+    expect(health.connected).toBe(false);
+    expect(health.message).toContain("401");
+  });
+
+  it("calendar: owner list 401 + working Studio connection → healthy as the Studio calendar", async () => {
+    const connectionFetch: OwnerConnectionFetch = async () =>
+      answer({ error: "invalid_grant" }, { ok: false, status: 401 });
+    const myConnectionFetch: PersonConnectionFetch = async () =>
+      answer({ items: [{ summary: "Studio Cal", primary: true }] });
+    const health = await checkCalendarHealth({ connectionFetch, myConnectionFetch, sessionToken: "sess-1" });
+    expect(health.connected).toBe(true);
+    expect(health.account).toBe("Studio Cal");
+  });
+
+  it("calendar: owner list 401 + no Studio connection → not-connected with the 401 named", async () => {
+    const health = await checkCalendarHealth({
+      connectionFetch: async () => answer({ error: "invalid_grant" }, { ok: false, status: 401 }),
+    });
+    expect(health.connected).toBe(false);
+    expect(health.message).toContain("401");
+  });
+
+  it("slack: a refusing Foundable connection + a verified webhook → connected via the webhook (F3)", async () => {
+    const health = await checkSlackHealth({
+      connectionFetch: async () => answer({ ok: false, error: "invalid_auth" }),
+      db: dbWithWebhook("2026-12-03T12:00:00.000Z"),
+      ownerUserId: "owner-1",
+    });
+    expect(health).toEqual({
+      connected: true,
+      account: "Incoming webhook",
+      message: "Slack connected via incoming webhook (verified by a real post).",
+    });
+  });
+
+  it("slack: a refusing Foundable connection + no webhook → could not be checked, naming the refusal", async () => {
+    const health = await checkSlackHealth({
+      connectionFetch: async () => answer({ ok: false, error: "invalid_auth" }),
+      db: new FakeDb(),
+      ownerUserId: "owner-1",
+    });
+    expect(health.connected).toBe(false);
+    expect(health.message).toContain("invalid_auth");
+  });
+});
+
 describe("checkConnectorHealth routing", () => {
   it("routes each id to its check", async () => {
     const gmail = await checkConnectorHealth("gmail", { connectionFetch: async () => answer({ emailAddress: "a@b.co" }) });

@@ -119,7 +119,10 @@ export async function createCalendarEventAsUser(
 /**
  * Read the calendar list for the health check. Returns the primary
  * calendar's summary (or the first calendar's) as the account label,
- * or null where no Google Calendar connection exists.
+ * or null where no Google Calendar connection exists. A broken owner
+ * connection falls through to the per-user connection before any
+ * conclusion is drawn — the owner failure is only reported when the
+ * per-user path yields nothing either.
  */
 export async function readCalendarList(
   fetchers: { connectionFetch?: OwnerConnectionFetch; myConnectionFetch?: PersonConnectionFetch; sessionToken?: string },
@@ -140,12 +143,21 @@ export async function readCalendarList(
     if (typeof summary === "string" && summary) return { account: summary };
     throw new Error("Google Calendar answered without a calendar name.");
   };
+  let ownerError: Error | null = null;
   if (fetchers.connectionFetch) {
-    const found = await read(await fetchers.connectionFetch("google_calendar", GOOGLE_CALENDAR_LIST_URL));
-    if (found) return found;
+    try {
+      const found = await read(await fetchers.connectionFetch("google_calendar", GOOGLE_CALENDAR_LIST_URL));
+      if (found) return found;
+    } catch (error) {
+      ownerError = error instanceof Error ? error : new Error("Google Calendar list read failed.");
+    }
   }
   if (fetchers.myConnectionFetch && fetchers.sessionToken) {
-    return read(await fetchers.myConnectionFetch(fetchers.sessionToken, "google_calendar", GOOGLE_CALENDAR_LIST_URL));
+    const found = await read(await fetchers.myConnectionFetch(fetchers.sessionToken, "google_calendar", GOOGLE_CALENDAR_LIST_URL));
+    if (found) return found;
+    if (ownerError) throw ownerError;
+    return null;
   }
+  if (ownerError) throw ownerError;
   return null;
 }
