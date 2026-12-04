@@ -4,6 +4,7 @@ import { ChevronDown, Menu, X } from "lucide-react";
 import { composeSections, type SiteDesignPlan, type SiteComposition } from "@/lib/site-design";
 import { DARK_FITS_BUSINESS, inferBusinessType } from "@/lib/plan-to-spec";
 import { creditLine, type PhotoImage } from "@/lib/site-images";
+import { StoreCartButton, StoreCartDrawer, StorePreview, usePreviewCart, type StoreView } from "@/components/studio/store-preview";
 import type { Accent, PlanItem, PlanSection, SitePlan, SiteStyle } from "@/lib/site-plan";
 
 // A fixed renderer: the draft is data, shown through these components only. Layout follows the preview frame's own
@@ -66,6 +67,10 @@ const PREVIEW_CANDIDATES: Record<string, { types: string[]; label: string }[]> =
   ],
   learn_more: [
     { types: ["about", "services"], label: "Learn more" },
+    { types: ["contact"], label: "Get in touch" },
+  ],
+  shop: [
+    { types: ["shop"], label: "Shop now" },
     { types: ["contact"], label: "Get in touch" },
   ],
 };
@@ -356,6 +361,13 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
   const motionDuration = plan.design.motion === "expressive" ? 0.28 : 0.16;
   const [pageKey, setPageKey] = useState(plan.pages[0]?.key ?? "home");
   const [menuOpen, setMenuOpen] = useState(false);
+  // The store preview owns the cart (React state + localStorage) and
+  // the shop view (catalog / product / checkout / confirmation), so
+  // the header cart button, the drawer and the shop sections all
+  // share one cart — the owner can add on the home page and check
+  // out from the header without losing anything.
+  const cart = usePreviewCart(plan.businessName);
+  const [storeView, setStoreView] = useState<StoreView>({ page: "catalog" });
   // A CTA that points at a section on another page switches the page,
   // then scrolls to that section once it has rendered.
   const [pendingScroll, setPendingScroll] = useState<string | null>(null);
@@ -396,6 +408,10 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
     : plan.pages.map((p) => ({ key: p.key, label: p.label }));
   const go = (key: string) => {
     setMenuOpen(false);
+    // Leaving a product page resets the shop to its catalog, so a
+    // stale product detail never greets the owner on another page —
+    // but a checkout or confirmation in progress is never reset.
+    setStoreView((v) => (v.page === "product" ? { page: "catalog" } : v));
     if (single) document.getElementById(`sec-${key}`)?.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "start" });
     else {
       const update = () => setPageKey(key);
@@ -415,7 +431,11 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
   }, [pageKey, pendingScroll, prefersReducedMotion]);
   const goToSection = (type: string) => {
     setMenuOpen(false);
-    const targetPage = plan.pages.find((p) => p.sections.some((s) => s.type === type));
+    // "Shop now" goes to the shop page, not the home page's featured
+    // shop section — the first page with a shop section is Home.
+    const targetPage = type === "shop"
+      ? (plan.pages.find((p) => p.key === "shop") ?? plan.pages.find((p) => p.sections.some((s) => s.type === type)))
+      : plan.pages.find((p) => p.sections.some((s) => s.type === type));
     if (!targetPage) return;
     if (targetPage.key === page.key) {
       document.getElementById(`sec-${type}`)?.scrollIntoView({ behavior: prefersReducedMotion ? "auto" : "smooth", block: "start" });
@@ -433,6 +453,11 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
           Demo preview — fictional illustrative content, not a real business offer.
         </p>
       )}
+      {plan.store?.announcement && (
+        <p role="note" style={{ background: c.bg }} className="px-4 py-2 text-center text-xs font-semibold text-white">
+          {plan.store.announcement}
+        </p>
+      )}
       <header style={{ background: l.page }} className="relative border-b border-slate-200 px-6 @3xl:px-12">
         <nav aria-label={`${plan.businessName} main`} className="flex h-16 items-center justify-between gap-4">
           <span style={{ color: c.text, fontFamily: siteHeadingFont(plan.design) }} className={`truncate text-lg ${l.heading}`}>{plan.businessName}</span>
@@ -447,9 +472,12 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
               </li>
             ))}
           </ul>
-          <button type="button" className="inline-flex size-10 items-center justify-center rounded-md text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 @2xl:hidden" aria-expanded={menuOpen} aria-controls="site-mobile-navigation" aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen((o) => !o)}>
-            {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
-          </button>
+          <div className="flex items-center gap-2">
+            {plan.store && <StoreCartButton cart={cart} c={c} />}
+            <button type="button" className="inline-flex size-10 items-center justify-center rounded-md text-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 @2xl:hidden" aria-expanded={menuOpen} aria-controls="site-mobile-navigation" aria-label={menuOpen ? "Close menu" : "Open menu"} onClick={() => setMenuOpen((o) => !o)}>
+              {menuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+            </button>
+          </div>
         </nav>
         <AnimatePresence initial={false}>
         {menuOpen && (
@@ -471,11 +499,32 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
           animate={{ opacity: 1, y: 0 }} exit={animatePage ? { opacity: 0, y: -4 } : undefined}
           transition={{ duration: motionDuration }} onAnimationComplete={() => { hasRendered.current = true; }}>
           {(() => {
-            const nodes = sections.map((s, i) =>
-              i === 0 && (s.type === "hero" || page.key === plan.pages[0]?.key)
+            const nodes = sections.map((s, i) => {
+              // A shop section renders the working store preview, not a
+              // static section: the owner browses, adds to cart and
+              // checks out here. On Home it leads with the featured
+              // product; on the Shop page it is the full catalog.
+              if (s.type === "shop" && plan.store) {
+                const pad = plan.design.spacing === "compact" ? "clamp(2rem, 5cqi, 3.5rem)" : "clamp(3rem, 7cqi, 5.5rem)";
+                return (
+                  <section key={`${page.key}-${i}`} id="sec-shop" style={{ background: i % 2 === 0 ? l.alt : l.page, color: palette.text, paddingBlock: pad }} className="px-6 @3xl:px-12">
+                    <h3 style={{ color: c.text, fontFamily: siteHeadingFont(plan.design) }} className={`text-[clamp(1.5rem,4cqi,2.5rem)] ${l.heading}`}>{s.title}</h3>
+                    {s.body && <p style={{ color: palette.muted }} className="mt-3 max-w-[65ch] leading-relaxed">{s.body}</p>}
+                    <div className="mt-6">
+                      <StorePreview
+                        plan={plan} c={c} l={l} palette={palette}
+                        featured={page.key !== "shop"}
+                        cart={cart} view={storeView} onView={setStoreView}
+                        onShopAll={page.key === "shop" ? undefined : () => go("shop")}
+                      />
+                    </div>
+                  </section>
+                );
+              }
+              return i === 0 && (s.type === "hero" || page.key === plan.pages[0]?.key)
                 ? <Hero key={`${page.key}-${i}`} s={s} c={c} l={l} name={plan.businessName} design={plan.design} composition={plan.composition} ctas={ctas} onCta={goToSection} />
-                : <Section key={`${page.key}-${i}`} s={s} c={c} l={l} alt={i % 2 === 0} form={plan.contactForm} design={plan.design} composition={plan.composition} palette={palette} ctas={ctas} onCta={goToSection} />,
-            );
+                : <Section key={`${page.key}-${i}`} s={s} c={c} l={l} alt={i % 2 === 0} form={plan.contactForm} design={plan.design} composition={plan.composition} palette={palette} ctas={ctas} onCta={goToSection} />;
+            });
             if (interlude) {
               nodes.splice(Math.max(1, Math.floor(nodes.length / 2)), 0, (
                 <InterludePreview key={`${page.key}-interlude`} thumbUrl={interlude.thumbUrl} alt={interlude.alt} quote={interlude.quote} attribution={interlude.attribution} />
@@ -489,6 +538,16 @@ export function SitePreview({ plan }: { plan: SitePlan }) {
         <p style={{ fontFamily: siteHeadingFont(plan.design) }} className="font-semibold text-white">{plan.businessName}</p>
         {plan.tagline && <p className="mt-1">{plan.tagline}</p>}
       </footer>
+      {plan.store && (
+        <StoreCartDrawer
+          plan={plan} cart={cart} c={c} l={l}
+          onCheckout={() => {
+            cart.setDrawerOpen(false);
+            setStoreView({ page: "checkout" });
+            setPageKey("shop");
+          }}
+        />
+      )}
     </div>
   );
 }

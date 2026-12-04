@@ -32,6 +32,7 @@ export const MOTION_EFFECTS = [
   "line-draw",
   "stagger",
   "overshoot",
+  "hero-zoom",
 ] as const;
 export type MotionEffect = (typeof MOTION_EFFECTS)[number];
 
@@ -47,6 +48,7 @@ export const MOTION_EFFECT_DOCS: Record<MotionEffect, string> = {
   "line-draw": "A rule under the process heading draws itself in as the section reveals.",
   stagger: "Testimonial cards arrive one after another, 90ms apart.",
   overshoot: "The shared Cudic spring easing — one overshoot, then settle — under every effect.",
+  "hero-zoom": "Hero photo settles from a slight scale on load (pure CSS), so the entrance reads on a phone at once.",
 };
 
 const LEADING_NUMBER = /^[\d,]+(?:\.\d+)?/;
@@ -56,7 +58,10 @@ const photoItems = (s: PlanSection) => s.items.filter((i) => i.image?.kind === "
 /** Pick the site's motion set from the plan alone — pure and
  *  deterministic, so the converter, the preview and the gate agree.
  *  kinetic-type and overshoot ship on every site; the rest only when
- *  the plan has the section that carries them. */
+ *  the plan has the section that carries them. hero-zoom is the
+ *  phone-first entrance: the hero photo settles from a slight scale on
+ *  load (pure CSS, no JS library needed), so the effect reads at 390px
+ *  the moment the page opens instead of only on desktop scroll. */
 export function pickMotionEffects(plan: SitePlan): MotionEffect[] {
   const sections = plan.pages.flatMap((p) => p.sections);
   const hero = sections.find((s) => s.type === "hero");
@@ -79,6 +84,7 @@ export function pickMotionEffects(plan: SitePlan): MotionEffect[] {
   if (heroPhoto) {
     picked.add("parallax");
     picked.add("mask-reveal");
+    picked.add("hero-zoom");
   }
   if (hoursCountable) picked.add("count-up");
   if (galleryPhotos >= 3) picked.add("pop-in");

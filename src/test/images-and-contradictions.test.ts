@@ -63,9 +63,10 @@ describe("openverse", () => {
     // beetle — cached under the old any-word rule — kept coming back
     // after the strict rule shipped. Keys carry the rule version, so
     // an entry written under any older version (or before versioning)
-    // is invisible to the current code.
+    // is invisible to the current code. Version 5 (2026-12-03) is the
+    // strict rule plus the concept map (mechanic = repair, wheel = bike).
     expect(openverseCacheKey("bicycle repair")).not.toBe("bicycle repair");
-    expect(openverseCacheKey("bicycle repair")).toMatch(/^4:/);
+    expect(openverseCacheKey("bicycle repair")).toMatch(/^5:/);
   });
   it("is bounded, cached and checks that images load", async () => {
     resetOpenverseCache();
@@ -242,7 +243,7 @@ describe("openverse", () => {
     expect(await rateLimited.find("bicycle repair")).toBeNull();
     // Openverse 429s every prefix, then the Commons fallback finds
     // nothing either — the status names the last failure, Commons.
-    expect(rateLimited.lastStatus()).toMatch(/lookups 1\/8; commons: 0 usable results/);
+    expect(rateLimited.lastStatus()).toMatch(/lookups 1\/10; commons: 0 usable results/);
     resetOpenverseCache();
     const empty = photoFinder((async (u: string) => {
       if (u.includes("api.openverse.org")) return Response.json({ results: [] });

@@ -13,6 +13,8 @@ import { type PhotoImage, type PlanImage } from "./site-images";
 import type { PhotoFinder } from "./openverse.server";
 import { cleanRequest, findContradictions, requestFromBrief, requestToMessage } from "./website-request";
 import { SITE_DESIGN_SCHEMA } from "./site-design";
+import { pickDirection, randomVariationSeed, type VisualDirection } from "./variety";
+import { inferBusinessType } from "./plan-to-spec";
 
 export const LIMITS = { perUser: 20, perUserWindowMinutes: 60, dailyCap: 500, timeoutMs: 120000, briefMax: 1700, nameMax: 100 };
 
@@ -51,9 +53,11 @@ export const PROVIDERS: Provider[] = [
   // demote or remove this entry when the trial ends. Until the owner
   // adds REGOLO_API_KEY to Foundable Secrets this entry is skipped like
   // any unconfigured provider and the chain behaves exactly as before.
-  { id: "regolo", env: "REGOLO_API_KEY", url: REGOLO_URL, model: REGOLO_MODEL, maxOutputTokens: 4000 },
+  // 5000-token cap (was 4000): a store draft carries 4-8 products with
+  // prices and variants on top of the site plan, and 4000 truncated it.
+  { id: "regolo", env: "REGOLO_API_KEY", url: REGOLO_URL, model: REGOLO_MODEL, maxOutputTokens: 5000 },
   { id: "openrouter", env: "OPENROUTER_API_KEY", url: OPENROUTER_URL, model: OPENROUTER_MODEL, maxOutputTokens: 6000 },
-  { id: "groq", env: "GROQ_API_KEY", url: GROQ_URL, model: GROQ_MODEL, maxOutputTokens: 4000 },
+  { id: "groq", env: "GROQ_API_KEY", url: GROQ_URL, model: GROQ_MODEL, maxOutputTokens: 5000 },
   { id: "openai", env: "OPENAI_API_KEY", url: OPENAI_URL, model: OPENAI_MODEL, maxOutputTokens: 6000 },
 ];
 // Retained for existing tests and callers; Kilo is no longer part of Studio generation.
@@ -82,7 +86,8 @@ Work in this order, silently: understand the business and who it serves; name th
 Copy: specific to this business, its industry and its customers, in the brand personality given. Short, concrete sentences a real owner would publish. Name the noun — a service, a price, a place: if a line survives a product swap, it is not copy yet. One idea per sentence; two clauses are fine, three is a pitch. A claim needs a number or a date ("faster" is not a fact, "ready in 24 hours" is); if you cannot measure it, cut it. Sentence case with a full stop; buttons say what happens next ("Book a visit", "Call now"). Each section: a short title, one to three sentences of body, and 2 to 6 short items where it lists things (else an empty list). Never generic filler such as "welcome to our website", "we are passionate", "one-stop shop", "cutting-edge", "elevate", "look no further", "seamless", "unlock", "empower", "supercharge", "ecosystem", "journey", "delight", "robust", "revolutionary", "game-changing", "next-gen", "unleash", "effortless", "all-in-one".
 Facts: in normal mode, write only from the brief; never invent prices, numbers, names, addresses, phone numbers, email addresses, links, opening hours, awards, guarantees, certifications or testimonials. In explicit demo mode, clearly fictional illustrative business details may be used, and fictional prices only when the brief does not prohibit prices. Never invent real people's contact details or endorsements, and never include prices when the brief says no prices. Use only app-approved stock images supplied to you; never invent image URLs or credits. A contact section without supplied contact facts should invite visitors to use the form in general words.
 Forms: when the goal is bookings, the draft must include a booking path. The Studio plan has no booking section type, so the contact section's form is the booking path: invite visitors to request a booking through it. Every form the draft emits must collect the fields the submission API needs: name, email, phone, and message; a booking form must also collect a date and a time. Use testimonials only when exact quotes were supplied. Psychology, honestly only: never invent social proof, ratings, counts or urgency — if the business has no reviews, there is no testimonials section; when a section lists two or more real prices, the body names the lowest as the starting price ("Prices from $X"); frame the primary action as the outcome the visitor gets; make the first step small — a booking asks for a date first, before name and contact details. Mobile: the right keyboard for every field (email gets type email, phone gets tel), fields are never smaller than 16px so the page never zooms on focus, and the last field's keyboard shows Send. Keep every "Must include" and honour every "Must avoid".
-Structure: pages use the keys given; "home" comes first and its first section is a "hero" whose body is the main promise and whose cta is the button label for the main goal. Each other page opens with the section of its own kind, then 1–2 supporting sections that fit that page (services, testimonials, process, hours, gallery — reuse the business's own facts, never invent new ones), and closes with the call-to-action band, so every page feels as complete as the home page. A page with a single section reads as a stub — never ship one. Page labels are one or two words for the navigation menu. seo.title is under 60 characters; seo.description is under 155 characters and names the business and what it offers.
+Structure: pages use the keys given; "home" comes first and its first section is a "hero" whose body is the main promise and whose cta is the button label for the main goal. Each other page opens with the section of its own kind, then 2–3 supporting sections that fit that page (services, testimonials, process, hours, gallery, faq, pricing, team — reuse the business's own facts, never invent new ones), and closes with the call-to-action band, so every page feels as complete as the home page. An inner page with fewer than 3 sections, or under 120 words of specific copy, reads as a stub — never ship one. Use the section types that fit the business instead of the same five every time: pricing when there are plans or tiers, team when people matter, faq when visitors ask the same questions, shop when the site sells. Page labels are one or two words for the navigation menu. seo.title is under 60 characters; seo.description is under 155 characters and names the business and what it offers.
+Store: when the goal is selling or the brief asks for a store, the draft carries a "store" object: 4 to 8 real products in 2 to 4 collections, each product with a name, one specific sentence of description, a price from the facts (in demo mode, illustrative prices are allowed), a collection, an imageQuery describing its photo, and 1 or 2 variants (Size, Colour) where they fit — leave variants empty where they do not. One product is featured. The shop page opens with a shop section showing the products, and the home page shows the featured product and a product grid near the top. Also write a short announcement line, a shipping note and a returns note — from the facts when given, else plain generic words that promise nothing specific ("Pickup in Lyons is free" only when the facts say so). Never invent a sale, a discount, a rating or a review count.
 Design: include a design object using only the supplied categorical choices. Its audience should restate only the target customers in the brief. Choose a hierarchy and layout that serve the stated goal, then typography, spacing, palette, image direction and motion that fit. These are data choices only: never return CSS, code, external image URLs, or invented business facts in the design object. One signal colour, one primary action per view: the accent marks the one thing to press; secondary actions are plain text, never a second filled button. Lists are rows, not cards: short item titles with one line of text each. Motion is "subtle" unless the business is playful ("expressive"). Every site ships motion — there is no motionless option. Design rules the template enforces, so write copy that fits them: body copy reads at about 65 characters a line; prices and stats use tabular figures; every tap target is at least 44px; buttons carry a shadow at rest and shrink when pressed; images reserve their space; dialogs open from the button that was tapped; animations are interruptible; long lists stay short and details open on tap (progressive disclosure).
 Motion: the site ships with scroll reveals and a kinetic hero headline, plus a small curated vocabulary the template picks per site — a mask reveal on a hero photo, parallax as you scroll away, count-up on stats, pop-in on gallery photos, a one-time light sweep on the primary button, a line that draws itself under the process heading, staggered testimonial cards, and the one shared overshoot spring under everything. At most one signature effect per section, and only the ones that fit the sections that exist — never a glitch, confetti, particles everywhere, a typewriter, or a flip that hides content. Micro-interactions: the export template ships shared micro-interactions — button press feedback, form error shake, smooth accordions, directional step slides, and carousels with drag, velocity springs and rubber-banding — plus dormant modal, toast, theme-switch and tooltip patterns. Choose variants that use them where they fit: testimonials as a carousel when there are 3 or more quotes, faq as an accordion, process with 3 or 4 steps, gallery as a carousel when there are many photos. Write copy that fits: process sections with 3 or 4 steps of similar length, testimonials as 3 or more short quotes with a name each. Do not invent animation names, classes, inline style animations, or <style> blocks for motion — the export template owns motion, and the generator only chooses among the effects it already ships. Never add a purple/indigo gradient, Inter as the only font, or emoji as icons.
 Counts: if a section heading states a number ("three easy steps", "five services"), the number must match what follows exactly. A process section has exactly 3 or 4 steps, each with a short title and one sentence of similar length to the others.
@@ -123,12 +128,37 @@ const SECTION_SCHEMA = {
         imageQuery: { type: ["string", "null"] } } } },
   },
 };
+// The online store, when the site sells: products with prices (strings —
+// the server parses them to cents), collections, variants, and the
+// honest shipping/returns notes. Optional at the top level; a draft
+// whose goal is selling without one fails the checks.
+const STORE_SCHEMA = {
+  type: "object", additionalProperties: false, required: ["currency", "collections", "products"],
+  properties: {
+    currency: { type: "string" },
+    announcement: { type: ["string", "null"] },
+    shippingNote: { type: "string" },
+    returnsNote: { type: "string" },
+    collections: { type: "array", items: { type: "object", additionalProperties: false, required: ["id", "label"],
+      properties: { id: { type: "string" }, label: { type: "string" }, description: { type: "string" } } } },
+    products: { type: "array", items: { type: "object", additionalProperties: false, required: ["name", "description", "price"],
+      properties: {
+        name: { type: "string" }, description: { type: "string" }, price: { type: "string" },
+        compareAt: { type: ["string", "null"] }, collectionId: { type: "string" },
+        variants: { type: "array", items: { type: "object", additionalProperties: false, required: ["name", "options"],
+          properties: { name: { type: "string" }, options: { type: "array", items: { type: "string" } } } } },
+        badge: { type: ["string", "null"] }, imageQuery: { type: ["string", "null"] }, featured: { type: "boolean" },
+      } } },
+    featuredId: { type: ["string", "null"] },
+  },
+};
 const SCHEMA = {
   type: "object", additionalProperties: false, required: ["businessName", "tagline", "accent", "seo", "pages"],
   properties: {
     businessName: { type: "string" }, tagline: { type: "string" }, accent: { type: "string", enum: [...ACCENTS] },
     seo: { type: "object", additionalProperties: false, required: ["title", "description"], properties: { title: { type: "string" }, description: { type: "string" } } },
     design: SITE_DESIGN_SCHEMA,
+    store: STORE_SCHEMA,
     pages: { type: "array", items: { type: "object", additionalProperties: false, required: ["key", "label", "sections"],
       properties: { key: { type: "string" }, label: { type: "string" }, sections: { type: "array", items: SECTION_SCHEMA } } } },
   },
@@ -171,6 +201,9 @@ export interface Deps {
  *  The model never supplies an image: any image field it wrote is discarded first.
  *  The photo guarantee, in order (the finder caps at MAX_LOOKUPS searches
  *  per generation, so the hero goes first):
+ *  0. Store products first, when the site sells: the shop is the site,
+ *     so its photos get the budget before the gallery, and the hero
+ *     reuses the featured product's photo instead of spending a lookup.
  *  1. Hero: the model writes an imageQuery for the hero, but the old code
  *     threw it away — the hero could never have a photo. Fetch one here,
  *     falling back to the industry when the model omitted the query.
@@ -195,8 +228,16 @@ export async function attachImages(
   req: { industry: string; name: string; features?: readonly string[] },
   finder: PhotoFinder | null,
 ): Promise<SitePlan> {
-  const findPhoto = async (query: string): Promise<PhotoImage | null> =>
-    finder ? await finder.find(query).catch(() => null) : null;
+  // The search string is industry-qualified (Openverse matches long
+  // queries almost literally, so the raw item query often returns
+  // nothing), but the photo is judged against the query as written in
+  // the plan — the qualification is a search device, not the subject,
+  // and the quality gate checks the plan's query. Passing the qualified
+  // string as the subject let a flower-shop photo pass as a
+  // "fiddle leaf fig" (it names "plant shop", not the plant) — live
+  // 2026-12-03.
+  const findPhoto = async (query: string, validateQuery?: string): Promise<PhotoImage | null> =>
+    finder ? await finder.find(query, validateQuery).catch(() => null) : null;
   const qualifyQuery = (query: string): string => {
     const anchor = req.industry.trim().split(/\s+/)[0] ?? "";
     if (!anchor) return query;
@@ -207,6 +248,30 @@ export async function attachImages(
     ...page,
     sections: page.sections.map((s) => ({ ...s, items: s.items.map((i) => ({ ...i })) })),
   }));
+
+  // 0. Store products first, when the site sells: the shop is the site,
+  //    so its photos get the lookup budget before the gallery does. The
+  //    hero then reuses the featured product's photo instead of spending
+  //    a lookup of its own — one business, one hero photo, and the shop
+  //    photo is the hero photo.
+  let featuredPhoto: PhotoImage | null = null;
+  if (plan.store) {
+    for (const product of plan.store.products) {
+      const rawQuery = product.imageQuery ? product.imageQuery : `${req.industry} ${product.name}`;
+      const photo = await findPhoto(
+        product.imageQuery ? qualifyQuery(product.imageQuery) : `${req.industry} ${product.name}`,
+        rawQuery,
+      );
+      if (photo) {
+        product.image = photo;
+        if (product.id === plan.store.featuredId) featuredPhoto = photo;
+      }
+    }
+    if (!featuredPhoto) {
+      const featuredProduct = plan.store.products.find((p) => p.image?.kind === "photo");
+      featuredPhoto = featuredProduct?.image?.kind === "photo" ? featuredProduct.image : null;
+    }
+  }
 
   // 1. Hero photo first: one lookup, industry fallback when the model
   //    omitted the query. A hero without a photo stays photo-less here;
@@ -221,7 +286,10 @@ export async function attachImages(
       if (s.type !== "hero") continue;
       s.image = null;
       if (heroPhoto) { s.image = heroPhoto; continue; }
-      const photo = await findPhoto(s.imageQuery ? qualifyQuery(s.imageQuery) : req.industry);
+      // A store hero reuses the featured product's photo: no lookup,
+      // and the hero shows what the shop actually sells.
+      if (featuredPhoto) { s.image = featuredPhoto; heroPhoto = featuredPhoto; continue; }
+      const photo = await findPhoto(s.imageQuery ? qualifyQuery(s.imageQuery) : req.industry, s.imageQuery ?? req.industry);
       if (photo) { s.image = photo; heroPhoto = photo; }
     }
   }
@@ -229,8 +297,10 @@ export async function attachImages(
   // 2. Gallery synthesis: the brief asked for a gallery and the model
   //    wrote none. Build one from the business's own services/menu/process
   //    items — real subjects, industry-qualified queries — on the home page.
+  //    Skipped for stores: the shop's product grids are the gallery, and
+  //    the lookup budget belongs to the products.
   const hasGallery = pages.some((p) => p.sections.some((s) => s.type === "gallery" || s.type === "portfolio"));
-  if (req.features?.includes("gallery") && !hasGallery) {
+  if (req.features?.includes("gallery") && !hasGallery && !plan.store) {
     const subjects = pages
       .flatMap((p) => p.sections)
       .filter((s) => s.type === "services" || s.type === "menu" || s.type === "process")
@@ -278,15 +348,23 @@ export async function attachImages(
       s.image = null;
       for (const i of s.items) {
         const query = i.imageQuery ? qualifyQuery(i.imageQuery) : `${req.industry} ${i.title}`;
-        const photo = await findPhoto(query);
+        const photo = await findPhoto(query, i.imageQuery ?? req.industry);
         i.image = photo;
       }
       // No photo, no tile: drop the items that never got one, so the
       // preview shows only real photos — the built-site converter
       // already dropped them, and the preview's art tiles were the
-      // "some places dont have pics" report (live 2026-12-02).
+      // "some places dont have pics" report (live 2026-12-02). And no
+      // tiles and no body means no section: an emptied gallery shipped
+      // as a bare title on the about page (live 2026-12-03), so drop
+      // the section instead of leaving the shell.
       s.items = s.items.filter((i) => i.image?.kind === "photo");
     }
+  }
+  for (const page of pages) {
+    page.sections = page.sections.filter(
+      (s) => !((s.type === "gallery" || s.type === "portfolio") && s.items.length === 0 && !s.body.trim()),
+    );
   }
   return { ...plan, pages, sections: pages.flatMap((p) => p.sections) };
 }
@@ -305,7 +383,7 @@ export function retryAfterSeconds(header: string | null, now: number): number {
 const json = (status: number, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers });
 
-function buildBody(p: Provider, userMessage: string, referenceNotes: string) {
+function buildBody(p: Provider, userMessage: string, referenceNotes: string, direction?: VisualDirection) {
   // One request shape for every provider, with per-provider token and
   // reasoning caps. gpt-5-mini is a reasoning model, and OpenAI's Chat
   // Completions API rejects the legacy max_tokens field for reasoning models
@@ -340,7 +418,7 @@ function buildBody(p: Provider, userMessage: string, referenceNotes: string) {
   return {
     model: p.model,
     messages: [
-      { role: "system", content: `${SYSTEM}\n\n${referenceNotes}\nReply with one JSON object only, no markdown fences, matching this JSON schema exactly:\n${JSON.stringify(SCHEMA)}` },
+      { role: "system", content: `${SYSTEM}\n\n${referenceNotes}${direction ? `\n\nVisual direction for this draft — ${direction.label}: ${direction.blurb} Write copy that fits this direction, and use the section types it suits (pricing, team, faq, shop) instead of the same five every time.` : ""}\nReply with one JSON object only, no markdown fences, matching this JSON schema exactly:\n${JSON.stringify(SCHEMA)}` },
       { role: "user", content: userMessage },
     ],
     response_format: { type: "json_object" },
@@ -423,6 +501,14 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   const finder = deps.photos?.() ?? null;
   const message = requestToMessage(req).slice(0, 4000);
   const referenceNotes = referenceNotesFor(req);
+  // Seeded variety: one visual direction per generation, picked from a
+  // fresh random seed — the same brief can produce recognisably
+  // different good sites, while one draft always rebuilds the same way
+  // (the seed is stored on the plan). The direction rides in the prompt
+  // so the model writes copy that fits it, and in the plan so the
+  // converter, the preview and the gate all agree on the look.
+  const variationSeed = randomVariationSeed();
+  const direction = pickDirection(variationSeed, inferBusinessType({ sections: [], request: req } as unknown as SitePlan), req.style);
   let attempt = 0;
   // One short line per provider outcome, returned with the 503 so a failed
   // generation says *why* each provider failed instead of "unavailable".
@@ -480,7 +566,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
             "content-type": "application/json",
             authorization: `Bearer ${key}`,
           },
-          body: JSON.stringify(buildBody(provider, userMessage, referenceNotes)),
+          body: JSON.stringify(buildBody(provider, userMessage, referenceNotes, direction)),
           signal: AbortSignal.any([
             request.signal,
             AbortSignal.timeout(LIMITS.timeoutMs),
@@ -533,7 +619,9 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
           density: req.density,
           accent: req.accent === "auto" ? raw.accent : (req.accent as SitePlan["accent"]),
           request: req,
-          design: raw.design,
+          design: { ...raw.design, layout: direction.layout },
+          composition: direction.composition,
+          variation: { seed: variationSeed, directionId: direction.id, preset: direction.preset, hero: direction.hero },
           warnings: [],
         };
         let withImages = styled;

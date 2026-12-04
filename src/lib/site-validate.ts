@@ -42,6 +42,11 @@ export function photoRequirementIssue(plan: SitePlan, req: WebsiteRequest): stri
   const hasRealPhoto = plan.sections.some(
     (s) => s.image?.kind === "photo" || s.items.some((i) => i.image?.kind === "photo"),
   );
+  // A store whose products have no photos is a catalog of grey boxes:
+  // product photos are part of the shop, not decoration.
+  if (plan.store && !plan.store.products.some((p) => p.image?.kind === "photo")) {
+    return "The store has no licensed photo for any product — real product photos are needed, or the shop would ship as a list of names and prices.";
+  }
   if (req.features.includes("gallery") && !galleryItems.some((i) => i.image?.kind === "photo")) {
     return "The brief asks for a gallery, but no licensed photo could be loaded for it — real photos are needed, and the gallery would ship empty.";
   }
@@ -114,6 +119,21 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
     }).filter((s) => s.title || s.body || s.items.length),
   })).filter((p) => p.sections.length > 0);
 
+  // Store copy gets the same cleaning as section copy: invented claims
+  // and filler sentences are dropped from product descriptions, never
+  // shipped. Prices are checked separately below (they cannot be
+  // "cleaned" — a store without prices is broken, so that is an issue).
+  let store = input.store ?? null;
+  if (store) {
+    store = {
+      ...store,
+      announcement: store.announcement ? cleanText(store.announcement) : null,
+      shippingNote: cleanText(store.shippingNote),
+      returnsNote: cleanText(store.returnsNote),
+      products: store.products.map((p) => ({ ...p, name: cleanText(p.name) || p.name, description: cleanText(p.description) })),
+    };
+  }
+
   if (counts.contact) fixes.push(`Removed ${counts.contact} contact detail${counts.contact > 1 ? "s" : ""} or link${counts.contact > 1 ? "s" : ""} you did not give`);
   else passed.push("No invented emails, phone numbers or links");
   if (counts.price) fixes.push(noPrices ? `Removed ${counts.price} price${counts.price > 1 ? "s" : ""}, as you asked for none` : `Removed ${counts.price} price${counts.price > 1 ? "s" : ""} not in your facts`);
@@ -175,6 +195,39 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
     else passed.push(photos ? `Gallery: ${photos} of ${items.length} items use credited photos; the rest use site-specific art` : "Gallery uses site-specific art, not photos");
   }
   if (req.features.includes("cta") && !all.some((s) => s.type === "cta")) issues.push("Add a 'cta' band for the call to action.");
+  // A store that cannot sell must not ship: the goal is selling, or the
+  // store feature was selected, so the draft needs a real catalog.
+  const wantsStore = req.features.includes("store") || req.goal === "sell";
+  if (wantsStore) {
+    if (!store) {
+      issues.push("Add a 'store' with 4 to 8 products in 2 to 4 collections — the site is meant to sell, but the draft has no catalog.");
+    } else {
+      if (store.products.length < 4) issues.push(`The store needs at least 4 products; it has ${store.products.length}.`);
+      const unpriced = store.products.filter((p) => !p.priceCents || p.priceCents <= 0).length;
+      if (unpriced) issues.push(`${unpriced} product${unpriced > 1 ? "s have" : " has"} no price.`);
+      if (noPrices) issues.push("A store needs prices, but prices are turned off for this site.");
+      else if (!req.demoMode) {
+        // Provenance is checked on the dollar amount, not the cents:
+        // $28 is 2800 cents, but the facts say "28".
+        const inventedPrices = store.products.filter((p) => {
+          const d = digits(String(p.priceCents / 100));
+          return d.length === 0 || !sourceDigits.includes(d);
+        }).length;
+        if (inventedPrices) issues.push(`${inventedPrices} product price${inventedPrices > 1 ? "s are" : " is"} not in the facts given.`);
+      }
+      const undescribed = store.products.filter((p) => !p.description.trim()).length;
+      if (undescribed) issues.push(`${undescribed} product${undescribed > 1 ? "s have" : " has"} no description.`);
+      const badCollections = store.products.filter((p) => !store.collections.some((c) => c.id === p.collectionId)).length;
+      if (badCollections) issues.push(`${badCollections} product${badCollections > 1 ? "s point" : " points"} at a collection that does not exist.`);
+    }
+  }
+  // Inner pages need more than one section: a single-section inner page
+  // reads as a stub next to the full home page (the scorer wants three;
+  // two is the hard floor — below that the draft is retried, not shipped).
+  if (req.layout === "multi") {
+    const thin = pages.filter((p) => p.key !== "home" && p.sections.length < 2).map((p) => p.key);
+    if (thin.length) issues.push(`These pages have only one section and read as stubs: ${thin.join(", ")}. Give each at least two sections (three is better).`);
+  }
   // Every section type must be one the builder supports (variants are picked
   // downstream; the catalog check itself lives in backend/src/site/spec.js).
   if (all.some((s) => !(SECTION_TYPES as readonly string[]).includes(s.type))) issues.push("The draft uses a section type the builder does not support.");
@@ -186,6 +239,6 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   const short = all.filter((s) => s.type !== "cta" && !s.body && s.items.length === 0).length;
   if (short > 1) issues.push("Several sections have no copy; write one to three specific sentences for each.");
 
-  const plan: SitePlan = { ...input, pages, sections: all, contactForm: req.features.includes("contact-form") };
+  const plan: SitePlan = { ...input, pages, sections: all, contactForm: req.features.includes("contact-form"), store };
   return { plan, fixes, issues, passed };
 }

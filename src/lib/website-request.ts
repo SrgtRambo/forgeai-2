@@ -5,11 +5,13 @@ export const GOALS = [
   { id: "showcase", label: "Show your work", hint: "A portfolio that wins new clients" },
   { id: "inform", label: "Inform customers", hint: "Services, hours and how to find you" },
   { id: "visit", label: "Bring people in", hint: "Footfall to a shop, studio or venue" },
+  { id: "sell", label: "Sell products online", hint: "A working shop: catalog, cart and checkout" },
 ] as const;
 
 export const PAGE_OPTIONS = [
   { id: "about", label: "About", section: "about" },
   { id: "services", label: "Services", section: "services" },
+  { id: "shop", label: "Shop", section: "shop" },
   { id: "menu", label: "Menu or products", section: "menu" },
   { id: "portfolio", label: "Portfolio", section: "portfolio" },
   { id: "faq", label: "FAQ", section: "faq" },
@@ -23,6 +25,7 @@ export const FEATURE_OPTIONS = [
   { id: "hours", label: "Opening hours (from your facts)" },
   { id: "testimonials", label: "Testimonials (only quotes you give)" },
   { id: "cta", label: "Call-to-action band" },
+  { id: "store", label: "Online store: product catalog, cart and checkout" },
 ] as const;
 
 export const PERSONALITIES = ["Friendly", "Professional", "Premium", "Playful", "Calm", "Bold", "Trustworthy", "Modern", "Traditional"] as const;
@@ -121,6 +124,37 @@ export const sampleWebsiteRequest = (): WebsiteRequest => {
     layout: "multi",
     density: "spacious",
     demoMode: false,
+  };
+};
+
+/** A fictional shop brief for trying the store builder: a plant shop
+ *  with real products, prices and collections in the facts, so the
+ *  generated store has something true to sell. Demo mode on. */
+export const sampleStoreRequest = (): WebsiteRequest => {
+  // "hours" is selected: the facts carry the opening hours, and the
+  // store golden has hours sections — without it, mustAvoid contains
+  // "opening hours" and checkPlan counts the hours title as a sentence
+  // to remove (2026-12-03).
+  const features = ["contact-form", "process", "gallery", "hours", "testimonials", "cta", "store"];
+  return {
+    ...emptyRequest(),
+    name: "Fern & Field Plant Shop",
+    industry: "Plant shop",
+    description: "Indoor plants, pots and plant care supplies, sold online for local pickup in Lyons and delivery across Boulder County.",
+    audience: "People in Lyons and Boulder County who want plants that survive",
+    personality: ["Friendly", "Calm"],
+    goal: "sell",
+    pages: ["about", "shop", "contact"],
+    features,
+    facts: "Open Tue–Sun 9:00–17:00. Email hello@fernfield.example. Phone (303) 555-0131. Free local pickup in Lyons. Plants: Monstera deliciosa $28, Snake plant $22, Pothos $16, Fiddle-leaf fig $48, Calathea $26, Ceramic pot $18, Watering can $24, Plant food $12. \"My monstera arrived packed like treasure and is thriving.\" — June P., customer. \"They told me exactly how much light my flat gets before I bought.\" — Sam R., customer. \"The snake plant survived my holidays.\" — Ana M., customer.",
+    noPrices: false,
+    mustInclude: "Say pickup in Lyons is free.",
+    mustAvoid: deriveMustAvoid(features, false),
+    style: "warm",
+    accent: "green",
+    layout: "multi",
+    density: "spacious",
+    demoMode: true,
   };
 };
 
@@ -284,6 +318,24 @@ export function findClarifications(r: WebsiteRequest): Clarification[] {
       fix: { label: "Add the Portfolio page", apply: (x) => ({ ...x, pages: [...x.pages, "portfolio"] }) },
     });
   }
+  if (r.goal === "sell" && !r.features.includes("store")) {
+    out.push({
+      id: "sell-store",
+      question: "The goal is selling online, but the online store is not selected. Add it?",
+      why: "Selling needs the catalog, cart and checkout — without the store the site is a brochure.",
+      field: "features",
+      fix: { label: "Add the online store", apply: (x) => ({ ...x, features: [...x.features, "store"], pages: x.pages.includes("shop") ? x.pages : [...x.pages, "shop"] }) },
+    });
+  }
+  if ((r.goal === "sell" || r.features.includes("store")) && r.noPrices) {
+    out.push({
+      id: "sell-prices",
+      question: "A store needs prices, but prices are turned off. Turn prices on so products can be listed?",
+      why: "Products without prices cannot be bought — the store would ship empty.",
+      field: "mustAvoid",
+      fix: { label: "Allow prices", apply: (x) => ({ ...x, noPrices: false, mustAvoid: removeAvoidTerm(x.mustAvoid, /\bprices?\b/) }) },
+    });
+  }
   const avoidLower = r.mustAvoid.toLowerCase();
   if (r.features.includes("testimonials") && /\btestimonials?\b/.test(avoidLower)) {
     out.push({
@@ -333,6 +385,8 @@ export function requestToMessage(r: WebsiteRequest): string {
   if (r.features.includes("hours")) featureRules.push("- Opening hours: an hours section listing the hours exactly as given in the facts, nothing more.");
   if (r.features.includes("testimonials")) featureRules.push("- Testimonials: a testimonials section with at least 3 short quotes, each with the name of the person who said it, using only quotes from the facts. If no quotes were given, omit the section entirely.");
   if (r.features.includes("cta")) featureRules.push("- Call-to-action band: a short band whose button is the main goal action.");
+  if (r.features.includes("store")) featureRules.push("- Online store: the draft carries a store object with 4 to 8 real products in 2 to 4 collections. Every product has a name, one specific sentence of description, a price from the facts, a collection, and an imageQuery — a short plain description of the photo needed (never a URL). Give 1 or 2 variants (Size, Colour) where they fit a product; leave variants empty where they do not. One product is featured. The shop page opens with a shop section showing the products. Prices come only from the facts; in demo mode, illustrative prices are allowed. The store also needs a short announcement line, a shipping note and a returns note — from the facts when given, else plain generic words that promise nothing specific.");
+  if (r.goal === "sell") featureRules.push("- The main goal is selling: the hero button leads to the shop, and the home page shows the featured product and a product grid near the top.");
   return [
     "WEBSITE BRIEF. Write the whole draft from this brief and nothing else. Every parameter below is stated explicitly; where it says 'not given', omit that thing rather than inventing it.",
     "",
@@ -408,6 +462,7 @@ export const FEATURE_AVOID_PATTERNS: Record<string, RegExp> = {
   process: /\b(process|steps|how it works)\b/i,
   cta: /\b(call[- ]to[- ]action|cta)\b/i,
   "contact-form": /\b(contact form|inquiry form|enquiry form|forms?)\b/i,
+  store: /\b(store|shop|products?|cart|checkout)\b/i,
 };
 const avoidTerms = (s: string) => s.split(/[,;\n]/).map((t) => t.trim()).filter(Boolean);
 

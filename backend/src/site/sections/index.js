@@ -19,6 +19,9 @@ export { type as beforeAfterType, variants as beforeAfterVariants } from "./befo
 export { type as proofType, variants as proofVariants } from "./proof.js";
 export { type as logosType, variants as logosVariants } from "./logos.js";
 export { type as footerType, variants as footerVariants } from "./footer.js";
+export { type as storeGridType, variants as storeGridVariants } from "./store-grid.js";
+export { type as storeProductType, variants as storeProductVariants } from "./store-product.js";
+export { type as storeCheckoutType, variants as storeCheckoutVariants } from "./store-checkout.js";
 
 import * as nav from "./nav.js";
 import * as hero from "./hero.js";
@@ -40,6 +43,9 @@ import * as beforeAfter from "./before-after.js";
 import * as proof from "./proof.js";
 import * as logos from "./logos.js";
 import * as footer from "./footer.js";
+import * as storeGrid from "./store-grid.js";
+import * as storeProduct from "./store-product.js";
+import * as storeCheckout from "./store-checkout.js";
 
 export const SECTION_MODULES = [
   { type: "nav", variants: nav.variants },
@@ -62,4 +68,7 @@ export const SECTION_MODULES = [
   { type: "proof", variants: proof.variants },
   { type: "logos", variants: logos.variants },
   { type: "footer", variants: footer.variants },
+  { type: "store-grid", variants: storeGrid.variants },
+  { type: "store-product", variants: storeProduct.variants },
+  { type: "store-checkout", variants: storeCheckout.variants },
 ];

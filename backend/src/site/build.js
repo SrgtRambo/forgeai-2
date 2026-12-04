@@ -227,7 +227,10 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
       ? `<link rel="canonical" href="${esc(baseUrl)}/${slug}.html">`
       : "",
     `</head>`,
-    `<body>`,
+    // The sticky mobile bar (one primary action) only exists when a
+    // primary CTA resolved; the class lets the CSS reserve room for
+    // it at the bottom of the page on phones.
+    `<body${ctas.primary ? ` class="has-sticky-cta"` : ""}>`,
     `<a href="#main" class="sr-only focus:not-sr-only" style="position:absolute;top:0;left:0;padding:0.5rem;background:var(--brand);color:#fff;z-index:999;">Skip to content</a>`,
     `<main id="main"${motionEffects.includes("light-sweep") ? ` class="fx-sweep"` : ""}>`,
   ]
@@ -262,6 +265,9 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
         // the delivery endpoint, if the site owner configured one.
         ctas,
         navCta: ctas.primary,
+        // The store, when the site sells: the nav reads it for the cart
+        // button, the store sections for currency and trust notes.
+        store: spec.store || null,
         contact: siteCtx.contact || { phone: null, email: null, telHref: null },
         formEndpoint: siteCtx.formEndpoint || "",
         // Submissions wiring: the forms read this for data-site-key and
@@ -278,7 +284,14 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
         paymentsConfigured: siteCtx.paymentsConfigured === true,
         checkoutUrl: siteCtx.checkoutUrl || "",
       };
-      const rendered = variant.render(ctx);
+      // A synthetic inner-page hero (the converter's backstop) carries
+      // hideCtas: it shows the page name, not two full-width buttons
+      // pushing the real content below the fold. The nav keeps its own
+      // CTA — only this hero's buttons are suppressed.
+      const renderCtx = section.type === "hero" && section.content.hideCtas
+        ? { ...ctx, ctas: { primary: null, secondary: null } }
+        : ctx;
+      const rendered = variant.render(renderCtx);
       if (!rendered) return "";
       let out = rendered;
       const classPrefix = [];
@@ -288,6 +301,10 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
       // the hero photo; pop-in on gallery photos; stagger on
       // testimonial cards; line draw on the process heading.
       if (motionEffects.includes("mask-reveal") && section.type === "hero") classPrefix.push("fx-mask-reveal");
+      // Hero zoom (phone-first motion): the hero photo's container
+      // settles from a slight scale on load — pure CSS, so it reads
+      // at 390px at once instead of waiting for a scroll trigger.
+      if (motionEffects.includes("hero-zoom") && section.type === "hero") classPrefix.push("fx-hero-zoom");
       if (motionEffects.includes("pop-in") && section.type === "gallery") classPrefix.push("fx-pop-in");
       if (motionEffects.includes("stagger") && section.type === "testimonials") classPrefix.push("fx-stagger");
       if (motionEffects.includes("line-draw") && section.type === "process") classPrefix.push("fx-line-draw");
@@ -326,7 +343,11 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
     : "";
   const scripts = (forgeSiteScript ? forgeSiteScript + "\n" : "") + (fxEnabled(spec)
     ? `<script>window.FORGE_EFFECTS = ${JSON.stringify({ smooth: true, skew: spec.design.motion === "expressive" })};</script>\n<script defer src="js/vendor/gsap.min.js"></script>\n<script defer src="js/vendor/ScrollTrigger.min.js"></script>\n<script defer src="js/vendor/lenis.min.js"></script>\n<script defer src="js/fx.js"></script>\n<script defer src="js/app.js"></script>`
-    : `<script defer src="js/app.js"></script>`);
+    : `<script defer src="js/app.js"></script>`)
+    // The store script (cart, search/filter/sort, checkout) on shop
+    // sites only, after app.js — it never touches the submissions
+    // forms app.js owns.
+    + (spec.store ? `\n<script defer src="js/store.js"></script>` : "");
 
   // Customer account UI (design doc §2C): sign-up / sign-in forms plus
   // "My bookings", on every page of a site with a key — a visitor can
@@ -334,7 +355,34 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
   // they were: no account section, no auth JS surface.
   const accountSection = siteCtx.siteKey ? accountHtml() : "";
 
-  return [head, dedupedBody, accountSection, scripts, `</main>`, `</body>`, `</html>`].join("\n");
+  // Store chrome (shop sites only): the announcement bar above the
+  // page, the cart drawer (one per page, so the cart is reachable
+  // everywhere), and the sticky mobile bar with the one primary
+  // action. The drawer is a <div>, not a <section>, so it never
+  // counts toward the page's section numbering or fullness checks.
+  const announcement = spec.store?.announcement
+    ? `<div class="announcement-bar" role="note">${esc(spec.store.announcement)}</div>`
+    : "";
+  const cartDrawer = spec.store
+    ? `<div class="cart-drawer" id="cart-drawer" aria-hidden="true" role="dialog" aria-label="Shopping cart">
+      <div class="cart-drawer-inner">
+        <div class="cart-drawer-head"><h2>Your cart</h2><button type="button" class="cart-close" data-cart-close aria-label="Close cart">&times;</button></div>
+        <div class="cart-items" data-cart-items></div>
+        <p class="cart-empty" data-cart-empty>Your cart is empty.</p>
+        <div class="cart-footer">
+          <p class="cart-total">Total <strong data-cart-total>$0.00</strong></p>
+          <a href="checkout.html" class="btn cart-checkout-btn">Checkout</a>
+          <p class="cart-note">No payment is taken here — the shop owner confirms your order and arranges payment with you.</p>
+        </div>
+      </div>
+    </div>
+    <div class="cart-scrim" data-cart-close hidden></div>`
+    : "";
+  const stickyCta = ctas.primary
+    ? `<div class="sticky-mobile-cta"><a href="${esc(ctas.primary.href)}" class="btn"${ctas.primary.focusForm ? ` data-open-booking` : ""}>${esc(ctas.primary.label)}</a></div>`
+    : "";
+
+  return [head, announcement, dedupedBody, cartDrawer, stickyCta, accountSection, scripts, `</main>`, `</body>`, `</html>`].join("\n");
 }
 
 /**
@@ -374,6 +422,15 @@ function buildCss(spec, usedSections) {
   lines.push("");
   lines.push("/** Base reset */");
   lines.push("*, *::before, *::after { box-sizing: border-box; }");
+  // The `hidden` attribute hides nothing on its own when an author
+  // rule sets display on the same element: .product-card is
+  // display:flex, so a filtered-out card stayed visible and catalog
+  // search/filter did nothing at all (live 2026-12-03). The UA's
+  // [hidden] rule loses to any author display rule, so the reset
+  // restores it with !important — every hidden use in the kit
+  // (filtered cards, no-results, scrim, checkout layout, success
+  // message) depends on it.
+  lines.push("[hidden] { display: none !important; }");
   // Mobile hacks (Charles Liu "10 Niche Mobile Hacks" reel, 2026-12-02):
   // no tap-highlight flash, and no double-tap zoom delay on links and
   // buttons — the tap answers at once instead of waiting to see if a
@@ -512,12 +569,57 @@ function buildCss(spec, usedSections) {
   lines.push(".hp-field { position: absolute; left: -9999px; top: auto; width: 1px; height: 1px; overflow: hidden; }");
   lines.push(".success-message { font-weight: 600; color: var(--brand); }");
   // Hero CTAs (resolved in buildPage; shared by every hero variant).
-  // Primary is the brand button; secondary is an outline that reads on
-  // light and dark heroes alike.
-  lines.push(".hero-ctas { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: calc(var(--space-unit) * 1.5); }");
-  lines.push(".hero-ctas-center { justify-content: center; }");
-  lines.push(".hero-ctas .btn-secondary { background: transparent; border: 1px solid currentColor; color: inherit; }");
-  lines.push("@media (hover: hover) { .hero-ctas .btn-secondary:hover { filter: none; background: color-mix(in srgb, currentColor 10%, transparent); } }");
+  // One primary action per view: the hero shows ONE button, and the
+  // secondary (when it resolves) is a plain text link under it —
+  // never a second button stacked beside the first.
+  lines.push(".hero-ctas { display: flex; flex-direction: column; align-items: flex-start; gap: 0.75rem; margin-top: calc(var(--space-unit) * 1.5); }");
+  lines.push(".hero-ctas-center { align-items: center; }");
+  lines.push(".hero-cta-link { font-family: var(--font-body); font-size: 0.95rem; color: inherit; text-decoration: underline; text-underline-offset: 3px; }");
+  // Hero zoom (phone-first motion, 2026-12-03): the hero photo's
+  // container settles from a slight scale on load, pure CSS, so the
+  // entrance reads at 390px at once. The parallax transform lives on
+  // the <img> inside, so the two never fight over one element.
+  lines.push(".fx-hero-zoom .hero-image, .fx-hero-zoom .display-image, .fx-hero-zoom .shader-image { animation: fx-hero-zoom 900ms var(--spring-touch) both; }");
+  lines.push("@keyframes fx-hero-zoom { from { transform: scale(1.06); } to { transform: scale(1); } }");
+  // Section numbering (2026-12-03): every content section carries a
+  // small mono number above its heading — a dramatic page break that
+  // also proves the page is a sequence of real sections, not one
+  // slab. Nav, hero, interlude, CTA band and footer are excluded.
+  lines.push("main { counter-reset: forge-section; }");
+  lines.push("main > section:not(.nav-section):not(.hero):not(.interlude):not(.cta) { counter-increment: forge-section; }");
+  lines.push("main > section:not(.nav-section):not(.hero):not(.interlude):not(.cta) h2:first-of-type::before { content: counter(forge-section, decimal-leading-zero); display: block; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--brand); margin-bottom: 0.5rem; }");
+  // Store chrome (shop sites only): announcement bar, cart drawer,
+  // sticky mobile CTA. The drawer slides in from the right on the
+  // shared spring; the sticky bar only appears once the hero has
+  // scrolled away (app.js toggles .visible), so it never doubles the
+  // hero button on screen.
+  lines.push(".announcement-bar { background: var(--ink); color: #ffffff; text-align: center; font-family: var(--font-body); font-size: 0.9rem; padding: 0.5rem 1rem; }");
+  lines.push(".sticky-mobile-cta { display: none; }");
+  lines.push("@media (max-width: 768px) { body.has-sticky-cta { padding-bottom: 84px; } .sticky-mobile-cta.visible { display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 100; padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(8px); border-top: 1px solid var(--muted); } .sticky-mobile-cta.visible .btn { display: block; width: 100%; text-align: center; } }");
+  lines.push(".cart-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(420px, 92vw); z-index: 200; background: var(--surface); color: var(--ink); box-shadow: -16px 0 48px rgba(0,0,0,0.25); transform: translateX(102%); transition: transform 380ms var(--spring-touch); display: flex; flex-direction: column; }");
+  lines.push(".cart-drawer.open { transform: translateX(0); }");
+  lines.push(".cart-scrim { position: fixed; inset: 0; z-index: 190; background: rgba(0,0,0,0.45); }");
+  lines.push(".cart-drawer-inner { display: flex; flex-direction: column; height: 100%; padding: 1rem; gap: 1rem; overflow-y: auto; }");
+  lines.push(".cart-drawer-head { display: flex; align-items: center; justify-content: space-between; }");
+  lines.push(".cart-drawer-head h2 { font-family: var(--font-display); margin: 0; font-size: 1.4rem; }");
+  lines.push(".cart-close { width: 44px; height: 44px; border: none; background: transparent; color: var(--ink); font-size: 1.5rem; line-height: 1; cursor: pointer; }");
+  lines.push(".cart-items { display: flex; flex-direction: column; gap: 1rem; }");
+  lines.push(".cart-item { display: grid; grid-template-columns: 72px 1fr; gap: 0.75rem; border-bottom: 1px solid color-mix(in srgb, var(--muted) 35%, transparent); padding-bottom: 1rem; }");
+  lines.push(".cart-item img { width: 72px; height: 72px; object-fit: cover; border-radius: var(--radius); display: block; }");
+  lines.push(".cart-item-name { font-family: var(--font-body); font-weight: 600; margin: 0; }");
+  lines.push(".cart-item-variant { font-family: var(--font-body); font-size: 0.85rem; color: var(--muted); margin: 0.2rem 0; }");
+  lines.push(".cart-item-price { font-family: var(--font-body); font-variant-numeric: tabular-nums; margin: 0.2rem 0; }");
+  lines.push(".cart-item-row { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }");
+  lines.push(".cart-item-row .store-qty { width: 36px; height: 36px; border: 1px solid var(--muted); border-radius: var(--radius); background: var(--bg); color: var(--ink); font-size: 1.1rem; cursor: pointer; }");
+  lines.push(".cart-item-qty { min-width: 1.5rem; text-align: center; font-variant-numeric: tabular-nums; }");
+  lines.push(".cart-item-total { font-weight: 700; font-variant-numeric: tabular-nums; margin-left: auto; }");
+  lines.push(".cart-remove { font-family: var(--font-body); font-size: 0.85rem; color: var(--muted); background: none; border: none; padding: 0; cursor: pointer; text-decoration: underline; }");
+  lines.push(".cart-empty { font-family: var(--font-body); color: var(--muted); text-align: center; }");
+  lines.push(".cart-footer { margin-top: auto; border-top: 1px solid color-mix(in srgb, var(--muted) 35%, transparent); padding-top: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }");
+  lines.push(".cart-total { display: flex; justify-content: space-between; font-family: var(--font-body); font-size: 1.1rem; margin: 0; }");
+  lines.push(".cart-total strong { font-variant-numeric: tabular-nums; }");
+  lines.push(".cart-checkout-btn { text-align: center; }");
+  lines.push(".cart-note { font-family: var(--font-body); font-size: 0.85rem; color: var(--muted); margin: 0; }");
   lines.push(
     // Touch target (design-terms reel): a button is at least 44px tall,
     // so a thumb lands on it first time. The nav toggle already is.
@@ -676,6 +778,20 @@ function buildJs(spec) {
     toggle.addEventListener('keydown', (event) => { if (event.key === 'Escape') { setOpen(false); toggle.focus(); } });
     section.querySelectorAll('.nav-menu a').forEach((link) => link.addEventListener('click', () => setOpen(false)));
   });
+
+  // Sticky mobile CTA: one primary action, only once the hero has
+  // scrolled away — the bar never doubles the hero button while it
+  // is still on screen. The CSS only shows it at 768px and below.
+  (function () {
+    var bar = document.querySelector('.sticky-mobile-cta');
+    var hero = document.querySelector('.hero');
+    if (!bar || !hero) return;
+    var update = function () {
+      bar.classList.toggle('visible', hero.getBoundingClientRect().bottom <= 0);
+    };
+    window.addEventListener('scroll', update, { passive: true });
+    update();
+  })();
 
   // Before/after sliders: the range input drives the reveal clip.
   document.querySelectorAll('.ba-range').forEach((input) => {
@@ -984,8 +1100,10 @@ function buildJs(spec) {
   document.querySelectorAll('form').forEach((form) => {
     // Account forms (data-form-type="account") are not submissions:
     // the customer-auth block below handles them, never the
-    // submissions endpoint.
-    if (form.getAttribute('data-form-type') === 'account') return;
+    // submissions endpoint. Store checkout forms (data-form-type=
+    // "store") are not submissions either: store.js owns them, and
+    // this handler must never preventDefault a checkout submit.
+    if (form.getAttribute('data-form-type') === 'account' || form.getAttribute('data-form-type') === 'store') return;
     const messageEl = document.getElementById(form.id + '-message');
     const successEl = document.getElementById(form.id + '-success');
     const successMessage = successEl ? successEl.textContent : 'Thanks!';
@@ -1781,6 +1899,309 @@ function resolveAnalytics(raw) {
  * analytics { ga4MeasurementId, googleSiteVerification } (options,
  * else spec.meta.analytics) bakes the gtag.js snippet + the Search
  * Console verification meta into <head>; unset means no GA code. */
+/** Build the shop script (js/store.js) for a site with a store: the
+ *  cart (add / remove / quantity / totals, localStorage), the catalog
+ *  search / filter / sort, and the front-end checkout (validate,
+ *  confirm, save the order on the visitor's own device). No network,
+ *  no payment — the checkout never charges anything, and the copy
+ *  says so. The catalog is embedded at build time, so the script
+ *  works from file:// as well as from a server. */
+function buildStoreJs(spec, images) {
+  const store = spec.store || {};
+  const currency = store.currency || "USD";
+  const siteKey = String(spec.meta?.siteKey || spec.meta?.businessName || "local");
+  const catalog = {
+    currency,
+    siteKey,
+    products: (store.products || []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      priceCents: p.priceCents,
+      compareAtCents: p.compareAtCents || null,
+      collectionId: p.collectionId,
+      variants: p.variants || [],
+      imageUrl: p.imageId ? resolveImageUrl(p.imageId, images) : "",
+      href: `product-${p.id}.html`,
+    })),
+  };
+  const catalogJson = JSON.stringify(catalog).replace(/</g, "\\u003c");
+  return `// Forge AI shop: cart, catalog search/filter/sort, front-end checkout.
+// No payment is ever taken here — checkout saves the order on the
+// visitor's own device and the shop owner confirms payment.
+(function () {
+  var CATALOG = ${catalogJson};
+  var CART_KEY = "forge-store-" + CATALOG.siteKey;
+  var ORDERS_KEY = "forge-orders-" + CATALOG.siteKey;
+  var byId = {};
+  CATALOG.products.forEach(function (p) { byId[p.id] = p; });
+  var fmt = function (cents) {
+    try { return new Intl.NumberFormat("en-US", { style: "currency", currency: CATALOG.currency }).format(cents / 100); }
+    catch (e) { return "$" + (cents / 100).toFixed(2); }
+  };
+  var esc = function (s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  };
+  function loadCart() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(function (l) { return l && byId[l.id] && Number(l.qty) > 0; })
+        .map(function (l) { return { id: l.id, variantKey: String(l.variantKey || "default"), variantLabel: String(l.variantLabel || ""), qty: Math.min(99, Math.max(1, Number(l.qty) | 0)) }; });
+    } catch (e) { return []; }
+  }
+  function saveCart(cart) {
+    try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch (e) {}
+  }
+  function cartCount(cart) { return cart.reduce(function (n, l) { return n + l.qty; }, 0); }
+  function cartTotal(cart) {
+    return cart.reduce(function (n, l) { var p = byId[l.id]; return n + (p ? p.priceCents * l.qty : 0); }, 0);
+  }
+  function variantKeyFor(label) { return label ? "v:" + label : "default"; }
+  function selectedVariant(container) {
+    var selects = container ? container.querySelectorAll("select.store-variant") : [];
+    var parts = [];
+    selects.forEach(function (s) { if (s.value) parts.push(s.getAttribute("data-variant") + ": " + s.value); });
+    return parts.join(", ");
+  }
+  function addToCart(id, variantLabel, qty) {
+    var p = byId[id];
+    if (!p) return;
+    var cart = loadCart();
+    var key = variantKeyFor(variantLabel);
+    var line = cart.find(function (l) { return l.id === id && l.variantKey === key; });
+    if (line) line.qty = Math.min(99, line.qty + qty);
+    else cart.push({ id: id, variantKey: key, variantLabel: variantLabel || "", qty: Math.min(99, Math.max(1, qty)) });
+    saveCart(cart);
+    renderCart();
+    openDrawer();
+  }
+  function setQty(key, qty) {
+    var cart = loadCart();
+    var line = cart.find(function (l) { return l.id + "|" + l.variantKey === key; });
+    if (!line) return;
+    line.qty = qty;
+    var next = cart.filter(function (l) { return l.qty > 0; });
+    saveCart(next);
+    renderCart();
+    renderCheckout();
+  }
+  function removeLine(key) {
+    var cart = loadCart().filter(function (l) { return l.id + "|" + l.variantKey !== key; });
+    saveCart(cart);
+    renderCart();
+    renderCheckout();
+  }
+  function lineKey(l) { return l.id + "|" + l.variantKey; }
+  function renderCart() {
+    var cart = loadCart();
+    document.querySelectorAll("[data-cart-count]").forEach(function (el) { el.textContent = String(cartCount(cart)); });
+    var itemsEl = document.querySelector("[data-cart-items]");
+    var emptyEl = document.querySelector("[data-cart-empty]");
+    var totalEl = document.querySelector("[data-cart-total]");
+    if (totalEl) totalEl.textContent = fmt(cartTotal(cart));
+    if (!itemsEl) return;
+    if (!cart.length) {
+      itemsEl.innerHTML = "";
+      if (emptyEl) emptyEl.hidden = false;
+      return;
+    }
+    if (emptyEl) emptyEl.hidden = true;
+    itemsEl.innerHTML = cart.map(function (l) {
+      var p = byId[l.id];
+      if (!p) return "";
+      var key = esc(lineKey(l));
+      return '<div class="cart-item" data-line-key="' + key + '">' +
+        (p.imageUrl ? '<img src="' + esc(p.imageUrl) + '" alt="">' : '<span aria-hidden="true"></span>') +
+        '<div><p class="cart-item-name">' + esc(p.name) + '</p>' +
+        (l.variantLabel ? '<p class="cart-item-variant">' + esc(l.variantLabel) + '</p>' : "") +
+        '<p class="cart-item-price">' + esc(fmt(p.priceCents)) + ' each</p>' +
+        '<div class="cart-item-row">' +
+        '<button type="button" class="store-qty" data-line-key="' + key + '" data-delta="-1" aria-label="Decrease quantity">&minus;</button>' +
+        '<span class="cart-item-qty">' + l.qty + '</span>' +
+        '<button type="button" class="store-qty" data-line-key="' + key + '" data-delta="1" aria-label="Increase quantity">+</button>' +
+        '<span class="cart-item-total">' + esc(fmt(p.priceCents * l.qty)) + '</span>' +
+        '</div>' +
+        '<button type="button" class="store-remove cart-remove" data-line-key="' + key + '">Remove</button>' +
+        '</div></div>';
+    }).join("");
+  }
+  function openDrawer() {
+    var drawer = document.getElementById("cart-drawer");
+    var scrim = document.querySelector(".cart-scrim");
+    if (!drawer) return;
+    drawer.classList.add("open");
+    drawer.setAttribute("aria-hidden", "false");
+    if (scrim) scrim.hidden = false;
+  }
+  function closeDrawer() {
+    var drawer = document.getElementById("cart-drawer");
+    var scrim = document.querySelector(".cart-scrim");
+    if (!drawer) return;
+    drawer.classList.remove("open");
+    drawer.setAttribute("aria-hidden", "true");
+    if (scrim) scrim.hidden = true;
+  }
+  function applyFilters() {
+    var grid = document.querySelector(".product-grid");
+    if (!grid) return;
+    var q = (document.querySelector("[data-store-search]") || {}).value || "";
+    q = q.trim().toLowerCase();
+    var collection = (document.querySelector("[data-store-filter-collection]") || {}).value || "";
+    var price = (document.querySelector("[data-store-filter-price]") || {}).value || "";
+    var sort = (document.querySelector("[data-store-sort]") || {}).value || "featured";
+    var cards = Array.prototype.slice.call(grid.querySelectorAll(".product-card"));
+    var visible = 0;
+    cards.forEach(function (card) {
+      var name = (card.getAttribute("data-name") || "").toLowerCase();
+      var cents = Number(card.getAttribute("data-price-cents") || 0);
+      var ok = (!q || name.indexOf(q) !== -1)
+        && (!collection || card.getAttribute("data-collection") === collection)
+        && (!price || (price === "under-25" && cents < 2500) || (price === "25-50" && cents >= 2500 && cents <= 5000) || (price === "over-50" && cents > 5000));
+      card.hidden = !ok;
+      if (ok) visible++;
+    });
+    if (sort !== "featured") {
+      var sorted = cards.slice().sort(function (a, b) {
+        if (sort === "price-asc") return Number(a.getAttribute("data-price-cents")) - Number(b.getAttribute("data-price-cents"));
+        if (sort === "price-desc") return Number(b.getAttribute("data-price-cents")) - Number(a.getAttribute("data-price-cents"));
+        if (sort === "name") return (a.getAttribute("data-name") || "").localeCompare(b.getAttribute("data-name") || "");
+        return 0;
+      });
+      sorted.forEach(function (card) { grid.appendChild(card); });
+    }
+    var noResults = document.querySelector("[data-store-no-results]");
+    if (noResults) noResults.hidden = visible !== 0;
+  }
+  function renderCheckout() {
+    var summary = document.querySelector("[data-checkout-summary]");
+    if (!summary) return;
+    var cart = loadCart();
+    var empty = document.querySelector("[data-checkout-empty]");
+    var totalEl = document.querySelector("[data-checkout-total]");
+    if (totalEl) totalEl.textContent = fmt(cartTotal(cart));
+    if (!cart.length) {
+      summary.innerHTML = "";
+      if (empty) empty.hidden = false;
+      return;
+    }
+    if (empty) empty.hidden = true;
+    summary.innerHTML = cart.map(function (l) {
+      var p = byId[l.id];
+      if (!p) return "";
+      return '<p class="checkout-line"><span>' + esc(p.name) + (l.variantLabel ? " (" + esc(l.variantLabel) + ")" : "") + ' &times; ' + l.qty + '</span><span class="line-price">' + esc(fmt(p.priceCents * l.qty)) + '</span></p>';
+    }).join("");
+  }
+  function checkoutSubmit(event) {
+    event.preventDefault();
+    var form = event.target;
+    var messageEl = document.getElementById(form.id + "-message");
+    var cart = loadCart();
+    if (!cart.length) {
+      if (messageEl) { messageEl.textContent = "Your cart is empty — add a product first."; messageEl.style.color = "var(--brand)"; }
+      return;
+    }
+    var valid = true;
+    form.querySelectorAll("[required]").forEach(function (field) {
+      var bad = !field.value.trim() || (field.type === "email" && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(field.value.trim()));
+      if (bad) {
+        valid = false;
+        field.classList.remove("error");
+        void field.offsetWidth;
+        field.classList.add("error");
+        field.setAttribute("aria-invalid", "true");
+      } else {
+        field.classList.remove("error");
+        field.setAttribute("aria-invalid", "false");
+      }
+    });
+    if (!valid) {
+      if (messageEl) { messageEl.textContent = "Please fill in the required fields."; messageEl.style.color = "var(--brand)"; }
+      return;
+    }
+    var orderNumber = "FF-" + Math.random().toString(36).slice(2, 8).toUpperCase();
+    var data = {};
+    form.querySelectorAll("input, select, textarea").forEach(function (field) { if (field.name) data[field.name] = field.value; });
+    var order = { number: orderNumber, at: new Date().toISOString(), customer: data, items: cart, totalCents: cartTotal(cart) };
+    try {
+      var orders = JSON.parse(localStorage.getItem(ORDERS_KEY) || "[]");
+      if (!Array.isArray(orders)) orders = [];
+      orders.push(order);
+      localStorage.setItem(ORDERS_KEY, JSON.stringify(orders));
+    } catch (e) {}
+    saveCart([]);
+    renderCart();
+    var layout = form.closest(".checkout-layout");
+    if (layout) layout.hidden = true;
+    var confirmation = document.querySelector("[data-checkout-confirmation]");
+    if (confirmation) {
+      var num = confirmation.querySelector("[data-order-number]");
+      if (num) num.textContent = orderNumber;
+      var sum = confirmation.querySelector("[data-order-summary]");
+      if (sum) sum.textContent = order.items.map(function (l) { var p = byId[l.id]; return p ? p.name + " × " + l.qty : ""; }).filter(Boolean).join(", ") + " — total " + fmt(order.totalCents) + ".";
+      var success = document.getElementById(form.id + "-success");
+      if (success) success.hidden = false;
+      confirmation.hidden = false;
+      confirmation.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    form.reset();
+    if (messageEl) messageEl.textContent = "";
+  }
+  document.addEventListener("click", function (event) {
+    var add = event.target.closest ? event.target.closest("[data-add-to-cart]") : null;
+    if (add) {
+      var container = add.closest(".product-detail") || add.closest(".product-card") || add.closest(".featured-product") || document;
+      var qtyInput = container.querySelector ? container.querySelector(".store-qty-input") : null;
+      var qty = qtyInput ? Math.min(99, Math.max(1, parseInt(qtyInput.value, 10) || 1)) : 1;
+      addToCart(add.getAttribute("data-add-to-cart"), selectedVariant(container), qty);
+      var note = container.querySelector ? container.querySelector("[data-add-note]") : null;
+      if (note) note.textContent = "Added to your cart.";
+      return;
+    }
+    var qtyBtn = event.target.closest ? event.target.closest(".store-qty") : null;
+    if (qtyBtn) {
+      var delta = Number(qtyBtn.getAttribute("data-delta") || 0);
+      // NOTE: never name this local "lineKey" — the outer lineKey(l)
+      // function builds the same string, and a local of that name
+      // shadows it, so lineKey(l) below throws and every drawer
+      // quantity click dies silently (live 2026-12-03).
+      var key = qtyBtn.getAttribute("data-line-key");
+      if (key) {
+        var cart = loadCart();
+        var line = cart.find(function (l) { return lineKey(l) === key; });
+        if (line) setQty(key, line.qty + delta);
+        return;
+      }
+      var stepper = qtyBtn.closest(".qty-stepper");
+      var input = stepper ? stepper.querySelector(".store-qty-input") : null;
+      if (input) input.value = String(Math.min(99, Math.max(1, (parseInt(input.value, 10) || 1) + delta)));
+      return;
+    }
+    var remove = event.target.closest ? event.target.closest(".store-remove") : null;
+    if (remove) { removeLine(remove.getAttribute("data-line-key")); return; }
+    var open = event.target.closest ? event.target.closest("[data-cart-open]") : null;
+    if (open) { event.preventDefault(); renderCart(); openDrawer(); return; }
+    var close = event.target.closest ? event.target.closest("[data-cart-close]") : null;
+    if (close) { closeDrawer(); return; }
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") closeDrawer();
+  });
+  var search = document.querySelector("[data-store-search]");
+  if (search) search.addEventListener("input", applyFilters);
+  document.querySelectorAll("[data-store-filter-collection], [data-store-filter-price], [data-store-sort]").forEach(function (el) {
+    el.addEventListener("change", applyFilters);
+  });
+  var checkoutForm = document.getElementById("store-checkout-form");
+  if (checkoutForm) checkoutForm.addEventListener("submit", checkoutSubmit);
+  renderCart();
+  renderCheckout();
+  applyFilters();
+})();
+`;
+}
+
 export async function buildSite(spec, images = [], options = {}) {
   // Transitions on every site, every time: refuse a build whose kit
   // did not load rather than shipping a motionless site (see
@@ -1842,6 +2263,9 @@ export async function buildSite(spec, images = [], options = {}) {
 
   // JS.
   files["js/app.js"] = buildJs(spec);
+
+  // The shop script on sites with a store.
+  if (spec.store) files["js/store.js"] = buildStoreJs(spec, images);
 
   // Effects kit: vendored motion libs + kit files, only when motion is allowed.
   if (fxEnabled(spec)) {

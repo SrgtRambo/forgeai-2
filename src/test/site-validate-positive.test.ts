@@ -23,8 +23,8 @@ const planWith = (homeSections: ReturnType<typeof section>[]) =>
     seo: { title: "Northside Bike Works", description: "Same-day bike repairs." },
     pages: [
       { key: "home", label: "Home", sections: homeSections },
-      { key: "services", label: "Services", sections: [section("services", [{ title: "Tune-up", text: "Gears and brakes.", price: null }])] },
-      { key: "contact", label: "Contact", sections: [section("contact")] },
+      { key: "services", label: "Services", sections: [section("services", [{ title: "Tune-up", text: "Gears and brakes.", price: null }]), section("faq", [{ title: "Do I need to book?", text: "No — walk in any time.", price: null }])] },
+      { key: "contact", label: "Contact", sections: [section("contact"), section("hours", [{ title: "Mon–Fri", text: "9–5", price: null }])] },
     ],
   })!;
 
@@ -79,8 +79,8 @@ describe("positive completeness checks", () => {
           // sections and the draft failed on that alone.
           { type: "gallery", title: "In the workshop", body: "", items: [{ title: "", text: "", price: null, imageQuery: "bicycle mechanic repairing a wheel in a workshop", image: { kind: "art", motif: "wheel", seed: 0 } }] },
         ] },
-        { key: "services", label: "Services", sections: [section("services", [{ title: "Tune-up", text: "Gears and brakes.", price: null }])] },
-        { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Contact", body: "", items: [], cta: null }] },
+        { key: "services", label: "Services", sections: [section("services", [{ title: "Tune-up", text: "Gears and brakes.", price: null }]), section("faq", [{ title: "Do I need to book?", text: "No — walk in any time.", price: null }])] },
+        { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Contact", body: "", items: [], cta: null }, section("hours", [{ title: "Mon–Fri", text: "9–5", price: null }])] },
       ],
     };
     const out = checkPlan(cleanPlan(raw)!, { ...baseReq, features: ["contact-form", "gallery"] });

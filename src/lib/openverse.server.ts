@@ -1,10 +1,14 @@
 // Openverse photo lookup. Bounded and cached:
 // at most MAX_LOOKUPS photo slots per generation, one in-flight at a
 // time, an isolate-wide minimum gap between calls, and a cache of
-// results by query. Only licences that allow commercial use and
-// adaptation are requested, and a candidate is accepted only after its
-// image URL actually loads. One find() call is one slot even when it
-// retries a too-specific query with shorter prefixes (see below).
+// results by query. 10 slots, not 8: a store needs 8 product slots on
+// its own, and the gallery still deserves a lookup after them (at 8 the
+// store's portfolio item starved, its tile was dropped, and the section
+// shipped as an empty shell — live 2026-12-03). Only licences that allow
+// commercial use and adaptation are requested, and a candidate is
+// accepted only after its image URL actually loads. One find() call is
+// one slot even when it retries a too-specific query with shorter
+// prefixes (see below).
 // A 429 is retried once, honouring Retry-After (capped at 10s), because
 // a shared serverless egress can exhaust Openverse's anonymous quota.
 // lastStatus() reports the last failure mode for the 422 diagnostics:
@@ -21,7 +25,7 @@
 // once per isolate and cached until shortly before expiry; any failure
 // falls back to anonymous, so a missing or broken key never breaks
 // generation.
-import { ALLOWED_LICENSES, cleanImage, photoTitleMatches, type PhotoImage } from "./site-images";
+import { ALLOWED_LICENSES, cleanImage, photoTitleMatchesStrict, type PhotoImage } from "./site-images";
 import { commonsQueryVariants, searchCommons } from "./commons.server";
 
 export const OPENVERSE_URL = "https://api.openverse.org/v1/images/";
@@ -32,7 +36,7 @@ const OPENVERSE_TOKEN_URL = "https://api.openverse.org/v1/auth_tokens/token/";
 // never got a lookup, so the preview showed an art tile where a photo
 // was promised). The synthesis caps at 5, so 8 covers every gallery
 // the generator can produce with one slot to spare.
-export const MAX_LOOKUPS = 8;
+export const MAX_LOOKUPS = 10;
 const MIN_GAP_MS = 400;
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const CACHE_MAX = 200;
@@ -46,7 +50,9 @@ const CACHE_MAX = 200;
 // in "close-up of" let a foot photo through for "Wheel trueing",
 // live 2026-12-01) — a v3 entry can still hold it, cached under a
 // query like "close-up of a bicycle wheel being trued".)
-const CACHE_VERSION = 4;
+// Bumped to 5 (2026-12-03): the title must name the subject — a tags-only
+// match let a train station ship as a bakery hero.
+const CACHE_VERSION = 5;
 const cache = new Map<string, { at: number; photos: PhotoImage[] }>();
 
 /** Cache keys carry the rule version (see CACHE_VERSION): entries
@@ -98,16 +104,23 @@ export function toPhoto(r: Record<string, unknown>, alt: string): PhotoImage | n
   const license = String(r.license ?? "").toLowerCase();
   if (!(ALLOWED_LICENSES as readonly string[]).includes(license)) return null;
   if (r.mature === true) return null;
-  // Relevance: the title or a tag must name the business — see
-  // photoTitleMatches in site-images.ts. A single generic word is not
-  // enough: "close-up" matches a beetle, "logo" an audiology logo.
+  // Relevance (strict, 2026-12-03): the TITLE must name the business —
+  // a tags-only match shipped a train station as a bakery hero. See
+  // photoTitleMatchesStrict in site-images.ts.
   const tags = Array.isArray(r.tags) ? r.tags.map((t) => String((t as { name?: unknown })?.name ?? "")) : [];
-  const hay = `${String(r.title ?? "")} ${tags.join(" ")}`;
-  if (!photoTitleMatches(hay, alt)) return null;
+  const title = String(r.title ?? "");
+  if (!photoTitleMatchesStrict(title, tags, alt)) return null;
+  // Alt text is the photo's real title, not the search query: the query
+  // hid the station photo from the gate, the preview and screen readers
+  // (the alt said "bakery counter" over a station). A filename-like
+  // title falls back to the query.
+  const realTitle = title.trim();
+  const titleIsFilename = /^(IMG|DSC|PXL|DSCN|IMG_)\d/i.test(realTitle) || /\.(jpe?g|png|heic)$/i.test(realTitle);
+  const photoAlt = realTitle && !titleIsFilename ? realTitle : alt;
   const img = cleanImage({
-    kind: "photo", source: "openverse", url: r.url, thumbUrl: r.thumbnail ?? r.url, alt, title: r.title,
+    kind: "photo", source: "openverse", url: r.url, thumbUrl: r.thumbnail ?? r.url, alt: photoAlt, title: r.title,
     creator: r.creator, creatorUrl: r.creator_url, license, licenseVersion: r.license_version,
-    licenseUrl: r.license_url, sourceUrl: r.foreign_landing_url,
+    licenseUrl: r.license_url, sourceUrl: r.foreign_landing_url, tags,
   });
   return img?.kind === "photo" ? img : null;
 }
@@ -126,7 +139,9 @@ export async function imageLoads(url: string, f: Fetch): Promise<boolean> {
 }
 
 export interface PhotoFinder {
-  find: (query: string) => Promise<PhotoImage | null>;
+  /** Search `query`; only return a photo whose title names
+   *  `validateQuery` (default: the query itself) — see find() below. */
+  find: (query: string, validateQuery?: string) => Promise<PhotoImage | null>;
   used: () => number;
   /** `lookups used/total; <last failure>` — the 422 diagnostics carry this. */
   lastStatus: () => string;
@@ -199,9 +214,19 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
   return {
     used: () => lookups,
     lastStatus: () => `lookups ${lookups}/${MAX_LOOKUPS}; ${status}`,
-    async find(query) {
+    /** Search `query`; a photo is only returned when its title names
+     *  `validateQuery` (default: the query itself). The search string is
+     *  often qualified ("Plant shop fiddle leaf fig…") or shortened to
+     *  a rung ("winter") to get results at all — the validation query is
+     *  the subject the plan actually asked for, and it is what the
+     *  quality gate checks, so the finder must judge by it too. */
+    async find(query, validateQuery?: string) {
       const q = query.replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
       if (!q) return null;
+      // The subject as written in the plan, before any industry
+      // qualification or rung shortening: this is the query the gate
+      // checks the attached photo against.
+      const vq = (validateQuery ?? q).replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80) || q;
       // Openverse matches long queries almost literally, so a
       // four-word model query ("bicycle repair shop workbench") often
       // returns nothing while its first two words return plenty. Retry
@@ -213,8 +238,18 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
       // each prefix returns a different pool, so a broader search can
       // succeed where the narrower one could not. Cached queries stay
       // free; only the first fresh search in a call charges the slot.
-      const words = q.split(" ");
-      const attempts = [...new Set([q, words.slice(0, 2).join(" "), words[0]!])].filter(Boolean);
+      //
+      // Shorten toward the SUBJECT, not the industry: the search
+      // string is often industry-qualified ("Plant shop fiddle leaf
+      // fig…"), so its first two words are the industry and their
+      // pools are generic photos that can never pass validation
+      // against the subject — the fiddle-leaf lookup degraded to
+      // "Plant shop" / "Plant", found only a flower-shop photo, and
+      // returned nothing (live 2026-12-03). The validation query's
+      // own prefixes ("fiddle leaf fig…", "fiddle leaf", "fiddle")
+      // are the pools that hold the photo asked for.
+      const vwords = vq.split(" ");
+      const attempts = [...new Set([q, vq, vwords.slice(0, 2).join(" "), vwords[0]!])].filter(Boolean);
       let charged = false;
       for (const attempt of attempts) {
         let hit = cache.get(openverseCacheKey(attempt));
@@ -256,6 +291,14 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
         let tried = 0;
         for (const p of hit.photos) {
           if (taken.has(p.url)) continue;
+          // The rung is only a search device: the photo must name the
+          // ORIGINAL query, not the shortened rung it was found under.
+          // A rooftop photo passes "winter" but is not a photo of a
+          // "winter commuter bicycle" — the gate checks the original
+          // query, so the finder must too, or the two disagree and an
+          // off-topic photo ships on a draft the gate already failed
+          // (live 2026-12-03: Copenhagen rooftop for a winter bike).
+          if (!photoTitleMatchesStrict(p.title ?? "", p.tags ?? [], vq)) continue;
           tried += 1;
           if (await imageLoads(p.thumbUrl, f)) { taken.add(p.url); status = "ok"; return p; }
         }
@@ -267,16 +310,16 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
       // Openverse failed every prefix for this slot — usually a 429 on
       // the shared egress. Fall back to Wikimedia Commons (a different
       // host with its own quota) before giving up on the slot. Commons
-      // gets simplified queries derived from the attempt string (see
-      // commonsQueryVariants), not the Openverse prefix ladder: a
-      // natural-language query ("Bakery rustic sourdough loaf on a
-      // wooden board") matches nothing on Commons verbatim, while its
-      // item pair ("sourdough loaf") matches real photo titles. At
+      // gets simplified queries derived from the VALIDATION query (the
+      // subject), not the qualified search string: a natural-language
+      // query ("Bakery rustic sourdough loaf on a wooden board")
+      // matches nothing on Commons verbatim, while its item pair
+      // ("sourdough loaf") matches real photo titles. At
       // most 3 Commons searches per slot, same budget as the ladder
       // it replaces. Skipping the middle rung was why a generation
       // failed closed with all 6 lookups exhausted even though
       // Commons had usable photos.
-      for (const attempt of commonsQueryVariants(q)) {
+      for (const attempt of commonsQueryVariants(vq)) {
         let candidates: PhotoImage[];
         try {
           candidates = await searchCommons(attempt, f);
@@ -291,6 +334,9 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
         let found: PhotoImage | null = null;
         for (const p of candidates) {
           if (taken.has(p.url)) continue;
+          // Same rule as the Openverse path: the photo must name the
+          // original query, not the Commons variant it was found under.
+          if (!photoTitleMatchesStrict(p.title ?? "", p.tags ?? [], vq)) continue;
           if (await imageLoads(p.thumbUrl, f)) { found = p; break; }
         }
         if (found) { taken.add(found.url); status = "ok (commons)"; return found; }

@@ -310,15 +310,20 @@
       var overlay = section.querySelector('.interlude-overlay');
       if (!media || !overlay) return;
       /* Starting states are set here, in JS only — the CSS hides
-         nothing, so a kit that never runs leaves a readable section. */
-      window.gsap.set(media, { yPercent: 100 });
+         nothing, so a kit that never runs leaves a readable section.
+         The photo starts 35% below, not 100%: at 100% the pinned
+         section was a full viewport of flat dark green until the
+         scrub caught up (the audit's empty-slab interlude on mobile).
+         At 35% the photo is already mostly there when the page holds,
+         and still visibly rises as you scroll. */
+      window.gsap.set(media, { yPercent: 35 });
       if (img) window.gsap.set(img, { scale: 1.15 });
       window.gsap.set(overlay, { autoAlpha: 0, y: 40 });
       var tl = window.gsap.timeline({
         scrollTrigger: {
           trigger: section,
           start: 'top top',
-          end: '+=120%',
+          end: '+=80%',
           pin: true,
           scrub: 0.6,
           anticipatePin: 1

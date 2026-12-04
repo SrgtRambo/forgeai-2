@@ -21,6 +21,9 @@ export const SECTION_CATALOG = {
   interlude: ["fullbleed"],
   contact: ["form-split", "form-centered"],
   booking: ["inline-form"],
+  "store-grid": ["catalog", "featured"],
+  "store-product": ["detail"],
+  "store-checkout": ["form"],
   cta: ["band", "card", "split-image", "glass", "backdrop"],
   footer: ["columns", "minimal", "large-type"],
 };

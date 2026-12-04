@@ -405,6 +405,7 @@ describe("planToSpec — motion vocabulary, price anchoring, booking first step 
       "line-draw",
       "stagger",
       "overshoot",
+      "hero-zoom",
     ]);
     const again = planToSpec(northsidePlan(), PROJECT_ID).spec.design as { motionEffects: string[] };
     expect(again.motionEffects).toEqual(design.motionEffects);

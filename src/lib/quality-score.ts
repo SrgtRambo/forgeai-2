@@ -10,6 +10,7 @@
 // photo-less.
 import { auditBuiltFiles } from "../../backend/src/site/cta-targets.js";
 import { pickMotionEffects } from "./motion";
+import { photoTitleMatchesStrict } from "./site-images";
 import { countMismatch } from "./site-validate";
 import { COLOR_OPTIONS, PAGE_OPTIONS, personText, refusesPrices, type WebsiteRequest } from "./website-request";
 import type { PlanSection, SitePlan } from "./site-plan";
@@ -51,6 +52,7 @@ const ACTION_BY_GOAL: Record<string, string> = {
   showcase: "view_work",
   visit: "visit",
   inform: "learn_more",
+  sell: "shop",
 };
 
 function hexLuminance(hex: string): number {
@@ -81,7 +83,22 @@ function allText(plan: SitePlan): string[] {
     out.push(s.title, s.body, s.cta ?? "");
     for (const i of s.items) out.push(i.title, i.text, i.price ?? "");
   }
+  // Store copy is copy: filler and invented claims in product text fail
+  // the same checks as filler in section text.
+  if (plan.store) {
+    out.push(plan.store.announcement ?? "", plan.store.shippingNote, plan.store.returnsNote);
+    for (const p of plan.store.products) out.push(p.name, p.description);
+    for (const c of plan.store.collections) out.push(c.label, c.description ?? "");
+  }
   return out.filter(Boolean);
+}
+
+function wordsOf(text: string): number {
+  return text.split(/\s+/).filter(Boolean).length;
+}
+
+function pageWords(page: SitePlan["pages"][number]): number {
+  return page.sections.reduce((n, s) => n + wordsOf(s.title) + wordsOf(s.body) + s.items.reduce((m, i) => m + wordsOf(i.title) + wordsOf(i.text), 0), 0);
 }
 
 const quotesGiven = (req: WebsiteRequest) => /["“”']/.test(req.facts) || /\btestimonial|review|quote/i.test(req.facts);
@@ -98,6 +115,7 @@ function featureSection(feature: string): string | null {
     case "hours": return "hours";
     case "testimonials": return "testimonials";
     case "cta": return "cta";
+    case "store": return "shop";
     default: return null;
   }
 }
@@ -130,15 +148,107 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
     detail: missingPages.length ? `Missing: ${missingPages.join(", ")}` : `${plan.pages.length} pages, all requested ones present`,
   });
 
-  // Fullness (2026-12-01): every page beyond Home carries at least
-  // two sections of its own. A one-section inner page reads as a stub
-  // next to the full home page — the converter adds the hero and the
-  // closing CTA, but the page itself still needs supporting content.
-  const thinPages = plan.pages.filter((p) => p.key !== "home" && p.sections.length < 2).map((p) => p.key);
+  // Fullness (2026-12-01, raised 2026-12-03): every page beyond Home
+  // carries at least three sections of its own. A one- or two-section
+  // inner page reads as a stub next to the full home page — the
+  // converter adds the hero and the closing CTA, but the page itself
+  // still needs supporting content. The audit showed inner pages at
+  // 14–53 words; the bar below is the word-count half of the same rule.
+  const thinPages = plan.pages.filter((p) => p.key !== "home" && p.sections.length < 3).map((p) => p.key);
   checks.push({
-    id: "pages-filled", label: "Every page beyond Home has at least two sections", weight: 15,
+    id: "pages-filled", label: "Every page beyond Home has at least three sections", weight: 15,
     passed: thinPages.length === 0,
-    detail: thinPages.length ? `Thin pages (one section): ${thinPages.join(", ")}` : `${plan.pages.length} pages, every inner page has 2+ sections`,
+    detail: thinPages.length ? `Thin pages (under 3 sections): ${thinPages.join(", ")}` : `${plan.pages.length} pages, every inner page has 3+ sections`,
+  });
+
+  // Depth: an inner page with three thin sections is still a stub.
+  // 120+ words of specific copy per inner page is the floor the audit
+  // set (the audited inner pages ran 14–53 words).
+  const shallowPages = plan.pages.filter((p) => p.key !== "home" && pageWords(p) < 120).map((p) => `${p.key} (${pageWords(p)} words)`);
+  checks.push({
+    id: "pages-deep", label: "Every inner page carries 120+ words of specific copy", weight: 10,
+    passed: shallowPages.length === 0,
+    detail: shallowPages.length ? `Shallow pages: ${shallowPages.join(", ")}` : "Every inner page carries 120+ words",
+  });
+
+  // Topicality: every real photo's title must name the subject its
+  // query asked for (the strict rule the finder uses). The audit's
+  // bakery hero was a Swiss train station for a "bakery counter"
+  // query — the old tag-only rule passed it, the title rule does not.
+  // A photo whose query was never recorded (fixtures, old drafts)
+  // is checked against the business industry instead.
+  const offTopic: string[] = [];
+  for (const s of all) {
+    const photo = (image: NonNullable<PlanSection["image"]>, query: string | null, where: string) => {
+      if (image.kind !== "photo") return;
+      const q = query ?? req.industry;
+      if (!photoTitleMatchesStrict(image.title ?? "", (image as { tags?: string[] }).tags ?? [], q)) {
+        offTopic.push(`${where}: "${image.title}" is not a photo of ${q}`);
+      }
+    };
+    if (s.image) photo(s.image, s.imageQuery ?? null, `${s.type} section`);
+    if (s.type === "gallery" || s.type === "portfolio") {
+      for (const i of s.items) if (i.image) photo(i.image, i.imageQuery ?? null, `${s.type} item "${i.title}"`);
+    }
+  }
+  if (plan.store) {
+    for (const p of plan.store.products) {
+      if (p.image?.kind === "photo" && !photoTitleMatchesStrict(p.image.title ?? "", (p.image as { tags?: string[] }).tags ?? [], p.imageQuery ?? `${req.industry} ${p.name}`)) {
+        offTopic.push(`product "${p.name}": "${p.image.title}" is not a photo of ${p.imageQuery ?? p.name}`);
+      }
+    }
+  }
+  checks.push({
+    id: "images-ontopic", label: "Every photo is on-topic — its title names the subject asked for", weight: 15,
+    passed: offTopic.length === 0,
+    detail: offTopic.length ? offTopic.slice(0, 3).join("; ") : "Every photo's title names its subject",
+  });
+
+  // Store completeness (only when the site sells): the catalog must be
+  // sellable — enough products, every one priced, described, in a real
+  // collection, with a photo query and a real photo, plus the honest
+  // shipping/returns notes and a featured product for the hero.
+  const wantsStore = req.features.includes("store") || req.goal === "sell";
+  if (wantsStore && plan.store) {
+    const store = plan.store;
+    const problems: string[] = [];
+    if (store.products.length < 4) problems.push(`only ${store.products.length} products (need 4+)`);
+    if (store.collections.length < 2) problems.push(`only ${store.collections.length} collection(s) (need 2+)`);
+    const unpriced = store.products.filter((p) => !p.priceCents || p.priceCents <= 0).length;
+    if (unpriced) problems.push(`${unpriced} product(s) without a price`);
+    const undescribed = store.products.filter((p) => !p.description.trim()).length;
+    if (undescribed) problems.push(`${undescribed} product(s) without a description`);
+    const noQuery = store.products.filter((p) => !p.imageQuery?.trim()).length;
+    if (noQuery) problems.push(`${noQuery} product(s) without a photo query`);
+    const noPhoto = store.products.filter((p) => p.image?.kind !== "photo").length;
+    if (noPhoto) problems.push(`${noPhoto} product(s) without a real photo`);
+    const badCollection = store.products.filter((p) => !store.collections.some((c) => c.id === p.collectionId)).length;
+    if (badCollection) problems.push(`${badCollection} product(s) in a collection that does not exist`);
+    if (!store.featuredId || !store.products.some((p) => p.id === store.featuredId)) problems.push("no featured product set");
+    if (!store.shippingNote.trim() || !store.returnsNote.trim()) problems.push("shipping or returns note missing");
+    checks.push({
+      // Weight 20 (2026-12-03), same as built-store: at 15 a store
+      // failing only this check scored 90 and cleared the accept bar
+      // with a photo-less product. An incomplete store must not ship.
+      id: "store-complete", label: "Store is complete — 4+ priced, described, photographed products in 2+ collections, featured product, shipping and returns notes", weight: 20,
+      passed: problems.length === 0,
+      detail: problems.length ? problems.join("; ") : `${store.products.length} products in ${store.collections.length} collections, all priced, described and photographed`,
+    });
+  }
+
+  // Variety: a site built from the same five section types every time
+  // reads as a template with different words. Six or more distinct
+  // section types, plus a seeded visual direction recorded on the
+  // plan (drafts written before directions existed pass on breadth
+  // alone — 8+ distinct types).
+  const distinctTypes = new Set(all.map((s) => s.type));
+  const hasDirection = !!plan.variation?.directionId;
+  checks.push({
+    id: "variety", label: "The site draws on a varied section library, not the same five sections", weight: 10,
+    passed: distinctTypes.size >= 6 && (hasDirection || distinctTypes.size >= 8),
+    detail: hasDirection
+      ? `${distinctTypes.size} distinct section types, direction "${plan.variation!.directionId}" (seed ${plan.variation!.seed})`
+      : `${distinctTypes.size} distinct section types, no visual direction recorded`,
   });
 
   // Completeness: every supportable requested feature became a section.
@@ -481,6 +591,11 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
       case "overshoot":
         if (!/--spring-touch/.test(fxCss)) motionFailures.push("overshoot: no shared spring in the kit");
         break;
+      case "hero-zoom":
+        if (heroPhotoRendered && (!/fx-hero-zoom/.test(homeHtml) || !/\.fx-hero-zoom/.test(css))) {
+          motionFailures.push("hero-zoom: hero photo renders but the load-zoom class or rule is missing");
+        }
+        break;
     }
   }
   checks.push({
@@ -497,11 +612,15 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
   // in the built output.
   const designFailures: string[] = [];
   if (!/max-width:\s*65ch/.test(css)) designFailures.push("no 65ch body-copy rule in site.css");
-  if (!/\.btn\s*\{[^}]*min-height:\s*44px/.test(css)) designFailures.push("no 44px min-height on .btn");
+  // Anchored to the start of a line: section rules like
+  // ".cta.band .btn { ... box-shadow: ... }" end in ".btn {" too,
+  // and an unanchored match let a site with no resting shadow on
+  // the base .btn pass (2026-12-03).
+  if (!/^\.btn\s*\{[^}]*min-height:\s*44px/m.test(css)) designFailures.push("no 44px min-height on .btn");
   // Press (Jones 2026-12-02): every button shrinks when pressed, and
   // a raised button carries a shadow at rest that shrinks with it.
-  if (!/\.btn\s*\{[^}]*box-shadow:/.test(css)) designFailures.push("no resting shadow on .btn");
-  const btnActive = /\.btn:active\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  if (!/^\.btn\s*\{[^}]*box-shadow:/m.test(css)) designFailures.push("no resting shadow on .btn");
+  const btnActive = /^\.btn:active\s*\{([^}]*)\}/m.exec(css)?.[1] ?? "";
   if (!/transform:\s*scale\(0\.97\)/.test(btnActive) || !/box-shadow:/.test(btnActive)) {
     designFailures.push(".btn:active has no press shrink + shadow");
   }
@@ -513,7 +632,12 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     designFailures.push("no tabular figures for services/menu prices");
   }
   const hasGallerySection = plan.sections.some((s) => s.type === "gallery" || s.type === "portfolio");
-  if (hasGallerySection && !/\.gallery-item img\s*\{[^}]*aspect-ratio:\s*4\s*\/\s*3/.test(css)) {
+  // Any gallery presentation counts: grid/masonry use .gallery-item img,
+  // the carousel uses .gallery-slide img, the horizontal scroll uses
+  // .hscroll-item img — all three reserve 4/3. The old regex only knew
+  // .gallery-item, so the playful direction's carousel failed the gate
+  // even though its images reserve space (live 2026-12-03).
+  if (hasGallerySection && !/(?:\.gallery-item|\.gallery-slide|\.hscroll-item) img\s*\{[^}]*aspect-ratio:\s*4\s*\/\s*3/.test(css)) {
     designFailures.push("gallery images reserve no aspect-ratio");
   }
   const hasProcessSection = plan.sections.some((s) => s.type === "process");
@@ -601,6 +725,55 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     detail: mobileFailures.length ? mobileFailures.slice(0, 3).join("; ") : "16px fields, tap highlight off, touch-action set, hover gated, email keyboard, enterkeyhint send, dialog scroll contained, carousels snap",
   });
 
+  // Store (built): a selling site must ship the shop — catalog page,
+  // one page per product, a checkout page, the cart script, the cart
+  // drawer and the announcement bar — and the checkout must carry the
+  // honest no-payments-yet note. A store plan that builds to a
+  // brochure fails here instead of on the owner's phone.
+  if (plan.store) {
+    const storeFailures: string[] = [];
+    const storeJs = String(files["js/store.js"] ?? "");
+    const shopHtml = String(files["shop.html"] ?? "");
+    if (!shopHtml) storeFailures.push("no shop.html (catalog page)");
+    for (const p of plan.store.products) {
+      if (!files[`product-${p.id}.html`]) storeFailures.push(`no product page for "${p.name}"`);
+    }
+    const checkoutHtml = String(files["checkout.html"] ?? "");
+    if (!checkoutHtml) storeFailures.push("no checkout.html");
+    if (!storeJs) storeFailures.push("no js/store.js (cart + checkout)");
+    else {
+      if (!/localStorage/.test(storeJs)) storeFailures.push("store.js never persists the cart to localStorage");
+      if (!/addToCart|cart-add/.test(storeJs)) storeFailures.push("store.js has no add-to-cart path");
+    }
+    if (shopHtml && !/cart-drawer/.test(shopHtml)) storeFailures.push("shop page has no cart drawer");
+    if (shopHtml && !/announcement/.test(shopHtml)) storeFailures.push("shop page has no announcement bar");
+    if (checkoutHtml && !/no payment is taken|real payments|connect Stripe/i.test(checkoutHtml)) {
+      storeFailures.push("checkout page never says plainly that no payment is taken yet");
+    }
+    checks.push({
+      id: "built-store", label: "Built store is complete — catalog, product pages, checkout, cart with localStorage, announcement bar, honest no-payment note", weight: 20,
+      passed: storeFailures.length === 0,
+      detail: storeFailures.length ? storeFailures.slice(0, 3).join("; ") : `${plan.store.products.length} product pages, shop + checkout built, cart persists`,
+    });
+  }
+
+  // Phone motion (built): the effects must read at 390px, not only on
+  // desktop — the hero zoom class + rule and at least one phone-width
+  // media rule in the built CSS. A site whose motion only exists in
+  // desktop transforms fails here.
+  {
+    const phoneFailures: string[] = [];
+    const heroPhotoRendered = /<section[^>]*class="[^"]*\bhero\b[^"]*"[\s\S]*?<img\b/.test(homeHtml);
+    if (heroPhotoRendered && !/fx-hero-zoom/.test(homeHtml)) phoneFailures.push("hero photo has no fx-hero-zoom class");
+    if (!/\.fx-hero-zoom/.test(css)) phoneFailures.push("site.css has no .fx-hero-zoom rule");
+    if (!/@media \(max-width: ?(768|480)px\)/.test(css)) phoneFailures.push("site.css has no phone-width media rule");
+    checks.push({
+      id: "built-phone-motion", label: "Built site's motion reads on a phone — hero zoom class + rule, phone-width media rules", weight: 10,
+      passed: phoneFailures.length === 0,
+      detail: phoneFailures.length ? phoneFailures.join("; ") : "hero zoom ships and phone-width rules present",
+    });
+  }
+
   return combine(checks);
 }
 
@@ -615,8 +788,11 @@ export function scoreCandidate(plan: SitePlan, req: WebsiteRequest, builtFiles?:
 function combine(checks: QualityCheck[]): QualityScore {
   const applicableWeight = checks.reduce((n, c) => n + c.weight, 0);
   const passedWeight = checks.filter((c) => c.passed).reduce((n, c) => n + c.weight, 0);
+  // Floored, never rounded: a gate must not round up across its own
+  // accept bar — a draft at 89.7 that rounds to 90 would ship with a
+  // failing check (2026-12-03).
   return {
-    score: applicableWeight ? Math.round((passedWeight / applicableWeight) * 100) : 0,
+    score: applicableWeight ? Math.floor((passedWeight / applicableWeight) * 100) : 0,
     checks,
     applicableWeight,
     passedWeight,

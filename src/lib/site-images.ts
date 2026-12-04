@@ -17,6 +17,9 @@ export interface PhotoImage {
   licenseVersion: string | null;
   licenseUrl: string | null;
   sourceUrl: string;        // the photo's page, for the credit link
+  /** The photo's own tags, kept so the quality gate can re-run the
+   *  same strict topicality rule the finder used (title + tags). */
+  tags?: string[];
 }
 export const ART_MOTIFS = ["wheel", "waves", "grid", "rings", "peaks"] as const;
 export interface ArtImage { kind: "art"; motif: (typeof ART_MOTIFS)[number]; seed: number }
@@ -68,6 +71,77 @@ export function photoTitleMatches(haystack: string, query: string): boolean {
   return hits.length >= 2;
 }
 
+/** Meaningful query words, shared by the strict rule below. */
+export function queryWords(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => w.length >= 4)
+    .map((w) => w.replace(/(ing|es|s)$/, ""))
+    .filter((w) => !GENERIC_WORDS.has(w));
+}
+
+/** Words that name the same thing a photo can show: "a mechanic truing
+ *  a wheel" is a bicycle-repair photo even though the title never says
+ *  "bicycle" or "repair". Without this, the strict rule rejects good
+ *  real photos — and a rejected hero photo fails generation closed.
+ *  Entries are stemmed the same way queryWords stems them, and the
+ *  title match is a substring check, so unstemmed forms work too. */
+const CONCEPTS: string[][] = [
+  ["bicycle", "bike", "cycle", "cycl", "cycling", "cyclist", "wheel", "tyre", "tire", "pedal"],
+  ["repair", "mechanic", "fix", "workshop", "maintenance", "tune", "tuneup"],
+  ["bread", "bakery", "bake", "baker", "baking", "bak", "loaf", "croissant", "pastry", "cake", "bun"],
+  ["plant", "garden", "leaf", "leave", "flower", "pot", "succulent", "monstera", "fern"],
+  ["coffee", "cafe", "espresso", "barista", "latte"],
+  ["food", "restaurant", "dish", "menu", "chef", "kitchen", "meal", "dinner", "lunch", "brunch"],
+  ["dog", "puppy", "canine", "pup"],
+  ["cat", "kitten", "feline"],
+  ["house", "home", "interior", "living", "room", "apartment"],
+  ["car", "auto", "automobile", "vehicle", "garage", "engine"],
+  ["photo", "photography", "camera", "portrait"],
+  ["salon", "spa", "beauty", "barber", "nail", "hair", "haircut"],
+  ["clean", "cleaning", "maid", "housekeeping"],
+  ["tutor", "school", "education", "lesson", "teach", "student", "class"],
+  ["law", "legal", "attorney", "lawyer"],
+  ["florist", "bouquet", "rose"],
+  ["book", "library", "read", "novel"],
+];
+/** True when the haystack names the query word itself or a word from
+ *  the same concept group. */
+const covers = (haystack: string, word: string): boolean => {
+  if (haystack.includes(word)) return true;
+  const group = CONCEPTS.find((g) => g.includes(word));
+  return group ? group.some((mate) => haystack.includes(mate)) : false;
+};
+
+/** Strict topicality (live 2026-12-03): a bakery hero shipped a Swiss
+ *  train station because the old rule accepted a match on tags alone —
+ *  the station photo was tagged with the industry word while its title
+ *  said nothing about a bakery. The title is what the photo is *of*;
+ *  tags are what someone filed it under. So the title must name the
+ *  subject: at least two meaningful query words in the title, or one
+ *  title word backed by a *different* word in the tags, or — for a
+ *  one-word query — that word in the title. A title with no query word
+ *  at all never passes, however the tags read. Words that name the
+ *  same thing (mechanic = repair, wheel = bicycle) count as the word. */
+export function photoTitleMatchesStrict(title: string, tags: string[], query: string): boolean {
+  const words = queryWords(query);
+  // A query with no meaningful word at all ("close-up of") names
+  // nothing about the business, so nothing can match it topically —
+  // the old rule's "no words means pass" is how the foot photo shipped.
+  if (!words.length) return false;
+  const titleLower = title.toLowerCase();
+  const titleHits = words.filter((w) => covers(titleLower, w));
+  if (titleHits.length >= 2) return true;
+  if (words.length === 1 && titleHits.length === 1) return true;
+  if (titleHits.length === 1) {
+    const tagHay = tags.join(" ").toLowerCase();
+    const distinctTagHits = words.filter((w) => !titleHits.includes(w) && covers(tagHay, w));
+    return distinctTagHits.length >= 1;
+  }
+  return false;
+}
+
 const httpsUrl = (v: unknown, max = 600): string | null => {
   if (typeof v !== "string" || v.length > max) return null;
   try { const u = new URL(v); return u.protocol === "https:" ? u.toString() : null; } catch { return null; }
@@ -90,6 +164,7 @@ export function cleanImage(raw: unknown): PlanImage | null {
     kind: "photo", source: o.source === "commons" ? "commons" : "openverse", url, thumbUrl, sourceUrl, creator, license,
     alt: text(o.alt, 160), title: text(o.title, 160), creatorUrl: httpsUrl(o.creatorUrl),
     licenseVersion: text(o.licenseVersion, 10) || null, licenseUrl: httpsUrl(o.licenseUrl),
+    tags: Array.isArray(o.tags) ? o.tags.map((t) => String(t)).filter(Boolean).slice(0, 20) : undefined,
   };
 }
 

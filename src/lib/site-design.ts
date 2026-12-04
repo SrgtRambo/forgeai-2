@@ -1,7 +1,7 @@
 import type { WebsiteRequest } from "./website-request";
 
 export const SITE_DESIGN_CHOICES = {
-  primaryAction: ["contact", "book", "view_work", "visit", "learn_more"],
+  primaryAction: ["contact", "book", "view_work", "visit", "learn_more", "shop"],
   hierarchy: ["action_first", "story_first", "portfolio_first", "service_first"],
   layout: ["editorial", "split", "gallery", "grid"],
   typography: ["sans", "serif", "display"],
@@ -50,6 +50,7 @@ const ACTION_BY_GOAL: Record<string, SiteDesignPlan["primaryAction"]> = {
   showcase: "view_work",
   visit: "visit",
   inform: "learn_more",
+  sell: "shop",
 };
 
 const text = (value: unknown, max: number) =>
@@ -109,12 +110,12 @@ export function composeSections<T extends { type: string }>(
 ): T[] {
   const editorialRank: Record<string, number> = {
     hero: 0, cta: action === "contact" || action === "book" ? 1 : 8,
-    about: 2, services: 3, menu: 3, process: 4, portfolio: 5, gallery: 5,
+    about: 2, services: 3, menu: 3, shop: 3, pricing: 3, team: 4, process: 4, portfolio: 5, gallery: 5,
     faq: 6, contact: 7, hours: 7, testimonials: 8,
   };
   const showcaseRank: Record<string, number> = {
-    hero: 0, portfolio: 1, gallery: 1, menu: 2, services: 2, process: 3,
-    about: 4, testimonials: 5, faq: 6, hours: 6,
+    hero: 0, portfolio: 1, gallery: 1, shop: 1, menu: 2, services: 2, pricing: 2, process: 3,
+    about: 4, team: 4, testimonials: 5, faq: 6, hours: 6,
     cta: action === "view_work" ? 2 : 8, contact: 7,
   };
   const rank = composition === "showcase" ? showcaseRank : editorialRank;

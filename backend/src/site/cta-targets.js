@@ -123,6 +123,14 @@ const ACTION_CANDIDATES = {
     { kind: "section", type: "gallery", label: "See our work" },
     { kind: "section", type: "contact", label: "Get in touch" },
   ],
+  // A shop's primary action is the shop itself: the catalog page
+  // (store-grid section) first, then the contact section.
+  shop: [
+    { kind: "section", type: "store-grid", label: "Shop now" },
+    { kind: "section", type: "contact", label: "Get in touch" },
+    { kind: "tel", label: "Call us" },
+    { kind: "mailto", label: "Email us" },
+  ],
   visit: [
     { kind: "section", type: "hours", label: "Visit us" },
     { kind: "section", type: "contact", label: "Get in touch" },
@@ -159,6 +167,11 @@ function resolveCandidate(candidate, contact, findTarget) {
  * points somewhere different. Labels may be overridden (hero copy
  * labels); hrefs are always resolved here, never taken from content.
  * When nothing resolves, the hero renders no buttons at all.
+ *
+ * One primary action per view (2026-12-03): the hero renders ONE
+ * button (the primary). The secondary is returned so the hero can
+ * offer it as a plain text link underneath — never a second button
+ * next to the first.
  */
 export function resolveHeroCtas({ primaryAction, contact, findTarget, labels = {} }) {
   const candidates = ACTION_CANDIDATES[primaryAction] || ACTION_CANDIDATES.contact;
@@ -214,8 +227,10 @@ export function turnstileWidgetHtml(siteKey) {
 // Values a form's data-form-type may carry — the submissions API only
 // accepts contact/booking; "account" is the customer sign-up/sign-in
 // forms, which app.js handles separately and never sends to the
-// submissions endpoint.
-export const FORM_TYPES = ["contact", "booking", "account"];
+// submissions endpoint; "store" is the shop checkout form, which
+// store.js handles on the visitor's own device (no payment is taken)
+// and app.js must never hijack.
+export const FORM_TYPES = ["contact", "booking", "account", "store"];
 
 /** Extract the window.FORGE_SITE config ({ siteKey, submitUrl }) from built HTML, if any. */
 export function extractForgeSite(html) {
@@ -232,10 +247,13 @@ export function extractForgeSite(html) {
 // rendered form success message.
 const DELIVERY_CLAIMS = /has been sent|has been received|booking received|message sent|we('| a)?ll be in touch|we will get back to you/i;
 
-// Button classes app.js / fx.js actually wire. Any other <button> in
+// Button classes app.js / fx.js / store.js actually wire. Any other <button> in
 // built output has no handler and is dead. forge-checkout-btn starts a
 // Stripe Checkout session; forge-signout-btn signs the customer out.
-const WIRED_BUTTON_CLASSES = ["faq-question", "showcase-tab", "fx-carousel-btn", "forge-checkout-btn", "forge-signout-btn", "nav-toggle", "booking-modal-close"];
+// cart-open / cart-close open and close the shop cart drawer;
+// store-add adds a product to the cart; store-qty changes a cart
+// quantity; store-remove removes a cart line.
+const WIRED_BUTTON_CLASSES = ["faq-question", "showcase-tab", "fx-carousel-btn", "forge-checkout-btn", "forge-signout-btn", "nav-toggle", "booking-modal-close", "cart-open", "cart-close", "store-add", "store-qty", "store-remove"];
 
 /**
  * Dead-link audit for built output: every link must go somewhere real,

@@ -84,7 +84,11 @@ describe("effects-kit assets", () => {
     expect(js).toContain("interlude-pin");
     expect(js).toContain('.interlude.fullbleed[data-pin="interlude"]');
     expect(js).toContain("pin: true");
-    expect(js).toContain("yPercent: 100");
+    // The media starts part-risen (yPercent 35, 2026-12-03): at 100
+    // the interlude read as an empty dark slab on a phone until the
+    // scrub caught up — the photo must already be visible when the
+    // pin starts.
+    expect(js).toContain("yPercent: 35");
     expect(js).toContain("autoAlpha: 0, y: 40");
     expect(js).toMatch(/tl\.to\(overlay, \{ autoAlpha: 1, y: 0, ease: 'power2\.out', duration: 0\.4 \}, 0\.6\)/);
     expect(FX_KIT_ASSETS.js).toContain("interlude-pin");

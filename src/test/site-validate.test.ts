@@ -10,8 +10,8 @@ const raw = cleanPlan({ businessName: "Linen & Light", tagline: "Quiet wedding p
   { key: "home", label: "Home", sections: [
     { type: "hero", title: "Your day, as it felt", body: "Award-winning photographer with 10 years of experience. We notice the small moments.", items: [], cta: "See the work" },
     { type: "testimonials", title: "Kind words", body: "", items: [{ title: "Ana", text: "Amazing!", price: null }], cta: null }] },
-  { key: "portfolio", label: "Portfolio", sections: [{ type: "portfolio", title: "Recent weddings", body: "No posed shots here. Natural light and real moments.", items: [{ title: "Garden ceremony", text: "Late summer light.", price: null }], cta: null }] },
-  { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Tell us about your day", body: "Write to hello@linen.example and we reply soon. Visit www.linen.example.", items: [], cta: null }] }] })!;
+  { key: "portfolio", label: "Portfolio", sections: [{ type: "portfolio", title: "Recent weddings", body: "No posed shots here. Natural light and real moments.", items: [{ title: "Garden ceremony", text: "Late summer light.", price: null }], cta: null }, { type: "gallery", title: "More from the day", body: "Small moments from recent ceremonies.", items: [{ title: "First look", text: "Quiet, before the ceremony.", price: null }], cta: null }] },
+  { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Tell us about your day", body: "Write to hello@linen.example and we reply soon. Visit www.linen.example.", items: [], cta: null }, { type: "faq", title: "Before you write", body: "", items: [{ title: "How far ahead should we book?", text: "Six months is plenty for a small ceremony.", price: null }], cta: null }] }] })!;
 
 describe("deterministic checks on a real draft", () => {
   const out = checkPlan({ ...raw, style: "muted" }, req);

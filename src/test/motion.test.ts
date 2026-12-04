@@ -33,6 +33,7 @@ describe("pickMotionEffects", () => {
       "parallax",
       "mask-reveal",
       "overshoot",
+      "hero-zoom",
     ]);
   });
 

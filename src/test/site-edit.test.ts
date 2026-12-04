@@ -93,7 +93,7 @@ describe("applyPlanEdit on the real Northside plan", () => {
     const before = northsidePlan();
     const faq: PlanSection = { type: "faq", title: "Questions", body: "Common questions.", items: [{ title: "Do you take walk-ins?", text: "Yes, every morning.", price: null, imageQuery: null }], cta: null, imageQuery: null };
     const inserted = applyPlanEdit(before, { op: "add-section", pageKey: "about", sectionIndex: 1, section: faq });
-    expect(inserted!.pages[1]!.sections).toHaveLength(3);
+    expect(inserted!.pages[1]!.sections).toHaveLength(4);
     expect(inserted!.pages[1]!.sections[1]!.type).toBe("faq");
     expect(inserted!.pages[1]!.sections[0]).toEqual(before.pages[1]!.sections[0]);
     expect(inserted!.pages[1]!.sections[2]).toEqual(before.pages[1]!.sections[1]);
@@ -101,8 +101,8 @@ describe("applyPlanEdit on the real Northside plan", () => {
     expect(summarizeChanges(before, inserted!)).toEqual(["Added a faq section to About"]);
 
     const appended = applyPlanEdit(before, { op: "add-section", pageKey: "contact", sectionIndex: null, section: faq });
-    expect(appended!.pages[3]!.sections).toHaveLength(3);
-    expect(appended!.pages[3]!.sections[2]!.type).toBe("faq");
+    expect(appended!.pages[3]!.sections).toHaveLength(4);
+    expect(appended!.pages[3]!.sections[3]!.type).toBe("faq");
   });
 
   it("removes one section and nothing else", () => {

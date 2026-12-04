@@ -63,7 +63,7 @@ const taxi: EvalBrief = {
     heroCta: "Book a ride",
     heroQuery: "taxi cab on a town street",
     aboutTitle: "A small local cab firm",
-    aboutBody: "Peak Ride started with one car and a phone number. Today a small team of local drivers covers Lyons and the airport road, every day of the week.",
+    aboutBody: "Peak Ride started with one car and a phone number. Today a small team of local drivers covers Lyons and the airport road, every day of the week. Cars are cleaned between rides, and drivers know the mountain roads — including the airport road in winter, when the drive needs someone who has done it before.",
     servicesTitle: "Rides we run",
     servicesBody: "Every ride is booked by phone or through the form, with a confirmed pickup time.",
     services: [
@@ -72,7 +72,7 @@ const taxi: EvalBrief = {
       { title: "Hourly hire", text: "A car and driver by the hour for errands and appointments." },
     ],
     servicesPageTitle: "Rides and hire",
-    servicesPageBody: "Book any of these by phone or through the form.",
+    servicesPageBody: "Book any of these by phone or through the form, with a confirmed pickup time. Airport runs leave room for bags and skis, and the school run is booked by the week.",
     servicesPageItems: [
       { title: "Airport runs", text: "Door to door to Denver airport, with room for bags and skis." },
       { title: "School run", text: "Morning and afternoon rides for school children, booked by the week." },
@@ -99,12 +99,13 @@ const taxi: EvalBrief = {
     faq: [
       { title: "Do I need to book ahead?", text: "Booking ahead holds a car for you, but you can also call for the next free car." },
       { title: "Do you take card payments?", text: "Yes, cards and cash are both welcome in the car." },
+      { title: "Can I book for tomorrow morning?", text: "Yes — book the night before and the car is always there, even for an early flight." },
     ],
     ctaTitle: "Need a ride?",
     ctaBody: "Book a car and we will be there.",
     ctaLabel: "Book a ride",
     contactTitle: "Book a ride or ask a question",
-    contactBody: "Email rides@peakride.example or call (303) 555-0182 — or send a message below.",
+    contactBody: "Email rides@peakride.example or call (303) 555-0182 — or send a message below. Tell us where you need to go and when, and we will confirm a pickup time. Book the night before for an early airport run — the car is always there, even in the snow — or call for the next free car. Cards and cash are both welcome in the car.",
   } as GoldenContent),
 };
 
@@ -131,7 +132,7 @@ const bakery: EvalBrief = {
     heroCta: "See today's bake",
     heroQuery: "bakery counter with fresh bread",
     aboutTitle: "A neighbourhood bakery",
-    aboutBody: "Crumb & Craft bakes in small batches, with flour from Colorado mills and a starter kept going for six years.",
+    aboutBody: "Crumb & Craft bakes in small batches, with flour from Colorado mills and a starter kept going for six years. The oven opens at seven, Tuesday to Sunday, and everything is baked that morning — sourdough, pastries and celebration cakes — so when the day's batch is gone it is gone until tomorrow. The sourdough is the real thing, crusty outside and soft inside, as Ruth B. says.",
     servicesTitle: "From the oven",
     servicesBody: "Baked each morning, while the day's batch lasts.",
     services: [
@@ -140,7 +141,7 @@ const bakery: EvalBrief = {
       { title: "Celebration cakes", text: "Made to order for birthdays and weddings, with a tasting first." },
     ],
     servicesPageTitle: "Bread and classes",
-    servicesPageBody: "Beyond the daily bake.",
+    servicesPageBody: "Beyond the daily bake: a weekly loaf ready to collect on the day you choose, and small Saturday classes on sourdough and pastry — book ahead, as classes are small.",
     servicesPageItems: [
       { title: "Bread subscriptions", text: "A weekly loaf, ready to collect on the day you choose." },
       { title: "Baking classes", text: "Small Saturday classes on sourdough and pastry." },
@@ -170,12 +171,13 @@ const bakery: EvalBrief = {
     faq: [
       { title: "Do you sell out?", text: "Yes, some days the popular loaves go early — ordering ahead holds one for you." },
       { title: "Can I order a cake?", text: "Yes, with a week's notice and a tasting first." },
+      { title: "When does the oven open?", text: "At seven, Tuesday to Sunday. We are closed on Mondays." },
     ],
     ctaTitle: "Come by for warm bread",
     ctaBody: "The oven opens at seven, Tuesday to Sunday.",
     ctaLabel: "See today's bake",
     contactTitle: "Ask about an order",
-    contactBody: "Email hello@crumbcraft.example or call (303) 555-0147 — or send a message below.",
+    contactBody: "Email hello@crumbcraft.example or call (303) 555-0147 — or send a message below. Order ahead to hold a loaf or a tray of cinnamon buns, or ask about a celebration cake with a week's notice and a tasting first. The oven opens at seven, Tuesday to Sunday, and we are closed on Mondays. Tom H. plans his Saturday around the cinnamon buns — order ahead and yours will be waiting.",
   } as GoldenContent),
 };
 
@@ -201,7 +203,7 @@ const plumber: EvalBrief = {
     heroCta: "Request a visit",
     heroQuery: "plumber fixing sink",
     aboutTitle: "Local plumbers, not a call centre",
-    aboutBody: "Clearflow is two plumbers and an apprentice, working from Lyons and answering their own phone.",
+    aboutBody: "Clearflow is two plumbers and an apprentice, working from Lyons and answering their own phone. Leaks, boilers and bathroom refits for homes across Lyons — every job starts with a look and a clear quote before any work starts, and emergency call-outs run any time. Greg P. had a leak found in an hour and fixed the same day; Helen S. had the quote confirmed before the work started.",
     servicesTitle: "What we fix",
     servicesBody: "Every job starts with a look and a clear quote, before any work starts.",
     services: [
@@ -210,7 +212,7 @@ const plumber: EvalBrief = {
       { title: "Bathroom refits", text: "New suites, showers and tiling, fitted around your week." },
     ],
     servicesPageTitle: "Smaller jobs",
-    servicesPageBody: "Fixed in one visit, in most cases.",
+    servicesPageBody: "Fixed in one visit, in most cases: blocked drains cleared with the cause explained, and drips, running toilets and worn washers sorted while we are there.",
     servicesPageItems: [
       { title: "Drain clearing", text: "Blocked drains cleared, with the cause explained." },
       { title: "Tap and toilet fixes", text: "Drips, running toilets and worn washers, sorted in one visit." },
@@ -240,12 +242,13 @@ const plumber: EvalBrief = {
     faq: [
       { title: "Do you charge for a visit?", text: "A first look is free when the work goes ahead with us." },
       { title: "How fast can you come?", text: "Same-day visits for leaks, and emergency call-outs any time." },
+      { title: "Do you work weekends?", text: "Weekdays 8:00–17:00, and emergency call-outs any time." },
     ],
     ctaTitle: "Got a leak?",
     ctaBody: "Call or send a message and we will book a visit.",
     ctaLabel: "Request a visit",
     contactTitle: "Tell us what needs fixing",
-    contactBody: "Email help@clearflow.example or call (303) 555-0163 — or send a message below.",
+    contactBody: "Email help@clearflow.example or call (303) 555-0163 — or send a message below. Tell us what is wrong and where, and a plumber will visit, explain the fix, and confirm the quote before any work starts. Leaks get a same-day visit, and emergency call-outs run any time — open Monday to Friday, 8:00 to 17:00. Omar F. says his boiler has run fine since the service — polite, tidy, and tested before we leave.",
   } as GoldenContent),
 };
 
@@ -271,7 +274,7 @@ const tutor: EvalBrief = {
     heroCta: "Book a first session",
     heroQuery: "tutor and student studying together",
     aboutTitle: "Tutors who teach, not lecture",
-    aboutBody: "Bright Path is a small team of tutors who plan each session around one student, not a worksheet pile.",
+    aboutBody: "Bright Path is a small team of tutors who plan each session around one student, not a worksheet pile. Sessions are one-to-one — maths, science and exam prep, in Lyons and online — planned around the student, the subject and the exam date. Karen L.'s daughter went from dreading maths to asking for extra practice, and Priya and Sam say the exam plan kept them calm all term.",
     servicesTitle: "Subjects we teach",
     servicesBody: "Every session is one-to-one, planned around the student.",
     services: [
@@ -280,10 +283,10 @@ const tutor: EvalBrief = {
       { title: "Exam prep", text: "A study plan for the term, with practice papers and review." },
     ],
     servicesPageTitle: "More subjects",
-    servicesPageBody: "Ask about anything not listed here.",
+    servicesPageBody: "Ask about anything not listed here: reading support for younger readers, and college essays — planning and drafts for application essays, at the student's pace.",
     servicesPageItems: [
-      { title: "Reading support", text: "Phonics and comprehension for younger readers." },
-      { title: "College essays", text: "Planning and drafts for application essays." },
+      { title: "Reading support", text: "Phonics and comprehension for younger readers, at the child's pace." },
+      { title: "College essays", text: "Planning and drafts for application essays, with review at each step." },
     ],
     processTitle: "How tutoring starts",
     process: [
@@ -308,14 +311,15 @@ const tutor: EvalBrief = {
       { name: "Priya and Sam", text: "The exam plan kept us calm all term." },
     ],
     faq: [
-      { title: "Where do sessions happen?", text: "At your home, online, or in our Lyons study room." },
-      { title: "How long is a session?", text: "One hour, with a short break for younger students." },
+      { title: "Where do sessions happen?", text: "At your home, online, or in our Lyons study room — whichever suits the student best." },
+      { title: "How long is a session?", text: "One hour, with a short break for younger students, and a short note home after each session." },
+      { title: "Can sessions move online?", text: "Yes — at your home, online, or in our Lyons study room." },
     ],
     ctaTitle: "Ready to start?",
     ctaBody: "Book a first session and meet your tutor.",
     ctaLabel: "Book a first session",
     contactTitle: "Tell us what your child needs",
-    contactBody: "Email learn@brightpath.example or call (303) 555-0119 — or send a message below.",
+    contactBody: "Email learn@brightpath.example or call (303) 555-0119 — or send a message below. Tell us the subject, the level and the exam date, and we will set up a first session to see how tutor and student work together. Sessions run Monday to Thursday, 3:30 to 7:30, and Saturday mornings, 9:00 to 1:00 — at your home, online, or in our Lyons study room.",
   } as GoldenContent),
 };
 
@@ -345,7 +349,7 @@ const restaurant: EvalBrief = {
     heroCta: "Book a table",
     heroQuery: "restaurant table with candles",
     aboutTitle: "A small room, a hot oven",
-    aboutBody: "The Copper Table seats forty, cooks over wood, and changes the menu with the season.",
+    aboutBody: "The Copper Table seats forty, cooks over wood, and changes the menu with the season. A small neighbourhood restaurant in Lyons — roast chicken from the wood oven, mushroom pasta, chocolate tart — in a quiet room with kind staff. Dana R. says the roast chicken alone is worth the drive; Ana and Ben come every Friday, and the tart never misses.",
     servicesTitle: "Beyond dinner",
     servicesBody: "The room and the kitchen, for more than a table for two.",
     services: [
@@ -353,7 +357,7 @@ const restaurant: EvalBrief = {
       { title: "Takeaway", text: "The main dishes, boxed to take home." },
     ],
     servicesPageTitle: "Private dining and takeaway",
-    servicesPageBody: "Ask when you book.",
+    servicesPageBody: "Ask when you book: a back room for up to fourteen with a set menu, and the main dishes boxed to take home — roast chicken, mushroom pasta and chocolate tart.",
     servicesPageItems: [
       { title: "Private dining", text: "A back room for up to fourteen, with a set menu." },
       { title: "Takeaway", text: "The main dishes, boxed to take home." },
@@ -381,17 +385,18 @@ const restaurant: EvalBrief = {
       { name: "Ana and Ben", text: "We come every Friday and the tart never misses." },
     ],
     faq: [
-      { title: "Do I need to book?", text: "Booking holds a table; walk-ins are welcome when there is room." },
+      { title: "Do I need to book?", text: "Booking holds a table; walk-ins are welcome when there is room, and the room seats forty." },
       { title: "Do you cater for allergies?", text: "Tell us when you book and the kitchen will plan around it." },
+      { title: "What is the house dish?", text: "The roast chicken, from the wood oven — worth the drive, as Dana R. says." },
     ],
     ctaTitle: "Hungry tonight?",
     ctaBody: "Book a table for this evening.",
     ctaLabel: "Book a table",
     contactTitle: "Book a table or ask a question",
-    contactBody: "Email tables@coppertable.example or call (303) 555-0175 — or send a message below.",
+    contactBody: "Email tables@coppertable.example or call (303) 555-0175 — or send a message below. Tell us the day, time and party size, and whether the kitchen should plan around an allergy — the menu changes with the season, so ask what is new. Open Wednesday to Sunday, 17:00 to 22:00.",
     menu: {
       title: "Dinner menu",
-      body: "Cooked to order, from the wood oven.",
+      body: "Cooked to order, from the wood oven, and changed with the season. Roast chicken $19, mushroom pasta $16, chocolate tart $9 — the house dishes, every evening.",
       items: [
         { title: "Roast chicken", text: "Half chicken, roast potatoes and green beans.", price: "$19" },
         { title: "Mushroom pasta", text: "Fresh pasta, wild mushrooms and parmesan.", price: "$16" },

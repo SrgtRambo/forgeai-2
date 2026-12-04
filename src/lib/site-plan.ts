@@ -1,12 +1,13 @@
 // The fixed shape of a generated site plan. The model's answer is parsed as data and cut down to this shape;
 // nothing it writes is ever run or rendered as markup.
 import { cleanImage, type PlanImage } from "./site-images";
+import { cleanStore, type StorePlan } from "./store";
 import { cleanRequest, type WebsiteRequest } from "./website-request";
 import {
   cleanSiteDesign, defaultComposition, type SiteComposition, type SiteDesignPlan,
 } from "./site-design";
 
-export const SECTION_TYPES = ["hero", "about", "services", "menu", "portfolio", "process", "hours", "gallery", "testimonials", "faq", "contact", "cta"] as const;
+export const SECTION_TYPES = ["hero", "about", "services", "menu", "portfolio", "process", "hours", "gallery", "testimonials", "faq", "contact", "cta", "shop", "pricing", "team"] as const;
 export const ACCENTS = ["amber", "blue", "green", "rose", "violet", "slate", "sage", "sand", "teal"] as const;
 export const STYLES = ["clean", "warm", "bold", "elegant", "muted"] as const;
 export type SectionType = (typeof SECTION_TYPES)[number];
@@ -15,6 +16,15 @@ export type SiteStyle = (typeof STYLES)[number];
 export interface PlanItem { title: string; text: string; price: string | null; /** Plain description of the photo this item needs; never a URL. */ imageQuery: string | null; /** Real photo with credit, or site-specific art; set only by the server. */ image?: PlanImage | null }
 export interface PlanSection { type: SectionType; title: string; body: string; items: PlanItem[]; cta: string | null; /** Plain description of the photo this section needs; never a URL. */ imageQuery: string | null; image?: PlanImage | null }
 export interface PlanPage { key: string; label: string; sections: PlanSection[] }
+/** The seeded visual direction this draft was generated with: stored on
+ *  the plan so the converter, the preview and any rebuild agree on the
+ *  look, and so two drafts from the same brief can be told apart. */
+export interface PlanVariation {
+  seed: number;
+  directionId: string;
+  preset: string;
+  hero: string;
+}
 export interface SitePlan {
   businessName: string;
   tagline: string;
@@ -25,6 +35,10 @@ export interface SitePlan {
   design: SiteDesignPlan;
   /** The selected locally composed candidate. */
   composition: SiteComposition;
+  /** Seeded visual direction (variety): absent on drafts saved before it existed. */
+  variation?: PlanVariation | null;
+  /** Online store (catalog, collections, products) when the site sells. */
+  store?: StorePlan | null;
   /** Carried with the saved/exported data so fictional demo content stays labeled. */
   demoMode: boolean;
   contactForm: boolean;
@@ -102,6 +116,15 @@ export function cleanPlan(raw: unknown): SitePlan | null {
     style, accent, layout: "multi", density, demoMode: false,
   });
   const hasPortfolio = pages.some((p) => p.sections.some((s) => s.type === "portfolio" || s.type === "gallery"));
+  const variationRaw = r.variation && typeof r.variation === "object" ? (r.variation as Record<string, unknown>) : null;
+  const variation: PlanVariation | null = variationRaw
+    ? {
+        seed: typeof variationRaw.seed === "number" && Number.isFinite(variationRaw.seed) ? Math.trunc(variationRaw.seed) : 0,
+        directionId: str(variationRaw.directionId, 40),
+        preset: str(variationRaw.preset, 40),
+        hero: str(variationRaw.hero, 40),
+      }
+    : null;
   return {
     businessName,
     tagline,
@@ -112,6 +135,8 @@ export function cleanPlan(raw: unknown): SitePlan | null {
     composition: r.composition === "showcase" || r.composition === "editorial"
       ? r.composition
       : defaultComposition(design, hasPortfolio),
+    variation,
+    store: cleanStore(r.store),
     demoMode: r.demoMode === true || request?.demoMode === true,
     contactForm: r.contactForm === true,
     seo: { title: str(seoRaw.title, 70) || `${businessName}${tagline ? ` — ${tagline}` : ""}`.slice(0, 70), description: str(seoRaw.description, 170) || tagline },

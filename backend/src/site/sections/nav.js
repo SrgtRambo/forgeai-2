@@ -34,6 +34,15 @@ function navToggle() {
   return `<button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu"><span aria-hidden="true"></span><span aria-hidden="true"></span><span aria-hidden="true"></span></button>`;
 }
 
+/** The cart button, on shop sites only: opens the cart drawer
+ *  (store.js wires [data-cart-open]). The count badge is filled by
+ *  store.js from localStorage; without JS it reads 0 and still opens
+ *  nothing — the drawer itself is rendered by buildPage. */
+function cartButton(ctx) {
+  if (!ctx.store) return "";
+  return `<button type="button" class="cart-open" data-cart-open aria-label="Open shopping cart">Cart (<span data-cart-count>0</span>)</button>`;
+}
+
 function navLinks(ctx) {
   const { content, palette } = ctx;
   const links = (Array.isArray(content.links) ? content.links : [])
@@ -67,6 +76,7 @@ export const variants = {
           <div class="nav-inner">
             <div class="nav-brand">${brand}</div>
             ${navToggle()}
+            ${cartButton(ctx)}
             ${navLinks(ctx)}
           </div>
         </section>
@@ -82,6 +92,8 @@ export const variants = {
       .nav-links a:focus-visible { outline:2px solid var(--brand); outline-offset:2px; border-radius:var(--radius); }
       .nav-cta { background:var(--brand); color:#ffffff; padding:0.5rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); text-decoration:none; font-family:var(--font-body); font-weight:600; font-size:clamp(0.85rem,1vw + 0.25rem,1rem); white-space:nowrap; }
       .nav-cta:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+      .cart-open { background:transparent; color:var(--ink); border:1px solid var(--muted); padding:0.5rem calc(var(--space-unit) * 1); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.85rem,1vw + 0.25rem,1rem); cursor:pointer; white-space:nowrap; }
+      .cart-open:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
       @media (max-width: 768px) {
         .nav-section { padding:calc(var(--space-unit) * 1) 0; }
         .nav-menu { display:none; position:absolute; top:100%; left:0; right:0; flex-direction:column; align-items:stretch; gap:0; background:var(--surface); border-bottom:1px solid var(--muted); padding:calc(var(--space-unit) * 0.5) var(--space-unit) var(--space-unit); z-index:60; }
@@ -102,6 +114,7 @@ export const variants = {
           <div class="nav-inner centered-inner">
             <div class="nav-brand">${brand}</div>
             ${navToggle()}
+            ${cartButton(ctx)}
           </div>
           ${navLinks(ctx)}
         </section>
@@ -118,6 +131,8 @@ export const variants = {
       .nav-links a:focus-visible { outline:2px solid var(--brand); outline-offset:2px; border-radius:var(--radius); }
       .nav-cta { background:var(--brand); color:#ffffff; padding:0.5rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); text-decoration:none; font-family:var(--font-body); font-weight:600; font-size:clamp(0.85rem,1vw + 0.25rem,1rem); white-space:nowrap; }
       .nav-cta:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+      .cart-open { background:transparent; color:var(--ink); border:1px solid var(--muted); padding:0.5rem calc(var(--space-unit) * 1); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.85rem,1vw + 0.25rem,1rem); cursor:pointer; white-space:nowrap; }
+      .cart-open:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
       @media (max-width: 768px) {
         .nav-menu { display:none; flex-direction:column; align-items:stretch; gap:0; padding:0 var(--space-unit); }
         .nav-section.nav-open .nav-menu { display:flex; }

@@ -196,7 +196,7 @@ export function northsidePlan(): SitePlan {
           {
             type: "about",
             title: "Nine years on the same corner",
-            body: "Northside started as two mechanics and a borrowed stand. Today the shop fixes commuters, cargo bikes and e-bikes for riders across the north side.",
+            body: "Northside started as two mechanics and a borrowed stand on the corner of 5th and Main. Today the shop fixes commuters, cargo bikes and e-bikes for riders across the north side — same-day repairs, a free look before any work begins, and no work without your say-so.",
             items: [],
             cta: null,
             imageQuery: null,
@@ -204,11 +204,11 @@ export function northsidePlan(): SitePlan {
           {
             type: "portfolio",
             title: "Recent builds",
-            body: "Bikes we have rebuilt or set up this season.",
+            body: "Bikes we have rebuilt or set up this season — commuters, cargo haulers and e-bikes, each one tested on the road before it goes home.",
             items: [
               {
                 title: "Winter commuter",
-                text: "Mudguards, lights and studded tyres.",
+                text: "Mudguards, lights and studded tyres, set up for dark wet mornings.",
                 price: null,
                 imageQuery: "winter commuter bicycle with mudguards",
                 image: photo(
@@ -217,6 +217,21 @@ export function northsidePlan(): SitePlan {
                   "Bike Lens",
                 ),
               },
+            ],
+            cta: null,
+            imageQuery: null,
+          },
+          {
+            // Inner pages carry three sections and 120+ words
+            // (2026-12-03): a thinner inner page fails the
+            // pages-filled / pages-deep gates.
+            type: "faq",
+            title: "Questions riders ask",
+            body: "",
+            items: [
+              { title: "Do I need to book?", text: "No — walk in any time we are open and we will take a free look at your bike.", price: null, imageQuery: null },
+              { title: "How long does a repair take?", text: "Most repairs are done the same day, often while you wait with a coffee next door.", price: null, imageQuery: null },
+              { title: "Do you work on e-bikes?", text: "Yes — commuters, cargo bikes and e-bikes, including motor and battery checks.", price: null, imageQuery: null },
             ],
             cta: null,
             imageQuery: null,
@@ -230,10 +245,11 @@ export function northsidePlan(): SitePlan {
           {
             type: "services",
             title: "Everything we fix",
-            body: "If it has two wheels, we can look at it.",
+            body: "If it has two wheels, we can look at it. Every repair starts with a free look at the bike, so you know the cost before any work begins — no surprises at pickup, and no work without your say-so.",
             items: [
-              { title: "Brake service", text: "Pads, cables and hydraulic bleeds.", price: null, imageQuery: null },
-              { title: "Wheel builds", text: "Trueing, spokes and full custom builds.", price: null, imageQuery: null },
+              { title: "Brake service", text: "Pads, cables and hydraulic bleeds, adjusted to your hands.", price: null, imageQuery: null },
+              { title: "Wheel builds", text: "Trueing, spokes and full custom builds, tensioned by hand.", price: null, imageQuery: null },
+              { title: "E-bike checks", text: "Motor, battery and wiring checks for commuter e-bikes.", price: null, imageQuery: null },
             ],
             cta: null,
             imageQuery: null,
@@ -252,6 +268,19 @@ export function northsidePlan(): SitePlan {
             cta: null,
             imageQuery: null,
           },
+          {
+            // Third section (2026-12-03): every inner page needs three.
+            type: "process",
+            title: "How a repair works",
+            body: "Three steps between you and the ride home.",
+            items: [
+              { title: "Drop it off", text: "Bring the bike in and tell us what is wrong — no booking needed.", price: null, imageQuery: null },
+              { title: "We fix it", text: "Same-day repairs while you wait, with a call first if anything costs more than quoted.", price: null, imageQuery: null },
+              { title: "Ride home", text: "Pick it up tested and ready, with the old parts in a bag if you want them.", price: null, imageQuery: null },
+            ],
+            cta: null,
+            imageQuery: null,
+          },
         ],
       },
       {
@@ -261,7 +290,7 @@ export function northsidePlan(): SitePlan {
           {
             type: "contact",
             title: "Tell us what your bike needs",
-            body: "Email hello@northsidebikes.example or call (555) 014-7780 — or send a message below.",
+            body: "Email hello@northsidebikes.example or call (555) 014-7780 — or send a message below. Tell us what the bike is doing wrong and when you need it back, and we will get back to you the same day.",
             items: [],
             cta: null,
             imageQuery: null,
@@ -274,6 +303,19 @@ export function northsidePlan(): SitePlan {
             items: [
               { title: "Mon–Fri", text: "7:30–18:00", price: null, imageQuery: null },
               { title: "Saturday", text: "9:00–16:00", price: null, imageQuery: null },
+            ],
+            cta: null,
+            imageQuery: null,
+          },
+          {
+            // Third section (2026-12-03): every inner page needs three.
+            type: "faq",
+            title: "Before you come in",
+            body: "",
+            items: [
+              { title: "Can I request a repair appointment online?", text: "Yes — send a message below with your bike and the day you need it, and we will confirm a time.", price: null, imageQuery: null },
+              { title: "What if my bike will not ride?", text: "Tell us in the message and we will talk through what to do next — do not ride a bike with failed brakes.", price: null, imageQuery: null },
+              { title: "Do you take walk-ins?", text: "Yes — walk in any time we are open and we will take a free look.", price: null, imageQuery: null },
             ],
             cta: null,
             imageQuery: null,

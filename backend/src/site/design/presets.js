@@ -69,6 +69,45 @@ export const DESIGN_PRESETS = {
     imageStyle: "natural",
     texture: "dotgrid",
   },
+  // Editorial (variety direction, 2026-12-03): warm paper ground, one
+  // deep-teal signal colour (brand and accent are the same hue, two
+  // depths), serif display, generous air. For stories, studios and
+  // makers who sell the craft, not the discount.
+  "paper-editorial": {
+    palette: { bg: "#f7f3ea", surface: "#fffdf7", ink: "#1c1a17", muted: "#6f6a5e", brand: "#0f766e", accent: "#115e59" },
+    fonts: { display: "editorial-serif", body: "Source Sans 3" },
+    radius: "soft",
+    density: "airy",
+    motion: "subtle",
+    imageStyle: "warm",
+    texture: "paper",
+  },
+  // Market pop (variety direction, 2026-12-03): warm cream ground, one
+  // amber signal colour (brand and accent are the same hue, two
+  // depths), grotesk display, tight and loud. For shops and stalls
+  // that want the shelf to shout.
+  "market-pop": {
+    palette: { bg: "#fdf8ef", surface: "#ffffff", ink: "#1f1a15", muted: "#6e6257", brand: "#b45309", accent: "#92400e" },
+    fonts: { display: "modern-grotesk", body: "Inter" },
+    radius: "round",
+    density: "regular",
+    motion: "subtle",
+    imageStyle: "warm",
+    texture: "none",
+  },
+  // Sage calm (variety direction, 2026-12-03): pale sage ground, one
+  // sage signal colour (brand and accent are the same hue, two
+  // depths), warm serif display. For care, wellness and home — quiet,
+  // unhurried, one clear action.
+  "sage-calm": {
+    palette: { bg: "#f2f4ee", surface: "#ffffff", ink: "#20261f", muted: "#5f6a5c", brand: "#4d7c6f", accent: "#3a5f54" },
+    fonts: { display: "warm-serif", body: "Source Sans 3" },
+    radius: "soft",
+    density: "airy",
+    motion: "subtle",
+    imageStyle: "natural",
+    texture: "paper",
+  },
 };
 
 export const PRESET_IDS = Object.keys(DESIGN_PRESETS);

@@ -21,12 +21,17 @@ function imageCredit(ctx, id) {
 // Hero CTAs, resolved in buildPage from the primary action and the
 // sections that actually exist. Renders nothing when no destination
 // resolves — a hero with a dead button is worse than one without.
+// One primary action per view: the hero renders ONE button (the
+// primary). The secondary, when it resolves, is a plain text link
+// under the button — never a second button stacked beside it.
 function ctaRow(ctx, center = false) {
   const ctas = ctx.ctas;
   if (!ctas || (!ctas.primary && !ctas.secondary)) return "";
   const link = (cta, cls) =>
     `<a href="${esc(cta.href)}" class="btn ${cls}"${cta.focusForm ? ` data-focus-form data-open-booking` : ""}>${esc(cta.label)}</a>`;
-  return `<div class="hero-ctas${center ? " hero-ctas-center" : ""}">${ctas.primary ? link(ctas.primary, "hero-cta-primary") : ""}${ctas.secondary ? link(ctas.secondary, "btn-secondary hero-cta-secondary") : ""}</div>`;
+  const textLink = (cta) =>
+    `<a href="${esc(cta.href)}" class="hero-cta-link"${cta.focusForm ? ` data-focus-form data-open-booking` : ""}>${esc(cta.label)}</a>`;
+  return `<div class="hero-ctas${center ? " hero-ctas-center" : ""}">${ctas.primary ? link(ctas.primary, "hero-cta-primary") : ""}${ctas.secondary ? textLink(ctas.secondary) : ""}</div>`;
 }
 
 export const type = "hero";
@@ -45,7 +50,7 @@ export const variants = {
           <h1 id="hero-heading">${heading}</h1>
           ${body ? `<p class="hero-body">${body}</p>` : ""}
           ${ctaRow(ctx, true)}
-          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async"></div>${imageCredit(ctx, imageId)}` : ""}
         </section>
       `;
     },
@@ -72,7 +77,7 @@ export const variants = {
           <h1 id="hero-heading">${heading}</h1>
           ${body ? `<p class="hero-body">${body}</p>` : ""}
           ${ctaRow(ctx)}
-          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async"></div>${imageCredit(ctx, imageId)}` : ""}
         </section>
       `;
     },
@@ -175,7 +180,7 @@ export const variants = {
           ${body ? `<p class="hero-body">${body}</p>` : ""}
           ${stat ? `<div class="hero-stat"><strong>${stat}</strong><span>${statLabel}</span></div>` : ""}
           ${ctaRow(ctx)}
-          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+          ${hasImage ? `<div class="hero-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async"></div>${imageCredit(ctx, imageId)}` : ""}
         </section>
       `;
     },
@@ -278,7 +283,7 @@ export const variants = {
             <h1 id="hero-heading">${heading}</h1>
             ${body ? `<p class="display-body">${body}</p>` : ""}
             ${ctaRow(ctx)}
-            ${hasImage ? `<div class="display-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+            ${hasImage ? `<div class="display-image"><img src="${esc(url)}" alt="${alt}"${ctx.motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async"></div>${imageCredit(ctx, imageId)}` : ""}
           </div>
         </section>
       `;
@@ -319,7 +324,7 @@ export const variants = {
             <h1 id="hero-heading">${heading}</h1>
             ${body ? `<p class="shader-body">${body}</p>` : ""}
             ${ctaRow(ctx, true)}
-            ${hasImage ? `<div class="shader-image"><img src="${esc(url)}" alt="${alt}"${motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async">${imageCredit(ctx, imageId)}</div>` : ""}
+            ${hasImage ? `<div class="shader-image"><img src="${esc(url)}" alt="${alt}"${motion === "subtle" ? " data-parallax" : ""} loading="lazy" decoding="async"></div>${imageCredit(ctx, imageId)}` : ""}
           </div>
         </section>
       `;

@@ -7,7 +7,7 @@ import { isValidSection, sectionVariants } from "./catalog.js";
 
 export const SPEC_VERSION = 1;
 
-const PRIMARY_ACTIONS = new Set(["book", "buy", "apply", "contact", "enquire", "subscribe"]);
+const PRIMARY_ACTIONS = new Set(["book", "buy", "apply", "contact", "enquire", "subscribe", "shop"]);
 const RADIUS_VALUES = new Set(["sharp", "soft", "round"]);
 const DENSITY_VALUES = new Set(["compact", "regular", "airy"]);
 const MOTION_VALUES = new Set(["none", "subtle"]);
@@ -410,12 +410,52 @@ export function validateSpec(spec) {
     };
     collectRefs(spec.pages);
     collectRefs(spec.team);
+    collectRefs(spec.store);
     for (const id of referencedIds) {
       if (!imageIds.has(id))
         errors.push(`image id "${id}" is referenced but does not exist in images.`);
     }
     for (const id of imageIds) {
       if (!referencedIds.has(id)) errors.push(`image id "${id}" is declared but never used.`);
+    }
+  }
+
+  // --- store ---
+  // A store is optional; when present it must be sellable — products
+  // with integer-cent prices in real collections, a featured product,
+  // and the honest shipping/returns notes. The shop pages themselves
+  // are validated as ordinary pages above (hero first, footer last).
+  if (spec.store !== undefined && spec.store !== null) {
+    const store = spec.store;
+    if (!isPlainObject(store)) {
+      errors.push("store must be an object.");
+    } else {
+      if (!Array.isArray(store.collections) || store.collections.length < 2) {
+        errors.push("store.collections must be an array with at least 2 collections.");
+      }
+      if (!Array.isArray(store.products) || store.products.length < 4) {
+        errors.push("store.products must be an array with at least 4 products.");
+      } else {
+        const collectionIds = new Set((store.collections || []).map((c) => c && c.id));
+        store.products.forEach((p, i) => {
+          const pp = `store.products[${i}]`;
+          if (!isPlainObject(p)) { errors.push(`${pp} must be an object.`); return; }
+          if (!nonEmpty(p.id)) errors.push(`${pp}.id is required.`);
+          if (!nonEmpty(p.name)) errors.push(`${pp}.name is required.`);
+          if (!nonEmpty(p.description)) errors.push(`${pp}.description is required.`);
+          if (!Number.isInteger(p.priceCents) || p.priceCents <= 0) errors.push(`${pp}.priceCents must be a positive integer (cents).`);
+          if (p.compareAtCents !== null && p.compareAtCents !== undefined && (!Number.isInteger(p.compareAtCents) || p.compareAtCents <= p.priceCents)) {
+            errors.push(`${pp}.compareAtCents must be null or an integer above priceCents.`);
+          }
+          if (!collectionIds.has(p.collectionId)) errors.push(`${pp}.collectionId "${p.collectionId}" is not one of the store collections.`);
+          if (p.imageId !== null && p.imageId !== undefined && !nonEmpty(p.imageId)) errors.push(`${pp}.imageId must be an image id or null.`);
+        });
+      }
+      if (store.featuredId && !((store.products || []).some((p) => p && p.id === store.featuredId))) {
+        errors.push(`store.featuredId "${store.featuredId}" is not one of the store products.`);
+      }
+      if (store.shippingNote !== undefined && !isString(store.shippingNote)) errors.push("store.shippingNote must be a string.");
+      if (store.returnsNote !== undefined && !isString(store.returnsNote)) errors.push("store.returnsNote must be a string.");
     }
   }
 

@@ -66,8 +66,14 @@ export const variants = {
       .cta-inner { display:flex; flex-direction:column; gap:calc(var(--space-unit) * 1.5); align-items:center; text-align:center; }
       .cta-text h2 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.75); font-size:clamp(1.5rem,2vw + 0.75rem,2rem); color:#ffffff; }
       .cta-text p { font-family:var(--font-body); margin:0; font-size:clamp(1rem,1.25vw + 0.5rem,1.25rem); line-height:1.6; color:rgba(255,255,255,0.9); }
-      .btn { display:inline-block; background:#ffffff; color:var(--brand); text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); }
-      .btn:focus-visible { outline:2px solid #ffffff; outline-offset:2px; }
+      /* The band button is white on the brand band — white text on a
+         brand pill is unreadable when the brand is a mid-tone (the
+         audit's dark-on-dark-teal button). This rule is .cta.band .btn
+         (specificity 0,2,0) so it wins over the base .btn in buildCss
+         "App overrides", which otherwise repaints it brand-on-brand. */
+      .cta.band .btn { display:inline-block; background:#ffffff; color:var(--brand); text-decoration:none; padding:0.6rem calc(var(--space-unit) * 1.5); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.9rem,1vw + 0.3rem,1rem); box-shadow:0 10px 24px -10px rgba(0,0,0,0.35); }
+      .cta.band .btn:active { transform:scale(0.97); box-shadow:0 3px 10px -4px rgba(0,0,0,0.35); }
+      .cta.band .btn:focus-visible { outline:2px solid #ffffff; outline-offset:2px; }
     `,
   },
   card: {

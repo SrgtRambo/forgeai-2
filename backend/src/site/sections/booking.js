@@ -37,13 +37,22 @@ export const variants = {
       const fields = [
         { name: "bookingDate", label: "Date", type: "date", required: true },
         { name: "bookingTime", label: "Time", type: "time", required: true },
-        {
-          name: "partySize",
-          label: content.partyLabel || "Party size",
-          type: "select",
-          required: true,
-          options: ["1", "2", "3", "4", "5", "6+"],
-        },
+        // Party size is a restaurant field: a bike shop, salon or
+        // plumber asking "Party size" reads as a template leak (the
+        // audit caught it on a bike-repair booking). The converter
+        // passes partySize: false unless the business is a restaurant
+        // or hospitality; when it is, the label is the plan's own.
+        ...(content.partySize === false
+          ? []
+          : [
+              {
+                name: "partySize",
+                label: content.partyLabel || "Party size",
+                type: "select",
+                required: true,
+                options: ["1", "2", "3", "4", "5", "6+"],
+              },
+            ]),
         {
           name: "service",
           label: content.serviceLabel || "Service",

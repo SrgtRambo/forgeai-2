@@ -14,6 +14,8 @@ import { checkPlan } from "../../lib/site-validate";
 import { cleanPlan } from "../../lib/site-plan";
 import { planToSpec } from "../../lib/plan-to-spec";
 import { EVAL_BRIEFS } from "./briefs";
+import { buildStoreGoldenPlan } from "./golden";
+import { sampleStoreRequest } from "../../lib/website-request";
 import { northsidePlan } from "../northside-plan-fixture";
 
 const PROJECT_ID = "00000000-0000-4000-8000-000000000001";
@@ -267,7 +269,10 @@ describe("generation quality gate", () => {
     const score = scoreCandidate(plan, brief.request, broken);
     expect(failedIds(score)).toContain("built-mobile-nav");
     expect(score.checks.find((c) => c.id === "built-mobile-nav")!.detail).toContain("nav-toggle");
-    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+    // A single 5-point built failure costs points but cannot sink a
+    // true-100 combined score below 90 — the check firing is the
+    // gate's catch, as with the mask-reveal test below.
+    expect(score.score).toBeLessThan(100);
   });
 
   it("northside: a built hero without its mask-reveal class fails built-motion-effects", async () => {
@@ -335,6 +340,31 @@ describe("generation quality gate", () => {
     expect(score.score).toBeLessThan(100);
   });
 
+  it("northside twin (playful direction): the carousel gallery reserves aspect-ratio, so built-design-rules passes", async () => {
+    // Live failure (2026-12-03): the twin scored 97, failing only
+    // built-design-rules, because the check's regex only knew
+    // .gallery-item img — the playful direction's carousel reserves
+    // 4/3 under .gallery-slide img and was wrongly failed.
+    const { pickDirection } = await import("../../lib/variety");
+    const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
+    const plan = brief.golden();
+    const direction = pickDirection(11, "service", "bold");
+    (plan as { variation?: unknown }).variation = { seed: 11, directionId: direction.id, preset: direction.preset, hero: direction.hero };
+    const { spec, images } = planToSpec(plan, PROJECT_ID);
+    const { files } = await buildSite(
+      spec,
+      images.map((img) => ({ ...img, source: "url", _buffer: FAKE_JPEG })),
+      { siteKey: PROJECT_ID },
+    );
+    expect(String(files["css/site.css"])).toContain(".gallery-slide img");
+    // The fixture carries "certified mechanic" on purpose (checkPlan
+    // cuts it); score the checked plan, as every other test here does.
+    const checked = checkPlan(plan, brief.request);
+    const score = scoreCandidate(checked.plan, brief.request, files);
+    expect(failedIds(score)).not.toContain("built-design-rules");
+    expect(score.score).toBe(100);
+  });
+
   it("northside: a built site without the 16px form-field rule fails built-mobile", async () => {
     const { brief, plan, files } = await buildGolden("northside");
     const broken = {
@@ -364,5 +394,95 @@ describe("generation quality gate", () => {
     expect(failedIds(score)).toContain("built-mobile");
     expect(score.checks.find((c) => c.id === "built-mobile")!.detail).toContain("bare :hover");
     expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: an off-topic hero photo fails images-ontopic", () => {
+    // The Dec 3 audit case: a bakery hero shipped a Swiss train
+    // station because the old rule matched on tags. A hero photo
+    // whose title names a train station must fail topicality.
+    const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
+    const plan = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "hero" && s.image
+          ? { ...s, image: { ...s.image, title: "Rheineck train station", alt: "Rheineck train station" } }
+          : s)),
+      })),
+    })!;
+    const score = scoreDraft(plan, brief.request);
+    expect(failedIds(score)).toContain("images-ontopic");
+    expect(score.checks.find((c) => c.id === "images-ontopic")!.detail).toMatch(/train station/i);
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: a built site whose hero lost its zoom fails built-phone-motion", async () => {
+    // Motion that only exists on desktop is motion Jones cannot feel:
+    // strip the hero-zoom class from the home page and the rule from
+    // the CSS and the phone-motion check must fire.
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = {
+      ...files,
+      "index.html": String(files["index.html"]).replaceAll("fx-hero-zoom", "fx-zoom-gone"),
+      "css/site.css": String(files["css/site.css"]).replaceAll("fx-hero-zoom", "fx-zoom-gone"),
+    };
+    expect(String(files["index.html"])).toContain("fx-hero-zoom");
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-phone-motion");
+    expect(score.checks.find((c) => c.id === "built-phone-motion")!.detail).toContain("fx-hero-zoom");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("store: the Fern & Field golden clears the gate, draft and built", async () => {
+    const req = sampleStoreRequest();
+    const plan = buildStoreGoldenPlan(req);
+    const checked = checkPlan(plan, req);
+    expect(checked.issues).toEqual([]);
+    const draft = scoreDraft(checked.plan, req);
+    expect(draft.score).toBeGreaterThanOrEqual(QUALITY_MINIMUM);
+    expect(draft.checks.find((c) => c.id === "store-complete")!.passed).toBe(true);
+    const { spec, images } = planToSpec(checked.plan, PROJECT_ID);
+    const { files } = await buildSite(
+      spec,
+      images.map((img) => ({ ...img, source: "url", _buffer: FAKE_JPEG })),
+      { siteKey: PROJECT_ID },
+    );
+    const combined = scoreCandidate(checked.plan, req, files);
+    expect(combined.checks.find((c) => c.id === "built-store")!.passed).toBe(true);
+    expect(combined.score).toBeGreaterThanOrEqual(QUALITY_MINIMUM);
+  });
+
+  it("store: a product with no photo fails store-complete", () => {
+    const req = sampleStoreRequest();
+    const plan = buildStoreGoldenPlan(req);
+    const photoLess = cleanPlan({
+      ...plan,
+      store: {
+        ...plan.store!,
+        products: plan.store!.products.map((p, i) => (i === 0 ? { ...p, image: null, imageQuery: null } : p)),
+      },
+    })!;
+    const score = scoreDraft(photoLess, req);
+    expect(failedIds(score)).toContain("store-complete");
+    expect(score.checks.find((c) => c.id === "store-complete")!.detail).toMatch(/photo/i);
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("store: a built store without checkout fails built-store", async () => {
+    const req = sampleStoreRequest();
+    const plan = buildStoreGoldenPlan(req);
+    const { spec, images } = planToSpec(plan, PROJECT_ID);
+    const { files } = await buildSite(
+      spec,
+      images.map((img) => ({ ...img, source: "url", _buffer: FAKE_JPEG })),
+      { siteKey: PROJECT_ID },
+    );
+    expect(files["checkout.html"]).toBeDefined();
+    const broken = { ...files };
+    delete broken["checkout.html"];
+    const score = scoreCandidate(plan, req, broken);
+    expect(failedIds(score)).toContain("built-store");
+    expect(score.checks.find((c) => c.id === "built-store")!.detail).toMatch(/checkout/i);
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
   });
 });

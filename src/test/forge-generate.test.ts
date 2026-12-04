@@ -10,12 +10,13 @@ const request = { ...emptyRequest(), name: "Northside Bike Works", industry: "Bi
   audience: "Commuters", pages: ["services", "contact"], features: ["contact-form"] };
 const plan = { businessName: "Northside Bike Works", tagline: "Ride in, ride home", accent: "teal", seo: { title: "Northside Bike Works", description: "Same-day bike repairs for commuters." }, pages: [
   { key: "home", label: "Home", sections: [{ type: "hero", title: "Back on the road by five", body: "Drop your bike before work.", items: [], cta: "Book a repair" }, { type: "about", title: "Built for commuters", body: "We fix what gets you to work.", items: [], cta: null }] },
-  // Inner pages carry supporting sections too (2026-12-01): a
-  // one-section page fails the pages-filled gate. Testimonials and
-  // hours would be stripped by checkPlan here (no quotes or hours in
-  // the brief), so the supports are a process list and an FAQ.
-  { key: "services", label: "Services", sections: [{ type: "services", title: "Repairs", body: "Common commuter fixes.", items: [{ title: "Tune-up", text: "Gears and brakes.", price: "$45" }], cta: null }, { type: "process", title: "How it works", body: "", items: [{ title: "Drop it off", text: "Bring the bike in before work." }, { title: "We fix it", text: "Same-day repairs while you wait." }, { title: "Ride home", text: "Pick it up on your way back." }], cta: null }] },
-  { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Get in touch", body: "Send us a message. Call 555-123-4567.", items: [], cta: null }, { type: "faq", title: "Good to know", body: "", items: [{ title: "Do I need to book?", text: "No — walk-ins are welcome for a quick look." }, { title: "How long does a repair take?", text: "Most repairs are done the same day." }], cta: null }] }] };
+  // Inner pages carry three sections and 120+ words each (2026-12-03):
+  // a thinner inner page fails the pages-filled / pages-deep gates.
+  // Testimonials and hours would be stripped by checkPlan here (no
+  // quotes or hours in the brief), so the supports are a process list,
+  // an FAQ and an about section — all from the brief's own facts.
+  { key: "services", label: "Services", sections: [{ type: "services", title: "Repairs", body: "Common commuter fixes, done while you wait. Every repair starts with a free look at the bike, so you know the cost before any work begins — no surprises at pickup.", items: [{ title: "Tune-up", text: "Gears and brakes adjusted, chain cleaned and oiled, tyres pumped to the right pressure.", price: "$45" }, { title: "Puncture repair", text: "Tube replaced and tyre checked for the thorn or glass that caused it.", price: "$25" }, { title: "Brake service", text: "Pads checked and replaced, cables adjusted, levers set to your reach.", price: "$35" }], cta: null }, { type: "process", title: "How it works", body: "Three steps between you and the ride home.", items: [{ title: "Drop it off", text: "Bring the bike in before work and tell us what is wrong." }, { title: "We fix it", text: "Same-day repairs while you wait, with a call first if anything costs more than quoted." }, { title: "Ride home", text: "Pick it up on your way back, tested and ready to ride." }], cta: null }, { type: "faq", title: "Good to know", body: "", items: [{ title: "Do I need to book?", text: "No — walk-ins are welcome for a quick look, and most repairs are done the same day." }, { title: "How long does a repair take?", text: "Most repairs are done the same day, often within the hour." }], cta: null }] },
+  { key: "contact", label: "Contact", sections: [{ type: "contact", title: "Get in touch", body: "Send us a message about your bike and we will get back to you the same day. Call 555-123-4567. If your bike will not ride at all, tell us in the message and we will talk through what to do next.", items: [], cta: null }, { type: "faq", title: "Good to know", body: "", items: [{ title: "Do I need to book?", text: "No — walk-ins are welcome for a quick look." }, { title: "How long does a repair take?", text: "Most repairs are done the same day." }, { title: "What should I bring?", text: "Just the bike — and your lock key if the bike is locked to something." }], cta: null }, { type: "about", title: "Visit the shop", body: "Northside Bike Works is the commuter repair shop on the north side of town. Same-day repairs and tune-ups for commuters, from a quick puncture to a full tune-up, all done by mechanics who ride to work themselves.", items: [], cta: null }] }] };
 const answer = (p: unknown = plan) => Response.json({ choices: [{ message: { content: JSON.stringify(p) } }] });
 const req = (auth = "Bearer t", body: unknown = { request }) => new Request("http://x/api", { method: "POST", headers: auth ? { authorization: auth } : {}, body: JSON.stringify(body) });
 const listing = (over: Record<string, unknown> = {}, id = KILO_MODEL) => ({ data: [{ id, pricing: { prompt: "0", completion: "0" }, supported_parameters: ["max_tokens", "response_format"], architecture: { output_modalities: ["text"] }, ...over }] });
@@ -114,9 +115,11 @@ describe("forge generation", () => {
     expect(call.init.headers).toMatchObject({ authorization: "Bearer test-regolo-key", "content-type": "application/json" });
     const sent = JSON.parse(call.init.body as string);
     expect(sent.model).toBe(REGOLO_MODEL);
-    // Same model as Groq, so the same 4,000-token cap and reasoning shape:
-    // max_tokens + reasoning_effort low, temperature + seed.
-    expect(sent.max_tokens).toBe(4000);
+    // Same model as Groq, so the same 5,000-token cap and reasoning shape:
+    // max_tokens + reasoning_effort low, temperature + seed. The cap was
+    // raised from 4,000 (2026-12-03): a store draft carries 4–8 products
+    // with prices and variants on top of the site plan.
+    expect(sent.max_tokens).toBe(5000);
     expect(sent.reasoning_effort).toBe("low");
     expect(sent.response_format).toEqual({ type: "json_object" });
     expect(sent.temperature).toBe(0.2);
@@ -198,9 +201,10 @@ describe("forge generation", () => {
     expect((seen[1]!.init.headers as Record<string, string>).authorization).toBe("Bearer test-groq-key");
     const groqSent = JSON.parse(seen[1]!.init.body as string);
     expect(groqSent.model).toBe(GROQ_MODEL);
-    // Groq's free tier pre-charges prompt + max_tokens against 8,000 TPM, so
-    // it keeps a 4,000-token cap, with reasoning capped too.
-    expect(groqSent.max_tokens).toBe(4000);
+    // Groq's free tier pre-charges prompt + max_tokens against 8,000 TPM:
+    // prompt ≈ 2,500 + a 5,000-token cap ≈ 7,500, still under the limit.
+    // The cap was raised from 4,000 (2026-12-03) so a store draft fits.
+    expect(groqSent.max_tokens).toBe(5000);
     expect(groqSent.reasoning_effort).toBe("low");
     expect(groqSent.temperature).toBe(0.2);
     expect(groqSent.seed).toBe(42);
@@ -359,13 +363,16 @@ describe("forge generation", () => {
   });
   it("keeps the best draft instead of the first passing one", async () => {
     // OpenRouter's draft passes the checks but is mediocre: an over-long
-    // SEO title and one section with no copy. Groq's is the clean fixture.
+    // SEO title, one section with no copy, and a two-section services
+    // page (fails pages-filled). Groq's is the clean fixture.
     const mediocre = {
       ...plan,
       seo: { title: "Northside Bike Works — Same-day repairs and tune-ups for commuters and e-bike riders, done right", description: "Same-day bike repairs for commuters." },
       pages: plan.pages.map((p) => p.key === "home"
         ? { ...p, sections: p.sections.map((s) => s.type === "about" ? { ...s, body: "", items: [] } : s) }
-        : p),
+        : p.key === "services"
+          ? { ...p, sections: p.sections.filter((s) => s.type !== "faq") }
+          : p),
     };
     const { d, seen } = mk((u) => u === OPENROUTER_URL ? answer(mediocre) : answer());
     const body = await (await handleGenerate(req(), d)).json();
@@ -380,12 +387,16 @@ describe("forge generation", () => {
   it("ships the best passing draft when none reaches the accept score", async () => {
     // Both providers return the same mediocre passing draft: the
     // generation still succeeds, with the best of the two candidates.
+    // Mediocre means an over-long SEO title, one empty section, and a
+    // two-section services page — well under the accept score.
     const mediocre = {
       ...plan,
       seo: { title: "Northside Bike Works — Same-day repairs and tune-ups for commuters and e-bike riders, done right", description: "Same-day bike repairs for commuters." },
       pages: plan.pages.map((p) => p.key === "home"
         ? { ...p, sections: p.sections.map((s) => s.type === "about" ? { ...s, body: "", items: [] } : s) }
-        : p),
+        : p.key === "services"
+          ? { ...p, sections: p.sections.filter((s) => s.type !== "faq") }
+          : p),
     };
     const { d, seen } = mk(() => answer(mediocre));
     const r = await handleGenerate(req(), d);

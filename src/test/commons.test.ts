@@ -208,7 +208,10 @@ describe("finder lookup budget", () => {
   it("covers a hero plus a seven-item gallery, then stops", async () => {
     // Live failure (2026-12-02): at 6 slots the bakery's seventh
     // gallery tile never got a lookup, so it rendered as art where a
-    // photo was promised. The budget is 8: hero + 7 gallery items.
+    // photo was promised. The budget is 10: a store needs 8 product
+    // slots on its own, and the gallery still deserves a lookup after
+    // them (at 8 the store's portfolio item starved and the section
+    // shipped as an empty shell — live 2026-12-03).
     resetOpenverseCache();
     let n = 0;
     const f = (async (u: string) => {
@@ -220,11 +223,65 @@ describe("finder lookup budget", () => {
       return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
     }) as unknown as typeof fetch;
     const finder = photoFinder(f);
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 10; i++) {
       expect(await finder.find(`bakery item ${i}`)).not.toBeNull();
     }
-    expect(finder.used()).toBe(8);
-    expect(await finder.find("bakery item 8")).toBeNull();
+    expect(finder.used()).toBe(10);
+    expect(await finder.find("bakery item 10")).toBeNull();
     expect(finder.lastStatus()).toMatch(/lookup budget exhausted/);
+  });
+});
+
+describe("finder validates against the plan's query, not the search string", () => {
+  it("rejects a flower-shop photo for a fiddle-leaf fig query", async () => {
+    // Live failure (2026-12-03): the finder searched the industry-
+    // qualified "Plant shop fiddle leaf fig tree in pot" and accepted
+    // "Wildflower, florist and plant shop in Ouseburn" — it names
+    // "plant shop", not the plant. The gate checks the plan's query
+    // ("fiddle leaf fig tree in pot") and failed the draft, so the
+    // finder and the gate disagreed and the wrong photo shipped on an
+    // 89-point draft. The finder must judge by the plan's query.
+    resetOpenverseCache();
+    const f = (async (u: string) => {
+      if (u.includes("api.openverse.org")) {
+        return Response.json({ results: [{ title: "Wildflower, florist and plant shop in Ouseburn", url: "https://x.test/shop.jpg", thumbnail: "https://x.test/shop-t.jpg", creator: "Ann", license: "by", license_version: "2.0", foreign_landing_url: "https://x.test/page" }] });
+      }
+      if (u.includes("commons.wikimedia.org")) return new Response("{}", { status: 404 });
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    // Without the validation query the qualified search string accepts it.
+    expect(await finder.find("Plant shop fiddle leaf fig tree in pot")).not.toBeNull();
+    resetOpenverseCache();
+    const finder2 = photoFinder(f);
+    // Judged by the plan's query, the same photo is off-topic: no photo.
+    expect(await finder2.find("Plant shop fiddle leaf fig tree in pot", "fiddle leaf fig tree in pot")).toBeNull();
+  });
+});
+
+describe("finder shortens toward the subject, not the industry", () => {
+  it("finds a fiddle-leaf photo on the unqualified rung when the qualified query returns nothing", async () => {
+    // Live failure (2026-12-03): the qualified search "Plant shop
+    // fiddle leaf fig tree in pot" returned nothing, and the ladder
+    // degraded to "Plant shop" / "Plant" — generic pools whose photos
+    // can never pass validation against "fiddle leaf fig". The lookup
+    // returned null, the product kept its fake fixture photo, and the
+    // built site shipped a placeholder file for it. The ladder must
+    // try the subject's own prefixes instead.
+    resetOpenverseCache();
+    const f = (async (u: string) => {
+      if (u.includes("api.openverse.org")) {
+        const q = new URL(u).searchParams.get("q") ?? "";
+        if (q === "fiddle leaf fig tree in pot" || q === "fiddle leaf") {
+          return Response.json({ results: [{ title: "Fiddle leaf fig in a terracotta pot", url: "https://x.test/fiddle.jpg", thumbnail: "https://x.test/fiddle-t.jpg", creator: "Ann", license: "by", license_version: "2.0", foreign_landing_url: "https://x.test/page" }] });
+        }
+        return Response.json({ results: [] });
+      }
+      if (u.includes("commons.wikimedia.org")) return new Response("{}", { status: 404 });
+      return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });
+    }) as unknown as typeof fetch;
+    const finder = photoFinder(f);
+    const photo = await finder.find("Plant shop fiddle leaf fig tree in pot", "fiddle leaf fig tree in pot");
+    expect(photo?.title).toBe("Fiddle leaf fig in a terracotta pot");
   });
 });
