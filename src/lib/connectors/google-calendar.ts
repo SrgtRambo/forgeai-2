@@ -6,7 +6,7 @@
 // an actionKey (the same path site-availability.server.ts uses for
 // booking events). Tokens are never returned to the browser.
 
-import type { OwnerConnectionFetch, PersonConnectionFetch, UserSendResult } from "./gmail";
+import type { OwnerConnectionFetch, OwnerSendResult, PersonConnectionFetch, UserSendResult } from "./gmail";
 
 /** Google Calendar events endpoint (the owner's primary calendar).
  *  Same endpoint the booking add-to-calendar handler uses. */
@@ -61,23 +61,28 @@ export function validateCalendarEventInput(input: CalendarEventInput): string | 
 
 /**
  * Create one event on the OWNER's primary calendar via Foundable's
- * owner connection. Returns the event id on success, null where the
- * owner has not connected Google Calendar, and throws where the
- * provider fails.
+ * owner connection. Returns { outcome: "sent", id } on success (id
+ * null when Calendar answered without one), { outcome:
+ * "not-connected" } where the owner has not connected Google
+ * Calendar (no event was attempted), and throws where the provider
+ * fails. The tri-state is deliberate — see OwnerSendResult in
+ * gmail.ts: a bare null cannot tell "sent without an id" from "no
+ * connection", and the dispatcher must never record the second as
+ * a success.
  */
 export async function createCalendarEventAsOwner(
   connectionFetch: OwnerConnectionFetch,
   input: CalendarEventInput,
-): Promise<string | null> {
+): Promise<OwnerSendResult> {
   const answer = await connectionFetch("google_calendar", GOOGLE_CALENDAR_EVENTS_URL, {
     method: "POST",
     body: buildCalendarEventBody(input),
   });
-  if (answer === null) return null;
+  if (answer === null) return { outcome: "not-connected" };
   if (!answer.ok) throw new Error(`Google Calendar event create failed (HTTP ${answer.status}).`);
   const body = await answer.json().catch(() => null);
   const id = (body as { id?: unknown } | null)?.id;
-  return typeof id === "string" && id ? id : null;
+  return { outcome: "sent", id: typeof id === "string" && id ? id : null };
 }
 
 /**

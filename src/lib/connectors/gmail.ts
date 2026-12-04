@@ -74,24 +74,41 @@ export function isValidEmailAddress(value: string): boolean {
 }
 
 /**
+ * What an owner-level send did. The kit's connectionFetch answers
+ * null for both "no connection" and (in principle) an unreachable
+ * provider, so the adapter says explicitly which it was: a null
+ * answer means no send was attempted; a non-null ok answer means
+ * the mail went out (the id is null only when Gmail answered
+ * without one). Callers must never treat "not-connected" as a
+ * success — the old code re-probed the connection afterwards and
+ * treated a probe failure as success, which recorded a send that
+ * never happened and poisoned the idempotency key.
+ */
+export type OwnerSendResult =
+  | { outcome: "sent"; id: string | null }
+  | { outcome: "not-connected" };
+
+/**
  * Send one mail as the OWNER's Gmail via Foundable's owner connection.
- * Returns the Gmail message id on success, null where the owner has
- * not connected Gmail (or Foundable cannot be reached), and throws
- * where Foundable refuses the call as sent or the provider fails.
+ * Returns { outcome: "sent", id } on success (id null when Gmail
+ * answered without one), { outcome: "not-connected" } where the owner
+ * has not connected Gmail (or Foundable cannot be reached — no send
+ * was attempted), and throws where Foundable refuses the call as sent
+ * or the provider fails.
  */
 export async function sendGmailAsOwner(
   connectionFetch: OwnerConnectionFetch,
   args: { to: string; subject: string; text: string },
-): Promise<string | null> {
+): Promise<OwnerSendResult> {
   const answer = await connectionFetch("gmail", GMAIL_SEND_URL, {
     method: "POST",
     body: { raw: buildEmailRaw(args) },
   });
-  if (answer === null) return null;
+  if (answer === null) return { outcome: "not-connected" };
   if (!answer.ok) throw new Error(`Gmail send failed (HTTP ${answer.status}).`);
   const body = await answer.json().catch(() => null);
   const id = (body as { id?: unknown } | null)?.id;
-  return typeof id === "string" && id ? id : null;
+  return { outcome: "sent", id: typeof id === "string" && id ? id : null };
 }
 
 /**

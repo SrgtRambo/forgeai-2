@@ -359,6 +359,138 @@ describe("dispatchConnectorAction — slack", () => {
   });
 });
 
+describe("dispatchConnectorAction — a failed send is never recorded as sent (R1)", () => {
+  const emailAction = {
+    connector: "gmail" as const,
+    action: "send_email" as const,
+    input: { to: "a@b.co", subject: "Hi", text: "Hi" },
+  };
+  const eventAction = {
+    connector: "google_calendar" as const,
+    action: "create_event" as const,
+    input: {
+      summary: "Booking: Ana",
+      startIso: "2026-12-10T15:00:00.000Z",
+      endIso: "2026-12-10T16:00:00.000Z",
+    },
+  };
+
+  it("gmail: a null send with a throwing probe is a failure, not a recorded success — and the retry really sends", async () => {
+    const db = new FakeDb();
+    // Models the old bug exactly: the send call answers null (no
+    // connection) and the follow-up probe throws (a transient
+    // Foundable error). The old code read the probe failure as
+    // "connected", recorded the key, and the retry could never send.
+    const failingFetch: OwnerConnectionFetch = async (_provider, address) => {
+      if (address === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") return null;
+      throw new Error("Foundable hiccup");
+    };
+    const first = await dispatchConnectorAction(emailAction, ctx, { connectionFetch: failingFetch, db });
+    expect(first).toEqual({ ok: false, error: "Connect Gmail in Studio first.", notConnected: true });
+    expect(db.tables.forge_connector_idempotency ?? []).toHaveLength(0);
+
+    const workingFetch: OwnerConnectionFetch = async () => answer({ id: "msg-2" });
+    const second = await dispatchConnectorAction(emailAction, ctx, { connectionFetch: workingFetch, db });
+    expect(second).toEqual({ ok: true, providerId: "msg-2" });
+    expect(db.tables.forge_connector_idempotency ?? []).toHaveLength(1);
+  });
+
+  it("google_calendar: a null create with a throwing probe is a failure, not a recorded success", async () => {
+    const db = new FakeDb();
+    const failingFetch: OwnerConnectionFetch = async (_provider, address) => {
+      if (address === "https://www.googleapis.com/calendar/v3/calendars/primary/events") return null;
+      throw new Error("Foundable hiccup");
+    };
+    const first = await dispatchConnectorAction(eventAction, ctx, { connectionFetch: failingFetch, db });
+    expect(first).toEqual({ ok: false, error: "Connect Google Calendar in Studio first.", notConnected: true });
+    expect(db.tables.forge_connector_idempotency ?? []).toHaveLength(0);
+
+    const workingFetch: OwnerConnectionFetch = async () => answer({ id: "evt-2" });
+    const second = await dispatchConnectorAction(eventAction, ctx, { connectionFetch: workingFetch, db });
+    expect(second).toEqual({ ok: true, providerId: "evt-2" });
+  });
+
+  it("gmail: a send that succeeds without an id is still a success — and the retry is deduped, not re-sent", async () => {
+    const db = new FakeDb();
+    const connectionFetch = vi.fn(async () => answer({}));
+    const first = await dispatchConnectorAction(emailAction, ctx, { connectionFetch, db });
+    expect(first).toEqual({ ok: true });
+    const second = await dispatchConnectorAction(emailAction, ctx, { connectionFetch, db });
+    expect(second).toEqual({ ok: true });
+    expect(connectionFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("google_calendar: an event created without an id is still a success — and the retry is deduped", async () => {
+    const db = new FakeDb();
+    const connectionFetch = vi.fn(async () => answer({}));
+    const first = await dispatchConnectorAction(eventAction, ctx, { connectionFetch, db });
+    expect(first).toEqual({ ok: true });
+    const second = await dispatchConnectorAction(eventAction, ctx, { connectionFetch, db });
+    expect(second).toEqual({ ok: true });
+    expect(connectionFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("slack: a connection post that succeeds without a timestamp is sent once — no second post through the webhook", async () => {
+    const db = new FakeDb();
+    db.tables.forge_connection_secrets = [
+      {
+        owner_id: "owner-1",
+        connector: "slack",
+        secret_name: "webhook_url",
+        secret_value: "https://hooks.slack.com/services/T000/B000/secret",
+        verified_at: null,
+      },
+    ];
+    const connectionFetch = vi.fn(async () => answer({ ok: true }));
+    const fetchFn = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, ts: "w" }),
+      text: async () => "",
+    }));
+    const action = { connector: "slack" as const, action: "post_message" as const, input: { text: "Hi" } };
+    const first = await dispatchConnectorAction(action, ctx, { connectionFetch, fetchFn, db });
+    expect(first).toEqual({ ok: true });
+    const second = await dispatchConnectorAction(action, ctx, { connectionFetch, fetchFn, db });
+    expect(second).toEqual({ ok: true });
+    expect(connectionFetch).toHaveBeenCalledTimes(1);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("slack: a failed webhook post records nothing, so the retry really posts", async () => {
+    const db = new FakeDb();
+    db.tables.forge_connection_secrets = [
+      {
+        owner_id: "owner-1",
+        connector: "slack",
+        secret_name: "webhook_url",
+        secret_value: "https://hooks.slack.com/services/T000/B000/secret",
+        verified_at: null,
+      },
+    ];
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: false, error: "channel_not_found" }),
+        text: async () => "",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, ts: "9.9" }),
+        text: async () => "",
+      });
+    const action = { connector: "slack" as const, action: "post_message" as const, input: { text: "Hi" } };
+    const first = await dispatchConnectorAction(action, ctx, { connectionFetch: async () => null, fetchFn, db });
+    expect(first.ok).toBe(false);
+    const second = await dispatchConnectorAction(action, ctx, { connectionFetch: async () => null, fetchFn, db });
+    expect(second).toEqual({ ok: true, providerId: "9.9" });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("dispatchConnectorAction — idempotency", () => {
   it("sends once and returns the recorded id on a repeat key", async () => {
     const db = new FakeDb();

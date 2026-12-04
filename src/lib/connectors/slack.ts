@@ -15,7 +15,7 @@
 // has succeeded (verified_at). A saved-but-never-used webhook reports
 // as not connected with an honest message — never a fake connected.
 
-import type { OwnerConnectionFetch, PersonConnectionFetch } from "./gmail";
+import type { OwnerConnectionFetch, OwnerSendResult, PersonConnectionFetch } from "./gmail";
 import type { ConnectorsDb } from "./db";
 
 /** Slack auth.test endpoint, used to probe a Foundable Slack connection. */
@@ -86,20 +86,26 @@ export async function postSlackWebhook(
 
 /**
  * Post one message via a Foundable Slack connection (chat.postMessage).
- * Returns the message timestamp, null where no Foundable Slack
- * connection exists, and throws where Slack refuses it (e.g. the
- * connection lacks the chat:write scope — the caller falls back to
- * the webhook path).
+ * Returns { outcome: "sent", id } on success (id null when Slack
+ * answered without a timestamp), { outcome: "not-connected" } where
+ * no Foundable Slack connection exists (no post was attempted), and
+ * throws where Slack refuses it (e.g. the connection lacks the
+ * chat:write scope — the caller falls back to the webhook path).
+ * The tri-state is deliberate — see OwnerSendResult in gmail.ts: a
+ * bare null cannot tell "posted without a timestamp" from "no
+ * connection", and the dispatcher must never post the same message
+ * a second time through the webhook after a connection post that
+ * already went out.
  */
 export async function postSlackViaConnection(
   connectionFetch: OwnerConnectionFetch,
   args: { channel?: string; text: string },
-): Promise<string | null> {
+): Promise<OwnerSendResult> {
   const answer = await connectionFetch("slack", SLACK_CHAT_POST_URL, {
     method: "POST",
     body: buildSlackWebhookBody(args),
   });
-  if (answer === null) return null;
+  if (answer === null) return { outcome: "not-connected" };
   if (!answer.ok) throw new Error(`Slack post failed (HTTP ${answer.status}).`);
   const body = await answer.json().catch(() => null);
   if ((body as { ok?: unknown } | null)?.ok !== true) {
@@ -107,7 +113,7 @@ export async function postSlackViaConnection(
     throw new Error(`Slack post failed (${typeof error === "string" && error ? error : "unknown error"}).`);
   }
   const ts = (body as { ts?: unknown } | null)?.ts;
-  return typeof ts === "string" && ts ? ts : null;
+  return { outcome: "sent", id: typeof ts === "string" && ts ? ts : null };
 }
 
 /**

@@ -36,7 +36,11 @@
 // succeed. Two concurrent sends with the same key can both go
 // through — the table dedupes retries, not races.) Without a db
 // there is no durable dedupe on the owner path; the routes always
-// pass one.
+// pass one. The owner adapters answer sent/not-connected explicitly
+// (OwnerSendResult) — a send is recorded only when the adapter says
+// it went out. A failed or never-attempted send records nothing, so
+// a retry of the same key tries the provider again; only a genuinely
+// delivered send is deduped.
 
 import { createCalendarEventAsOwner, createCalendarEventAsUser, validateCalendarEventInput, type CalendarEventInput } from "./google-calendar";
 import { isValidEmailAddress, sendGmailAsOwner, sendGmailAsUser, type OwnerConnectionFetch, type PersonConnectionFetch } from "./gmail";
@@ -187,10 +191,13 @@ export async function dispatchConnectorAction(
       const subject = asString(action.input.subject);
       const text = asString(action.input.text);
       if (deps.connectionFetch) {
-        const id = await sendGmailAsOwner(deps.connectionFetch, { to, subject, text });
-        if (id !== null || (await ownerConnected(deps, "gmail"))) return finish(id);
-        // Owner fetch answered null AND the probe says not connected:
-        // fall through to the interactive path below.
+        const sent = await sendGmailAsOwner(deps.connectionFetch, { to, subject, text });
+        if (sent.outcome === "sent") return finish(sent.id);
+        // "not-connected" means no send was attempted — fall through
+        // to the interactive path below. Never record a send here:
+        // a failed probe used to be read as success, which recorded
+        // a send that never happened and poisoned the idempotency
+        // key so the retry could never go out.
       }
       if (deps.myConnectionFetch && ctx.sessionToken) {
         const sent = await sendGmailAsUser(deps.myConnectionFetch, {
@@ -219,8 +226,11 @@ export async function dispatchConnectorAction(
         attendeeEmail: asString(action.input.attendeeEmail) || undefined,
       };
       if (deps.connectionFetch) {
-        const id = await createCalendarEventAsOwner(deps.connectionFetch, input);
-        if (id !== null || (await ownerConnected(deps, "google_calendar"))) return finish(id);
+        const sent = await createCalendarEventAsOwner(deps.connectionFetch, input);
+        if (sent.outcome === "sent") return finish(sent.id);
+        // "not-connected" means no event was attempted — fall through
+        // to the interactive path below. Same rule as Gmail: never
+        // record a send that did not happen.
       }
       if (deps.myConnectionFetch && ctx.sessionToken) {
         const created = await createCalendarEventAsUser(deps.myConnectionFetch, {
@@ -241,9 +251,12 @@ export async function dispatchConnectorAction(
     const channel = asString(action.input.channel) || undefined;
     if (deps.connectionFetch) {
       try {
-        const id = await postSlackViaConnection(deps.connectionFetch, { channel, text });
-        if (id !== null) return finish(id);
-        // Null = no Foundable Slack connection: fall through to webhook.
+        const sent = await postSlackViaConnection(deps.connectionFetch, { channel, text });
+        if (sent.outcome === "sent") return finish(sent.id);
+        // "not-connected": no Foundable Slack connection — fall
+        // through to the webhook. A "sent" with no timestamp still
+        // counts as sent: it went out, so it must not be posted a
+        // second time through the webhook.
       } catch {
         // A Foundable Slack connection that refuses (missing scope,
         // bad token) falls through to the webhook — a stored webhook
@@ -266,24 +279,3 @@ export async function dispatchConnectorAction(
   }
 }
 
-/**
- * Distinguish "the provider answered" from "no connection": the
- * owner adapters return null for both a sent mail with no id and a
- * missing connection, so the dispatcher re-probes with a cheap read.
- * Only used to decide whether a null send means success-without-id
- * or not-connected. A probe failure is treated as "connected" here —
- * the send already happened, and failing it would lie about that.
- */
-async function ownerConnected(deps: DispatchDeps, provider: "gmail" | "google_calendar"): Promise<boolean> {
-  if (!deps.connectionFetch) return false;
-  try {
-    const url =
-      provider === "gmail"
-        ? "https://gmail.googleapis.com/gmail/v1/users/me/profile"
-        : "https://www.googleapis.com/calendar/v3/users/me/calendarList";
-    const answer = await deps.connectionFetch(provider, url);
-    return answer !== null;
-  } catch {
-    return true;
-  }
-}
