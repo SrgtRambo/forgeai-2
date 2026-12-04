@@ -1,12 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { Faq, FinalCta, LandingFooter, Pricing, Testimonials } from "@/components/landing/landing-bottom";
+import { Faq, FinalCta, FreePlan, LandingFooter } from "@/components/landing/landing-bottom";
 import { LandingNav } from "@/components/landing/landing-nav";
 import { Examples, Features, Hero, HowItWorks } from "@/components/landing/landing-top";
 
 const TITLE = "Forge AI — Your business website in 60 seconds";
 const DESCRIPTION =
-  "Forge AI analyzes your business, designs a custom website, and delivers a production-ready ZIP. No coding required. 5 free analyses per day.";
+  "Forge AI analyzes your business, designs a custom website, and delivers a production-ready ZIP. No coding required. Free — no card, no paywall.";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -31,8 +31,7 @@ function LandingPage() {
         <HowItWorks />
         <Features />
         <Examples />
-        <Pricing />
-        <Testimonials />
+        <FreePlan />
         <Faq />
         <FinalCta />
       </main>

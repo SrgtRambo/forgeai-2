@@ -4,7 +4,7 @@ import { useState } from "react";
 
 const SECTIONS = [
   { href: "#features", label: "Features" },
-  { href: "#pricing", label: "Pricing" },
+  { href: "#free", label: "Free" },
   { href: "#how-it-works", label: "How it works" },
 ];
 

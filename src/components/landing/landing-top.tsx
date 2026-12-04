@@ -14,7 +14,8 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { FREE_ANALYSES_PER_DAY } from "@/lib/landing-pricing";
+import { FREE_DRAFTS_PER_HOUR } from "@/lib/landing-facts";
+import { SECTION_TYPES } from "@/lib/site-plan";
 
 export function SectionHeading({
   eyebrow,
@@ -160,8 +161,8 @@ export function Features() {
   const features = [
     {
       icon: LayoutGrid,
-      title: "16 section types",
-      text: "Hero, features, testimonials, booking, gallery, team, pricing, FAQ, and more.",
+      title: `${SECTION_TYPES.length} section types`,
+      text: "Hero, services, shop, portfolio, gallery, team, pricing, FAQ, and more.",
     },
     {
       icon: PenLine,
@@ -171,7 +172,7 @@ export function Features() {
     {
       icon: ShieldCheck,
       title: "Checked for quality",
-      text: "Every site passes accessibility (axe-core), contrast, and overflow checks.",
+      text: "Every site passes contrast, dead-link, and overflow checks before it ships.",
     },
     {
       icon: FileArchive,
@@ -180,8 +181,8 @@ export function Features() {
     },
     {
       icon: Gift,
-      title: "Free to try",
-      text: `${FREE_ANALYSES_PER_DAY} free analyses per day, no credit card required.`,
+      title: "Free — all of it",
+      text: `Free, no card, no watermark. Up to ${FREE_DRAFTS_PER_HOUR} drafts an hour.`,
     },
   ];
   return (

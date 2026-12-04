@@ -1,126 +1,51 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, Check, Star } from "lucide-react";
+import { ArrowRight, Check } from "lucide-react";
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
-import { FREE_ANALYSES_PER_DAY, LANDING_PLANS, formatPlanPrice } from "@/lib/landing-pricing";
-import { cn } from "@/lib/utils";
+import { FREE_DRAFTS_PER_HOUR } from "@/lib/landing-facts";
 
 import { LandingLogo } from "./landing-nav";
 import { SectionHeading } from "./landing-top";
 
-/* ---------------- Pricing ---------------- */
+/* ---------------- Free — the only plan ---------------- */
 
-export function Pricing() {
-  return (
-    <section id="pricing" className="scroll-mt-20 border-y border-border/60 bg-surface/30 px-5 py-24 md:py-32">
-      <div className="mx-auto max-w-6xl">
-        <SectionHeading
-          eyebrow="Pricing"
-          title="Pay per site, not per month"
-          sub="Try it free. Pay only when you download a site you love."
-        />
-        <div className="grid items-stretch gap-6 md:grid-cols-3">
-          {LANDING_PLANS.map((plan) => (
-            <article
-              key={plan.id}
-              className={cn(
-                "reveal relative flex flex-col rounded-2xl border bg-card p-7",
-                plan.highlighted
-                  ? "border-primary-glow/70 shadow-[var(--shadow-accent)] md:-my-3 md:py-10"
-                  : "border-border",
-              )}
-            >
-              {plan.highlighted && (
-                <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-accent-gradient px-3 py-1 text-xs font-semibold text-primary-foreground">
-                  Recommended
-                </span>
-              )}
-              <h3 className="text-lg font-semibold text-foreground">{plan.name}</h3>
-              <p className="mt-4 flex items-baseline gap-1">
-                <span className="font-display text-5xl font-bold tracking-tight text-foreground">
-                  {formatPlanPrice(plan.price)}
-                </span>
-                <span className="text-sm text-muted-foreground">{plan.unit}</span>
-              </p>
-              <ul className="mt-6 flex-1 space-y-3">
-                {plan.features.map((f) => (
-                  <li key={f} className="flex items-start gap-2.5 text-sm text-muted-foreground">
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary-glow" />
-                    {f}
-                  </li>
-                ))}
-              </ul>
-              <Link
-                to="/studio"
-                className={cn(
-                  "glow-hover mt-8 inline-flex items-center justify-center rounded-xl px-5 py-3 text-sm font-semibold",
-                  plan.highlighted
-                    ? "bg-accent-gradient text-primary-foreground"
-                    : "border border-border bg-surface text-foreground hover:border-primary-glow/60",
-                )}
-              >
-                {plan.cta}
-              </Link>
-            </article>
-          ))}
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/* ---------------- Testimonials ---------------- */
-
-export function Testimonials() {
-  const quotes = [
-    {
-      quote:
-        "I'd put off a website for three years. Forge AI gave me one in an afternoon, and my booking requests doubled the first month.",
-      name: "Maria Delgado",
-      role: "Owner, Delgado Family Bakery",
-    },
-    {
-      quote:
-        "The copy actually sounds like us. I changed two sentences, uploaded the ZIP to my host, and was live before lunch.",
-      name: "Tom Becker",
-      role: "Becker Roofing & Gutters",
-    },
-    {
-      quote:
-        "I was quoted $3,000 by an agency. This cost me less than a lunch and passed every accessibility check.",
-      name: "Aisha Rahman",
-      role: "Founder, Bloom Yoga Studio",
-    },
+export function FreePlan() {
+  const included = [
+    "A full website from a plain-English description",
+    "Preview in the Studio, download the ZIP, deploy to a live URL",
+    `${FREE_DRAFTS_PER_HOUR} drafts an hour`,
+    "No watermark, no credit card",
   ];
   return (
-    <section className="px-5 py-24 md:py-32">
+    <section id="free" className="scroll-mt-20 border-y border-border/60 bg-surface/30 px-5 py-24 md:py-32">
       <div className="mx-auto max-w-6xl">
-        <SectionHeading eyebrow="Testimonials" title="Small businesses, big time savings" />
-        <div className="grid gap-6 md:grid-cols-3">
-          {quotes.map((q) => (
-            <figure key={q.name} className="reveal glow-hover flex flex-col rounded-2xl border border-border bg-card p-6">
-              <div className="flex gap-0.5" aria-label="5 out of 5 stars">
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <Star key={i} className="h-4 w-4 fill-star text-star" />
-                ))}
-              </div>
-              <blockquote className="mt-4 flex-1 text-sm leading-relaxed text-foreground">
-                “{q.quote}”
-              </blockquote>
-              <figcaption className="mt-6 flex items-center gap-3">
-                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-accent-gradient text-sm font-semibold text-primary-foreground">
-                  {q.name
-                    .split(" ")
-                    .map((p) => p[0])
-                    .join("")}
-                </span>
-                <span>
-                  <span className="block text-sm font-semibold text-foreground">{q.name}</span>
-                  <span className="block text-xs text-muted-foreground">{q.role}</span>
-                </span>
-              </figcaption>
-            </figure>
-          ))}
+        <SectionHeading
+          eyebrow="Free"
+          title="Free — all of it"
+          sub="No tiers. No paywall. No card."
+        />
+        <div className="mx-auto max-w-xl">
+          <article className="reveal relative flex flex-col rounded-2xl border border-primary-glow/70 bg-card p-7 shadow-[var(--shadow-accent)]">
+            <h3 className="text-lg font-semibold text-foreground">Free</h3>
+            <p className="mt-4 flex items-baseline gap-1">
+              <span className="font-display text-5xl font-bold tracking-tight text-foreground">$0</span>
+              <span className="text-sm text-muted-foreground">forever</span>
+            </p>
+            <ul className="mt-6 flex-1 space-y-3">
+              {included.map((f) => (
+                <li key={f} className="flex items-start gap-2.5 text-sm text-muted-foreground">
+                  <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary-glow" />
+                  {f}
+                </li>
+              ))}
+            </ul>
+            <Link
+              to="/studio"
+              className="glow-hover mt-8 inline-flex items-center justify-center rounded-xl bg-accent-gradient px-5 py-3 text-sm font-semibold text-primary-foreground active:scale-[0.97]"
+            >
+              Start building — free
+            </Link>
+          </article>
         </div>
       </div>
     </section>
@@ -148,8 +73,8 @@ export function Faq() {
       a: "Yes. The ZIP contains standard HTML/CSS/JS files you can edit in any editor.",
     },
     {
-      q: "Is there a free tier?",
-      a: `Yes. ${FREE_ANALYSES_PER_DAY} free analyses per day with no credit card required.`,
+      q: "Is Forge AI free?",
+      a: `Yes. Everything is free — generate, preview, download and deploy. Each account can start up to ${FREE_DRAFTS_PER_HOUR} drafts an hour. No credit card, no watermark.`,
     },
   ];
   return (
@@ -192,7 +117,7 @@ export function FinalCta() {
             Start Building for Free <ArrowRight className="h-4 w-4" />
           </Link>
           <p className="mt-4 text-sm text-muted-foreground">
-            No credit card required. {FREE_ANALYSES_PER_DAY} free analyses per day.
+            No credit card required. Free, up to {FREE_DRAFTS_PER_HOUR} drafts an hour.
           </p>
         </div>
       </div>
@@ -215,7 +140,7 @@ export function LandingFooter() {
         </div>
         <nav aria-label="Footer" className="grid grid-cols-2 gap-x-10 gap-y-3 sm:grid-cols-3">
           <a href="#features" className={linkClass}>Features</a>
-          <a href="#pricing" className={linkClass}>Pricing</a>
+          <a href="#free" className={linkClass}>Free</a>
           <a href="#how-it-works" className={linkClass}>How it works</a>
           <Link to="/auth" className={linkClass}>Sign In</Link>
           <Link to="/privacy" className={linkClass}>Privacy</Link>
