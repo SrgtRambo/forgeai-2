@@ -33,7 +33,7 @@ const S = {
   stepText: { size: 12, wrap: true, v: "center" } as StyleDef,
   bigLink: { color: "1D4ED8", underline: true, bold: true, size: 12 } as StyleDef,
 };
-const inCell = (fmt?: string, h?: StyleDef["h"]): StyleDef => ({ fill: "FFF9E1", color: "1D4ED8", border: "box", fmt, h });
+const inCell = (fmt?: string, h?: StyleDef["h"]): StyleDef => ({ fill: "FFF9E1", color: "1D4ED8", border: "box", fmt, h, locked: false });
 const calcCell = (fmt?: string, h?: StyleDef["h"]): StyleDef => ({ fill: "EEF1F5", border: "box", fmt, h });
 
 export const tr = (t: string, c: string) => `${t}[[#This Row],[${c}]]`;
@@ -78,6 +78,8 @@ function addTable(sh: SheetModel, name: string, headerRow: number, firstCol: num
     for (let r = headerRow + 1; r <= last; r++) sh.set(r, firstCol - 1, `EXAMPLE ${r - headerRow}`, S.example);
   }
   sh.tables.push({ name, headerRow, firstCol, lastRow: last, columns: cols.map((c) => ({ name: c.name, formula: c.calc })) });
+  sh.printTitleRows = { first: examples ? headerRow - 1 : headerRow, last: headerRow };
+  sh.protected = true;
   if (opts.freeze !== false) sh.freeze = { row: headerRow, col: 0 };
   const idx = (n: string) => {
     const i = cols.findIndex((c) => c.name === n);
@@ -114,32 +116,64 @@ const checkCF = (sh: SheetModel, t: TableOut, col: string) => {
 
 // ---------- Start Here + dashboard helpers
 interface StartInfo { first: { name: string; what: string }; then: { name: string; what: string }[]; dashboard: string; settings?: string }
+/** The workbook's purpose in plain words — the summary the owner wrote, never draft language. */
+const purposeLine = (spec: WorkbookSpec): string => {
+  const s = (spec.summary || spec.goals || "").replace(/\s+/g, " ").trim();
+  if (!s) return ARCHETYPE_LABEL[spec.archetype];
+  if (s.length <= 110) return s;
+  const cut = s.slice(0, 110);
+  return `${cut.slice(0, cut.lastIndexOf(" ")).trimEnd()}…`;
+};
+const sentence = (s: string) => (s.endsWith(".") || s.endsWith("!") || s.endsWith("?") ? s : `${s}.`);
+const EXAMPLE_INSTRUCTION = "Type over the 2 orange EXAMPLE rows, then add rows below.";
 const START = "Start Here";
 function startSheet(spec: WorkbookSpec, g: StartInfo): SheetModel {
   const sh = new SheetModel(START);
-  frame(sh, spec.title, `${ARCHETYPE_LABEL[spec.archetype]} for ${spec.businessName}. Three steps, then it is yours.`, 3, null);
+  sh.fitOnePageTall = true;
+  frame(sh, spec.title, purposeLine(spec), 3, null);
   sh.width(2, 10);
   sh.width(3, 30);
   sh.width(4, 70);
   let r = 4;
-  const step = (n: number, label: string, targets: { name: string; what: string }[]) => {
+  const step = (n: number, label: string, targets: { name: string; what: string }[], first = false) => {
     sh.set(r, 2, `STEP ${n}`, S.step);
     sh.set(r, 3, label, { bold: true, size: 13, color: GREEN, v: "center" });
     sh.set(r, 4, null);
     sh.heights.set(r, 26);
     r++;
     for (const t of targets) {
-      sh.set(r, 3, `Go to ${t.name} →`, S.bigLink);
+      sh.set(r, 3, `Open ${t.name} →`, S.bigLink);
       sh.links.push({ ref: ref(r, 3), location: `${quoteSheet(t.name)}!A1` });
-      sh.set(r, 4, t.what, S.stepText);
-      sh.heights.set(r, Math.max(22, Math.ceil(t.what.length / 70) * 17 + 6));
+      const what = first && t === targets[0] ? `${sentence(t.what)} ${EXAMPLE_INSTRUCTION}` : t.what;
+      sh.set(r, 4, what, S.stepText);
+      sh.heights.set(r, Math.max(22, Math.ceil(what.length / 70) * 17 + 6));
       r++;
     }
     r++;
   };
-  step(1, "Type your first records", [g.first]);
+  step(1, "Type your first records", [g.first], true);
   if (g.then.length) step(2, "Fill in the other input tabs", g.then);
   step(g.then.length ? 3 : 2, "Read your results", [{ name: "Dashboard", what: g.dashboard }]);
+  // Contents: every tab in order, each a working link with one plain line about what it is for.
+  sh.set(r, 2, "What's inside", S.h2);
+  sh.set(r, 3, null, S.h2);
+  sh.set(r, 4, null, S.h2);
+  r++;
+  const contents: { name: string; what: string }[] = [
+    { name: g.first.name, what: g.first.what },
+    ...g.then,
+    { name: "Dashboard", what: g.dashboard },
+    ...(g.settings ? [{ name: "Settings", what: g.settings }] : []),
+  ];
+  contents.forEach((t, i) => {
+    sh.set(r, 2, String(i + 1), { color: SLATE, size: 11, h: "center", v: "center" });
+    sh.set(r, 3, `Open ${t.name} →`, S.bigLink);
+    sh.links.push({ ref: ref(r, 3), location: `${quoteSheet(t.name)}!A1` });
+    sh.set(r, 4, sentence(t.what), S.stepText);
+    sh.heights.set(r, Math.max(22, Math.ceil(t.what.length / 70) * 17 + 6));
+    r++;
+  });
+  r++;
   sh.set(r, 2, "Key", S.h2);
   sh.set(r, 3, null, S.h2);
   sh.set(r, 4, null, S.h2);
@@ -151,12 +185,11 @@ function startSheet(spec: WorkbookSpec, g: StartInfo): SheetModel {
   sh.set(r, 3, "EXAMPLE 1 / 2 (orange)", { ...S.example, size: 10 });
   sh.set(r++, 4, "Two made-up rows on each input tab showing where everything goes. Type your own data over them, then add more rows directly underneath.", S.body);
   sh.heights.set(r - 1, 34);
-  if (g.settings) {
-    r++;
-    sh.set(r, 3, "Settings →", S.link);
-    sh.links.push({ ref: ref(r, 3), location: `${quoteSheet("Settings")}!A1` });
-    sh.set(r, 4, g.settings, S.muted);
-  }
+  r++;
+  const built = new Date(spec.builtAt);
+  const when = Number.isNaN(built.getTime()) ? "" : built.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  sh.set(r, 3, `Made with Forge AI${when ? ` · ${when}` : ""} · Your data stays in this file.`, S.muted);
+  sh.merge(r, 3, r, 4);
   return sh;
 }
 
@@ -170,6 +203,8 @@ function dash(spec: WorkbookSpec, sub: string, sample: string): SheetModel {
   const sh = new SheetModel("Dashboard");
   frame(sh, `${spec.businessName} · Dashboard`, sub, 12, sample, "E0A030");
   for (let c = 2; c <= 13; c++) sh.width(c, 13.5);
+  sh.protected = true;
+  sh.printTitleRows = { first: 1, last: 2 };
   return sh;
 }
 function kpi(sh: SheetModel, i: number, label: string, f: string, fmt: string | undefined, note: string) {
@@ -229,7 +264,7 @@ async function recipeWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   settings.merge(4, 2, 4, 8);
   settings.heights.set(4, 20);
 
-  const EX = "EXAMPLE rows: type your own over them, then keep adding rows underneath.";
+  const EX = "Example rows are made up — type your own data over them, then add more rows underneath.";
   // ---- Ingredients (first input tab)
   const ing = new SheetModel("Ingredients");
   frame(ing, "1 · Ingredients: what you buy", `One row per thing you buy, at the price per pack. ${EX}`, 11, SAMPLE);
@@ -417,7 +452,7 @@ async function recipeWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   for (let c = 3; c <= 13; c++) d.set(25, c, null, S.h2);
 
   const start = startSheet(spec, {
-    first: { name: "Ingredients", what: "List what you buy and what each pack costs. Type over the 2 orange EXAMPLE rows, then add rows below." },
+    first: { name: "Ingredients", what: "List what you buy and what each pack costs." },
     then: [
       { name: "Menu", what: "Each menu item and its price." },
       { name: "Recipes", what: "How much of each ingredient goes into each item (use the IDs, e.g. M-001 + I-001)." },
@@ -463,7 +498,7 @@ async function jobsWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   settings.merge(4, 2, 4, 8);
 
   const jobs = new SheetModel("Jobs");
-  frame(jobs, "1 · Jobs: one row per job", "Type each job in a row. Costs, profit, margin and due-date flags calculate by themselves. EXAMPLE rows: type your own over them, then keep adding rows underneath.", 18, SAMPLE);
+  frame(jobs, "1 · Jobs: one row per job", "Type each job in a row. Costs, profit, margin and due-date flags calculate by themselves. Example rows are made up — type your own data over them, then add more rows underneath.", 18, SAMPLE);
   const J = "tblJobs";
   const rowsJ: (string | number | null)[][] = [
     ["J-1001", "Maple Dental", "Installation", "Alex Rivera", "In Progress", 2400, 14, 780, asOf + 3, "Phase 1 of 2"],
@@ -496,7 +531,6 @@ async function jobsWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   cfText(jobs, jobsT, "Flag", "Check inputs", RED);
   checkCF(jobs, jobsT, "Check");
   jobs.cfs.push({ sqref: `P${jobsT.first}:P${jobsT.last + 200}`, kind: "expr", formula: `AND(ISNUMBER(P${jobsT.first}),P${jobsT.first}<0)`, dxf: { color: "9B1C1C", bold: true } });
-  jobs.cfs.push({ sqref: `O${jobsT.first}:O${jobsT.last + 200}`, kind: "dataBar", color: "9CC9BB" });
 
   const d = dash(spec, "Live summary of the Jobs sheet and team workload", SAMPLE);
   kpi(d, 0, "Open jobs", `COUNTIF(${tc(J, "Open")},"Yes")`, INT, "quoted, booked or in progress");
@@ -543,7 +577,7 @@ async function jobsWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   for (let c = 3; c <= 13; c++) d.set(26, c, null, S.h2);
 
   const start = startSheet(spec, {
-    first: { name: "Jobs", what: "One row per job: client, service, technician, status, quote, hours, parts and due date. Type over the 2 orange EXAMPLE rows, then add rows below." },
+    first: { name: "Jobs", what: "One row per job: client, service, technician, status, quote, hours, parts and due date." },
     then: [],
     dashboard: "Open jobs, overdue jobs, pipeline value, profit and charts update by themselves.",
     settings: "Your technicians and hourly costs, statuses and service types. Add your team here first if the names differ.",
@@ -588,9 +622,16 @@ async function customWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   });
   settings.set(4, 2, "Add rows under a list to add more dropdown choices.", S.muted);
   const hasLists = listCol > 2;
+  /** One plain line about what a table is for. Never a bare column count — that reads as unfinished. */
+  const purposeOf = (t: CustomTable): string => {
+    const p = (t.purpose || "").replace(/\s+/g, " ").trim();
+    if (p) return p.length > 140 ? `${p.slice(0, 137).trimEnd()}…` : p;
+    const cols = t.columns.map((c) => c.header).filter(Boolean);
+    return `Track ${cols.slice(0, 4).join(", ")}${cols.length > 4 ? ", and more" : ""}.`;
+  };
   tables.forEach((t, ti) => {
     const sh = new SheetModel(t.name);
-    frame(sh, `${ti + 1} · ${t.name}`, `${t.purpose || `Data for ${spec.businessName}`} EXAMPLE rows: type your own over them, then keep adding rows underneath.`.slice(0, 240), Math.max(4, t.columns.length), SAMPLE);
+    frame(sh, `${ti + 1} · ${t.name}`, `${sentence(purposeOf(t))} Example rows are made up — type your own data over them, then add more rows underneath.`.slice(0, 240), Math.max(4, t.columns.length), SAMPLE);
     let base = "tbl" + (t.name.replace(/[^A-Za-z0-9]/g, "") || "Data").slice(0, 20);
     if (/^\d/.test(base)) base = "t" + base;
     let tn = base;
@@ -626,11 +667,6 @@ async function customWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
     sh.validations.forEach((v) => {
       if (v.type === "decimal" && v.formula1 === String(-1e9)) v.formula1 = "0";
     });
-    const numeric = t.columns.find((c) => c.type === "currency" || c.type === "number");
-    if (numeric) {
-      const L = colL(out.col(numeric.header));
-      sh.cfs.push({ sqref: `${L}${out.first}:${L}${out.last + 200}`, kind: "dataBar", color: "9CC9BB" });
-    }
     sheets.push(sh);
     outs.push({ t, out, name: t.name, sh, tbl: tn });
   });
@@ -696,9 +732,9 @@ async function customWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
     charts.push({ type: "col", title: "Records per sheet", cat: `${dn}!$B$${sr + 1}:$B$${sr + outs.length}`, series: [{ name: "Records", val: `${dn}!$D$${sr + 1}:$D$${sr + outs.length}` }], labels: true, fmt: "0", from: { col: 1, row: chartTop }, to: { col: 7, row: chartTop + 18 } });
   }
   d.charts = charts;
-  const what = (o: (typeof outs)[number]) => (o.t.purpose || `${o.t.columns.length} columns to fill in.`).slice(0, 140);
+  const what = (o: (typeof outs)[number]) => purposeOf(o.t);
   const start = startSheet(spec, {
-    first: { name: outs[0]!.name, what: `${what(outs[0]!)} Type over the 2 orange EXAMPLE rows, then add rows below.` },
+    first: { name: outs[0]!.name, what: what(outs[0]!) },
     then: outs.slice(1).map((o) => ({ name: o.name, what: what(o) })),
     dashboard: "Record counts, totals and charts update by themselves as you add or change rows.",
     settings: hasLists ? "Dropdown lists used by the input tabs. Add a row under a list to add a choice." : undefined,

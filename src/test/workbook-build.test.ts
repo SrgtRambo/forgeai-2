@@ -47,7 +47,66 @@ const cafeDraft = { title: "Harbor Street café workbook", summary: "Stock, marg
   { name: "Dashboard", columns: [{ header: "Metric" }, { header: "Value" }] },
 ], validations: [{ sheet: "Weekly Stock", range: "B2:B100", rule: "list:Coffee,Dairy,Packaging,Bakery" }] };
 
+describe("Start Here is professional", () => {
+  async function readBook(bytes: Uint8Array) {
+    const JSZip = (await import("jszip")).default;
+    const z = await JSZip.loadAsync(bytes);
+    const xml = async (p: string) => (await z.file(p)?.async("string")) ?? "";
+    const strings = [...(await xml("xl/sharedStrings.xml")).matchAll(/<si><t xml:space="preserve">(.*?)<\/t><\/si>/g)].map((m) => m[1] ?? "");
+    const sheetText = async (n: number) => {
+      const s = await xml(`xl/worksheets/sheet${n}.xml`);
+      return [...s.matchAll(/<c r="[A-Z]+\d+"[^>]*t="s"><v>(\d+)<\/v><\/c>/g)].map((m) => strings[Number(m[1])] ?? "").join("\n");
+    };
+    return { xml, strings, sheetText };
+  }
+  it("links show the tab name, never a cell address, and Start Here reads like a finished workbook", async () => {
+    const cases: [Brief, unknown, string, string[]][] = [
+      [cafe, cafeDraft, "custom", ["Weekly Stock", "Menu Margin", "Monthly Sales", "Dashboard", "Settings"]],
+      [PRODUCT_SAMPLES.spreadsheet, null, "auto", ["Ingredients", "Menu", "Recipes", "Stock", "Monthly Sales", "Dashboard", "Settings"]],
+      [plumbing, null, "auto", ["Jobs", "Dashboard", "Settings"]],
+    ];
+    for (const [b, p, mode, tabs] of cases) {
+      const { spec, problems } = buildSpec(b, p as never, mode as never, new Date("2026-03-10T12:00:00Z"));
+      expect(problems).toEqual([]);
+      const { bytes } = await buildWorkbook(spec!);
+      const book = await readBook(bytes);
+      const startXml = await book.xml("xl/worksheets/sheet1.xml");
+      // the bug Jones screenshotted: hyperlink display text was the cell address ("C5")
+      expect(startXml).not.toMatch(/display="[A-Z]+\d+"/);
+      expect(startXml).not.toContain("display=");
+      const start = await book.sheetText(1);
+      expect(start).not.toMatch(/\b[A-Z]{1,3}\d+\b/);
+      expect(start).not.toMatch(/from your draft|Three steps, then it is yours/i);
+      expect(start).toContain("What's inside");
+      for (const t of tabs) {
+        expect(start).toContain(`Open ${t} →`);
+        expect(startXml).toContain(`location="'${t}'!A1"`);
+      }
+      // every tab is a real tab in the file, in order
+      const wb = await book.xml("xl/workbook.xml");
+      const tabNames = [...wb.matchAll(/<sheet name="([^"]+)"/g)].map((m) => m[1]);
+      expect(tabNames).toEqual(["Start Here", ...tabs]);
+      expect(wb).toContain("_xlnm.Print_Titles");
+    }
+  });
+  it("protects formula cells and leaves input cells editable", async () => {
+    const { spec } = buildSpec(PRODUCT_SAMPLES.spreadsheet, null, "auto", new Date("2026-03-10T12:00:00Z"));
+    const { bytes } = await buildWorkbook(spec!);
+    const book = await readBook(bytes);
+    const styles = await book.xml("xl/styles.xml");
+    expect(styles).toContain('<protection locked="0"/>');
+    for (let n = 2; n <= 8; n++) {
+      const s = await book.xml(`xl/worksheets/sheet${n}.xml`);
+      expect(s).toContain("<sheetProtection");
+    }
+    const start = await book.xml("xl/worksheets/sheet1.xml");
+    expect(start).not.toContain("<sheetProtection");
+  });
+});
+
 describe("usable workbooks", () => {
+  it("custom mode with the café draft is a custom workbook of the draft's tabs, never jobs", async () => {
+});
   it("custom mode with the café draft is a custom workbook of the draft's tabs, never jobs", async () => {
     const { spec, problems } = buildSpec(cafe, cafeDraft, "custom");
     expect(problems).toEqual([]);

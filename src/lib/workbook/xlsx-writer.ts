@@ -35,6 +35,8 @@ export interface StyleDef {
   wrap?: boolean;
   indent?: number;
   underline?: boolean;
+  /** false = the cell stays editable when the sheet is protected. Defaults to locked. */
+  locked?: boolean;
 }
 
 export interface DataValidation {
@@ -92,6 +94,12 @@ export class SheetModel {
   grid = true;
   zoom?: number;
   landscape = true;
+  /** When true, the sheet is protected: formula/label cells can't be edited, input cells (locked: false) stay editable. */
+  protected?: boolean;
+  /** Rows repeated at the top of every printed page, e.g. the table header rows. */
+  printTitleRows?: { first: number; last: number };
+  /** When true, the sheet prints on a single page tall (fit to page). Use for the Start Here guide. */
+  fitOnePageTall?: boolean;
   constructor(public name: string) {}
   set(row: number, col: number, v: string | number | boolean | null | undefined, s?: StyleDef) {
     const key = ref(row, col);
@@ -179,7 +187,8 @@ export async function writeXlsx(
       d.h || d.v || d.wrap || d.indent
         ? `<alignment${d.h ? ` horizontal="${d.h}"` : ""} vertical="${d.v ?? "center"}"${d.wrap ? ' wrapText="1"' : ""}${d.indent ? ` indent="${d.indent}"` : ""}/>`
         : `<alignment vertical="center"/>`;
-    const xf = `<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">${align}</xf>`;
+    const protection = d.locked === false ? `<protection locked="0"/>` : "";
+    const xf = `<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">${align}${protection}</xf>`;
     xfs.push(xf);
     const id = xfs.length - 1;
     xfIndex.set(key, id);
@@ -275,7 +284,7 @@ export async function writeXlsx(
           .join("")}</dataValidations>`
       : "";
     const linkXml = sh.links.length
-      ? `<hyperlinks>${sh.links.map((l) => `<hyperlink ref="${l.ref}" location="${esc(l.location)}" display="${esc(l.ref)}"/>`).join("")}</hyperlinks>`
+      ? `<hyperlinks>${sh.links.map((l) => `<hyperlink ref="${l.ref}" location="${esc(l.location)}"/>`).join("")}</hyperlinks>`
       : "";
     // tables
     const tableParts: string[] = [];
@@ -331,7 +340,7 @@ export async function writeXlsx(
       );
     zip.file(
       `xl/worksheets/sheet${n}.xml`,
-      `${HDR}<worksheet ${NS} ${RNS}><sheetPr>${sh.tabColor ? `<tabColor rgb="FF${sh.tabColor}"/>` : ""}<pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${ref(maxR, maxC)}"/><sheetViews><sheetView workbookViewId="0"${si === 0 ? ' tabSelected="1"' : ""}${sh.grid ? "" : ' showGridLines="0"'}${sh.zoom ? ` zoomScale="${sh.zoom}"` : ""}>${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/>${cols ? `<cols>${cols}</cols>` : ""}<sheetData>${rowsXml}</sheetData>${sh.merges.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : ""}${cfXml}${dvXml}${linkXml}<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="${sh.landscape ? "landscape" : "portrait"}" fitToWidth="1" fitToHeight="0"/>${drawingTag}${tableParts.length ? `<tableParts count="${tableParts.length}">${tableParts.join("")}</tableParts>` : ""}</worksheet>`,
+      `${HDR}<worksheet ${NS} ${RNS}><sheetPr>${sh.tabColor ? `<tabColor rgb="FF${sh.tabColor}"/>` : ""}<pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${ref(maxR, maxC)}"/><sheetViews><sheetView workbookViewId="0"${si === 0 ? ' tabSelected="1"' : ""}${sh.grid ? "" : ' showGridLines="0"'}${sh.zoom ? ` zoomScale="${sh.zoom}"` : ""}>${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/>${cols ? `<cols>${cols}</cols>` : ""}<sheetData>${rowsXml}</sheetData>${sh.protected ? `<sheetProtection sheet="1" formatCells="0" formatColumns="0" formatRows="0" insertColumns="0" insertRows="0" deleteColumns="0" deleteRows="0" sort="0" autoFilter="0"/>` : ""}${sh.merges.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map((m) => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : ""}${cfXml}${dvXml}${linkXml}<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="${sh.landscape ? "landscape" : "portrait"}" fitToWidth="1" fitToHeight="${sh.fitOnePageTall ? "1" : "0"}"/>${drawingTag}${tableParts.length ? `<tableParts count="${tableParts.length}">${tableParts.join("")}</tableParts>` : ""}</worksheet>`,
     );
     contentOverrides.push(`<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`);
     wbSheets.push(`<sheet name="${esc(sh.name)}" sheetId="${n}" r:id="rId${n}"/>`);
@@ -341,9 +350,12 @@ export async function writeXlsx(
   wbRels.push(`<Relationship Id="rId${k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`);
   wbRels.push(`<Relationship Id="rId${k + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>`);
   const names = (meta.names ?? []).map((n) => `<definedName name="${n.name}">${esc(n.ref)}</definedName>`).join("");
+  const printTitles = sheets
+    .map((sh, si) => (sh.printTitleRows ? `<definedName name="_xlnm.Print_Titles" localSheetId="${si}">${quoteSheet(sh.name)}!$${sh.printTitleRows.first}:$${sh.printTitleRows.last}</definedName>` : ""))
+    .join("");
   zip.file(
     "xl/workbook.xml",
-    `${HDR}<workbook ${NS} ${RNS}><workbookPr defaultThemeVersion="124226"/><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="28800" windowHeight="16000" activeTab="0"/></bookViews><sheets>${wbSheets.join("")}</sheets>${names ? `<definedNames>${names}</definedNames>` : ""}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`,
+    `${HDR}<workbook ${NS} ${RNS}><workbookPr defaultThemeVersion="124226"/><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="28800" windowHeight="16000" activeTab="0"/></bookViews><sheets>${wbSheets.join("")}</sheets>${names || printTitles ? `<definedNames>${names}${printTitles}</definedNames>` : ""}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`,
   );
   zip.file("xl/_rels/workbook.xml.rels", `${HDR}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${wbRels.join("")}</Relationships>`);
   zip.file(
