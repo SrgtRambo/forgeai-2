@@ -38,6 +38,22 @@ const calcCell = (fmt?: string, h?: StyleDef["h"]): StyleDef => ({ fill: "EEF1F5
 
 export const tr = (t: string, c: string) => `${t}[[#This Row],[${c}]]`;
 export const tc = (t: string, c: string) => `${t}[${c}]`;
+/** Rows in a Check column that actually have data and are flagged. Blank rows (whose guarded
+ *  Check formula returns "") are neither OK nor flagged, so they must not count — ROWS() minus
+ *  COUNTIF("OK") would count every blank row in the deep block as a problem. SUMPRODUCT with
+ *  explicit comparisons is unambiguous in Excel, LibreOffice and Google Sheets: a cell holding
+ *  "" (whether truly blank or a formula result) is not <>"", so it contributes 0. */
+const flagged = (t: string) => `SUMPRODUCT((${tc(t, "Check")}<>"OK")*(${tc(t, "Check")}<>""))`;
+/** Rows in a custom table that have anything typed in them. Blank rows count as nothing, and a
+ *  partially filled row still counts — its values already flow into the SUM totals, so the
+ *  record count must agree with them. */
+const rowsWithData = (tbl: string, cols: CustomTable["columns"]) => {
+  const inputs = cols.filter((c) => !c.calc).map((c) => tc(tbl, c.header));
+  if (!inputs.length) return "0";
+  // each comparison is parenthesised: <> binds looser than +, so bare `A<>""+B<>""` would
+  // parse as chained comparisons instead of a sum of booleans
+  return `SUMPRODUCT(--((${inputs.map((r) => `(${r}<>"")`).join("+")})>0))`;
+};
 
 interface Col { name: string; calc?: string; fmt?: string; w?: number; h?: StyleDef["h"]; hint?: string }
 interface TableOut { first: number; last: number; col: (name: string) => number; range: (name: string) => string }
@@ -133,9 +149,9 @@ const DV_END = 2000;
  *  Sheets drops the Excel Table object on import and converts structured refs to the example
  *  rows only, which silently breaks every cross-row formula below them. The table parts keep
  *  their structured `calculatedColumnFormula` (Excel metadata for the table object itself).
- *  Deliberately NOT run on the Dashboard: its KPI formulas use ROWS() over a table column, and
- *  a deep range there would count blank rows as flagged checks. The dashboard keeps structured
- *  refs, which Sheets converts to the example rows on import — its current behaviour. */
+ *  The Dashboard is included: its KPIs aggregate the same deep ranges, and the "Data checks
+ *  to fix" KPI counts flagged rows with SUMPRODUCT instead of ROWS(), so blank rows in the
+ *  deep block contribute nothing. */
 function resolveTableRefs(sheets: SheetModel[]): void {
   const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const registry = new Map<string, { sheet: string; cols: Map<string, string>; first: number; last: number }>();
@@ -489,7 +505,7 @@ async function recipeWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   kpi(d, 8, "Ingredients to reorder", `COUNTIF(${tc(K, "Reorder Flag")},"REORDER")`, INT, "at or under reorder point");
   kpi(d, 9, "Estimated reorder spend", `SUM(${tc(K, "Est Order Cost")})`, MONEY0, "whole packs, topping up to par");
   kpi(d, 10, "Stock value on hand", `SUM(${tc(K, "Stock Value")})`, MONEY0, "at current pack costs");
-  kpi(d, 11, "Data checks to fix", `(ROWS(${tc(M, "Check")})-COUNTIF(${tc(M, "Check")},"OK"))+(ROWS(${tc(I, "Check")})-COUNTIF(${tc(I, "Check")},"OK"))+(ROWS(${tc(R, "Check")})-COUNTIF(${tc(R, "Check")},"OK"))+(ROWS(${tc(Z, "Check")})-COUNTIF(${tc(Z, "Check")},"OK"))`, INT, "rows flagged in a Check column");
+  kpi(d, 11, "Data checks to fix", `${flagged(M)}+${flagged(I)}+${flagged(R)}+${flagged(Z)}`, INT, "rows flagged in a Check column");
   const LR = 18;
   const reorderRows = [1, 2, 3, 4, 5].map((k) => [
     `IFERROR(INDEX(${tc(K, "Ingredient")},MATCH(${k},${tc(K, "Reorder No")},0)),"${k === 1 ? "Nothing to reorder" : ""}")`,
@@ -534,7 +550,7 @@ async function recipeWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
     settings: "Target margin, units and dropdown lists. Change only if you need to.",
   });
   const all = ordered(start, [ing, menu, rec, stock, sales], d, settings);
-  resolveTableRefs(all.filter((s) => s.name !== "Dashboard"));
+  resolveTableRefs(all);
   return writeXlsx(all, {
     title: spec.title,
     names: [
@@ -614,7 +630,7 @@ async function jobsWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   kpi(d, 5, "Profit on finished jobs", `SUMIFS(${tc(J, "Profit")},${tc(J, "Status")},"Completed")+SUMIFS(${tc(J, "Profit")},${tc(J, "Status")},"Invoiced")`, MONEY0, "completed and invoiced");
   kpi(d, 6, "Average margin", `IFERROR(AVERAGEIFS(${tc(J, "Margin %")},${tc(J, "Check")},"OK",${tc(J, "Status")},"<>Cancelled"),0)`, PCT, "excludes cancelled jobs");
   kpi(d, 7, "Open labour hours", `SUMIFS(${tc(J, "Hours")},${tc(J, "Open")},"Yes")`, "#,##0.0", "estimated hours still to deliver");
-  kpi(d, 8, "Data checks to fix", `ROWS(${tc(J, "Check")})-COUNTIF(${tc(J, "Check")},"OK")`, INT, "rows flagged in the Check column");
+  kpi(d, 8, "Data checks to fix", flagged(J), INT, "rows flagged in the Check column");
   const od = [1, 2, 3, 4, 5].map((k) => [
     `IFERROR(INDEX(${tc(J, "Job ID")},MATCH(${k},${tc(J, "Overdue No")},0)),"${k === 1 ? "Nothing overdue" : ""}")`,
     `IFERROR(INDEX(${tc(J, "Client")},MATCH(${k},${tc(J, "Overdue No")},0)),"")`,
@@ -656,7 +672,7 @@ async function jobsWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
     settings: "Your technicians and hourly costs, statuses and service types. Add your team here first if the names differ.",
   });
   const all = ordered(start, [jobs], d, settings);
-  resolveTableRefs(all.filter((s) => s.name !== "Dashboard"));
+  resolveTableRefs(all);
   return writeXlsx(all, {
     title: spec.title,
     names: [
@@ -750,7 +766,7 @@ async function customWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   const sumCols: { tbl: string; col: string; label: string; fmt: string | undefined; avg?: boolean }[] = [];
   for (const o of outs) {
     if (k >= 8) break;
-    kpi(d, k++, `${o.t.name} records`.slice(0, 40), `COUNTA(${tc(o.tbl, o.t.columns[0]!.header)})`, INT, `rows in ${o.t.name}`);
+    kpi(d, k++, `${o.t.name} records`.slice(0, 40), rowsWithData(o.tbl, o.t.columns), INT, `rows in ${o.t.name}`);
   }
   for (const o of outs)
     for (const c of o.t.columns) {
@@ -802,7 +818,7 @@ async function customWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
     d.set(sr, 4, "Records", { bold: true, size: 10 });
     outs.forEach((o, j) => {
       d.set(sr + 1 + j, 2, o.t.name, { size: 10 });
-      d.formula(sr + 1 + j, 4, `COUNTA(${tc(o.tbl, o.t.columns[0]!.header)})`, { size: 10, fmt: INT });
+      d.formula(sr + 1 + j, 4, rowsWithData(o.tbl, o.t.columns), { size: 10, fmt: INT });
     });
     charts.push({ type: "col", title: "Records per sheet", cat: `${dn}!$B$${sr + 1}:$B$${sr + outs.length}`, series: [{ name: "Records", val: `${dn}!$D$${sr + 1}:$D$${sr + outs.length}` }], labels: true, fmt: "0", from: { col: 1, row: chartTop }, to: { col: 7, row: chartTop + 18 } });
   }
@@ -815,7 +831,7 @@ async function customWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
     settings: hasLists ? "Dropdown lists used by the input tabs. Add a row under a list to add a choice." : undefined,
   });
   const all = ordered(start, sheets, d, hasLists ? settings : undefined);
-  resolveTableRefs(all.filter((s) => s.name !== "Dashboard"));
+  resolveTableRefs(all);
   return writeXlsx(all, { title: spec.title, names });
 }
 

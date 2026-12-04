@@ -223,20 +223,28 @@ describe("formatting runs deep", () => {
     const { spec } = buildSpec(PRODUCT_SAMPLES.spreadsheet, null, "auto", new Date("2026-03-10T12:00:00Z"));
     const { bytes, sheets } = await buildWorkbook(spec!);
     const book = await readBook(bytes);
-    // every sheet except the Dashboard: no structured refs left in any cell formula — Google Sheets
-    // drops the table object on import and converts structured refs to the example rows only, which
-    // would silently break every lookup / duplicate check / SUMIFS below them
+    // every sheet including the Dashboard: no structured refs left in any cell formula — Google
+    // Sheets drops the table object on import and converts structured refs to the example rows
+    // only, which would silently break every lookup / duplicate check / SUMIFS below them
     for (let i = 0; i < sheets.length; i++) {
-      if (sheets[i] === "Dashboard") continue;
       const xml = await book.xml(`xl/worksheets/sheet${i + 1}.xml`);
       expect(xml).not.toContain("[[#This Row]");
       expect(xml).not.toMatch(/tbl[A-Za-z0-9_]+\[[^\]]+\]/);
     }
-    // the Dashboard deliberately keeps structured refs: its ROWS() KPIs count the table body, and a
-    // deep range there would count blank rows as flagged checks
+    // the Dashboard aggregates the deep block too: totals over $5:$500, and the checks KPI counts
+    // flagged rows with SUMPRODUCT (blank rows are neither OK nor flagged) — no ROWS() anywhere
     const dash = await book.xml(`xl/worksheets/sheet${sheets.indexOf("Dashboard") + 1}.xml`);
-    expect(dash).toContain("tblSales[Revenue]");
-    expect(dash).toContain("ROWS(tblMenu[Check])");
+    expect(dash).not.toContain("ROWS(");
+    expect(cellFormula(dash, "B6")).toBe(
+      `SUMIFS('Monthly Sales'!$G$5:$G$500,'Monthly Sales'!$J$5:$J$500,DATE(YEAR(SelectedMonth),MONTH(SelectedMonth),1))`,
+    );
+    expect(cellFormula(dash, "H14")).toBe(`SUM('Stock'!$N$5:$N$500)`);
+    expect(cellFormula(dash, "K14")).toBe(
+      `SUMPRODUCT(('Menu'!$N$5:$N$500<>"OK")*('Menu'!$N$5:$N$500<>""))` +
+        `+SUMPRODUCT(('Ingredients'!$L$5:$L$500<>"OK")*('Ingredients'!$L$5:$L$500<>""))` +
+        `+SUMPRODUCT(('Recipes'!$J$5:$J$500<>"OK")*('Recipes'!$J$5:$J$500<>""))` +
+        `+SUMPRODUCT(('Monthly Sales'!$K$5:$K$500<>"OK")*('Monthly Sales'!$K$5:$K$500<>""))`,
+    );
 
     const ing = await book.xml("xl/worksheets/sheet2.xml");
     // unit lookup: the Settings list range, not the example rows
@@ -261,6 +269,31 @@ describe("formatting runs deep", () => {
     expect(cellFormula(jobs, "S100")).toContain("COUNTIF('Jobs'!$B$5:$B$500,B100)");
     expect(cellFormula(jobs, "S100")).toContain("MATCH(E100,'Settings'!$B$9:$B$11,0)");
     expect(cellFormula(jobs, "S100")).toContain("MATCH(F100,'Settings'!$E$9:$E$14,0)");
+    // jobs Dashboard: checks KPI is SUMPRODUCT over the deep Check range, no ROWS()
+    const jobsDash = await jobsBook.xml("xl/worksheets/sheet3.xml");
+    expect(jobsDash).not.toContain("ROWS(");
+    expect(jobsDash).not.toMatch(/tbl[A-Za-z0-9_]+\[[^\]]+\]/);
+    expect(cellFormula(jobsDash, "B14")).toBe(
+      `SUMPRODUCT(('Jobs'!$S$5:$S$500<>"OK")*('Jobs'!$S$5:$S$500<>""))`,
+    );
+    expect(cellFormula(jobsDash, "B6")).toBe(`COUNTIF('Jobs'!$L$5:$L$500,"Yes")`);
+    expect(cellFormula(jobsDash, "K6")).toBe(`SUMIFS('Jobs'!$G$5:$G$500,'Jobs'!$L$5:$L$500,"Yes")`);
+  });
+
+  it("custom Dashboard counts rows with data and totals the deep block", async () => {
+    const { spec, problems } = buildSpec(cafe, cafeDraft, "custom", new Date("2026-03-10T12:00:00Z"));
+    expect(problems).toEqual([]);
+    const { bytes, sheets } = await buildWorkbook(spec!);
+    const book = await readBook(bytes);
+    const dash = await book.xml(`xl/worksheets/sheet${sheets.indexOf("Dashboard") + 1}.xml`);
+    expect(dash).not.toMatch(/tbl[A-Za-z0-9_]+\[[^\]]+\]/);
+    expect(dash).not.toContain("COUNTA(");
+    // records = rows with anything typed in them (any input column), not COUNTA of one column —
+    // a calc column would count all 496 deep rows, and a partially filled row still counts
+    expect(cellFormula(dash, "B6")).toBe(
+      `SUMPRODUCT(--((('Weekly Stock'!$B$5:$B$500<>"")+('Weekly Stock'!$C$5:$C$500<>"")+('Weekly Stock'!$D$5:$D$500<>"")+('Weekly Stock'!$E$5:$E$500<>"")+('Weekly Stock'!$F$5:$F$500<>""))>0))`,
+    );
+    expect(cellFormula(dash, "H10")).toBe(`SUM('Weekly Stock'!$G$5:$G$500)`);
   });
 });
 describe("usable workbooks", () => {
