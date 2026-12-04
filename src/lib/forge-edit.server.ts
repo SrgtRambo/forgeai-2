@@ -9,10 +9,14 @@
 // Follows the same shape as src/lib/forge-generate.server.ts.
 import {
   GENERATION_SEED, GENERATION_TEMPERATURE, LIMITS,
-  GenerationCostBudget, extractUsage, recordAuthFailure, regoloTrialFree,
-  resolveConfiguredProviders, resolveCostCapUsd, roundCostUsd, streamNdjson,
+  GenerationCostBudget, costBody, extractUsage, recordAuthFailure, regoloTrialFree,
+  resolveConfiguredProviders, resolveCostCapUsd, streamNdjson,
   type Provider, type ProviderId, type StageEvent,
 } from "./forge-generate.server";
+import {
+  DailySpendBudget, createSupabaseDailySpendStore, resolveDailySpendCapUsd, secondsUntilUtcMidnight, utcDayString,
+  type DailySpendStore,
+} from "./daily-spend.server";
 import { cleanPlan, SECTION_TYPES, type SitePlan } from "./site-plan";
 import { SITE_DESIGN_CHOICES, type SiteDesignPlan } from "./site-design";
 import { checkPlan } from "./site-validate";
@@ -49,6 +53,15 @@ export interface EditDeps {
    *  forge-generate.server). Absent: FORGE_GENERATION_COST_CAP_USD,
    *  then the default. */
   costCapUsd?: number;
+  /** Daily spend ledger (see daily-spend.server). Absent: the daily
+   *  cap is unenforced and the cost object says so — tests run
+   *  without a ledger, production wires the Supabase store in
+   *  respond(). */
+  dailySpend?: DailySpendStore;
+  /** Daily spend cap override in USD (see resolveDailySpendCapUsd).
+   *  Absent: FORGE_DAILY_SPEND_CAP_USD, then the default. 0 disables
+   *  the daily cap. */
+  dailySpendCapUsd?: number;
   /** Total wall-clock budget override for the whole edit chain (see
    *  EDIT_TIME_BUDGET_MS). Tests pass a small value so a dead provider
    *  can be proven to time out without waiting five minutes. */
@@ -226,6 +239,18 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
     if (claim === "user_limit") return json(429, { error: `You have reached the limit of ${LIMITS.perUser} drafts per hour. Please try again later.` }, { "Retry-After": "600" });
     if (claim === "daily_cap") return json(429, { error: "The studio has reached today's generation limit. Please try again tomorrow." }, { "Retry-After": "3600" });
 
+    // The daily spend cap, same as generation: today's total across
+    // all users, read once before any billable attempt. Unenforced
+    // when the ledger cannot be read — the cap never blocks an edit
+    // it cannot measure (see daily-spend.server).
+    const dailyCapUsd = resolveDailySpendCapUsd(deps.env, deps.dailySpendCapUsd);
+    const daily = await DailySpendBudget.load(dailyCapUsd, deps.dailySpend, utcDayString(nowMs));
+    if (daily.enforced && (daily.spentUsd as number) >= dailyCapUsd) {
+      return json(429, {
+        error: `Today's generation spend ($${(daily.spentUsd as number).toFixed(2)}) has reached the $${dailyCapUsd.toFixed(2)} daily limit. Please try again tomorrow.`,
+      }, { "Retry-After": String(secondsUntilUtcMidnight(nowMs)) });
+    }
+
     const baseMessage = buildUserMessage(req, plan, message, history);
     // Seeded with the providers that could not even be tried, so a failed
     // edit names them too — a skipped Regolo (trial ended, auth failed)
@@ -236,6 +261,9 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
     // for this edit, binding before every attempt.
     const budget = new GenerationCostBudget(resolveCostCapUsd(deps.env, deps.costCapUsd), regoloTrialFree(nowMs));
     let costCapHit = false;
+    // The daily cap hit this edit: the chain stops with a 429 naming
+    // the daily limit, not the generic "could not be applied" sentence.
+    let dailyCapHit = false;
     // The whole chain — every provider, both attempts — must finish inside
     // the time budget (R7): without it a dead provider can hold the edit
     // for 8 × 120s while the user stares at a spinner. Elapsed time is
@@ -281,6 +309,17 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
           diagnostics.push(`${provider.id}: skipped — edit cost $${budget.spentUsd.toFixed(4)} + projected $${budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS).toFixed(4)} would exceed the $${budget.capUsd} per-generation limit`);
           break;
         }
+        // The daily cap binds the same way, on today's total: today's
+        // spend at run start, plus what this edit has already spent,
+        // plus this attempt's worst-case projection. A free provider's
+        // projection is $0, so it is never blocked — and an unenforced
+        // budget (no ledger yet) never blocks either.
+        if (daily.wouldExceed(budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS), budget.spentUsd)) {
+          dailyCapHit = true;
+          logEditAttempt({ provider: provider.id, httpStatus: null, outcome: "daily_spend_cap" });
+          diagnostics.push(`${provider.id}: skipped — today's spend $${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} + projected $${budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS).toFixed(4)} would exceed the $${dailyCapUsd} daily limit`);
+          break;
+        }
         attemptNo += 1;
         emit({ stage: "drafting", attempt: attemptNo, retry: attempt > 0 });
         try {
@@ -319,8 +358,12 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
           const finishReason = choice?.finish_reason ?? null;
           // The attempt ran, so its reported usage counts against the
           // edit's spend budget — including truncated and unparsable
-          // answers, which still consumed tokens.
+          // answers, which still consumed tokens. It counts against
+          // the daily cap the same way: recorded here, before any
+          // outcome branch, so every billable attempt lands in the
+          // ledger.
           const editCost = budget.addActual(provider, extractUsage(data.usage));
+          if (editCost > 0) await daily.record(editCost);
           if (finishReason === "length") {
             logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "truncated", estimatedCostUsd: editCost });
             diagnostics.push(`${provider.id}: truncated (finish_reason=length, cap ${EDIT_MAX_OUTPUT_TOKENS} tokens)`);
@@ -385,7 +428,7 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
             score: { score: quality.score, checks: quality.checks },
             provider: provider.id,
             model: provider.model,
-            cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
+            cost: costBody(budget, daily),
             ...(quality.score < BEST_OF_N_ACCEPT_SCORE
               ? { scoreWarning: `The changed draft scores ${quality.score} out of 100 — below the usual ${BEST_OF_N_ACCEPT_SCORE}. Failed checks: ${failedCheckLabels(quality).join("; ")}. Save it only if the change looks right in the preview.` }
               : {}),
@@ -433,8 +476,18 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
       return json(503, {
         error: `That edit stopped: it would cost more than the $${budget.capUsd} limit for one edit ($${budget.spentUsd.toFixed(4)} spent so far). Try again — a fresh edit gets a fresh budget.`,
         diagnostics: [...diagnostics, `cost ceiling $${budget.capUsd} reached ($${budget.spentUsd.toFixed(4)} spent)`].filter(Boolean).join("; "),
-        cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
+        cost: costBody(budget, daily),
       });
+    }
+    // The daily cap stopped the run before it could spend more: say so
+    // plainly, with today's spend. A 429, like the count-based daily
+    // cap — come back tomorrow, when the UTC day (and the cap) resets.
+    if (dailyCapHit) {
+      return json(429, {
+        error: `That edit stopped: one more attempt would push today's spend past the $${dailyCapUsd.toFixed(2)} daily limit ($${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} spent so far). Please try again tomorrow.`,
+        diagnostics: [...diagnostics, `daily limit $${dailyCapUsd} would be passed ($${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} spent today)`].filter(Boolean).join("; "),
+        cost: costBody(budget, daily),
+      }, { "Retry-After": String(secondsUntilUtcMidnight((deps.now ?? Date.now)())) });
     }
     return json(503, {
       error: "That edit could not be applied. Try rewording it.",
@@ -476,5 +529,12 @@ export async function respond(request: Request): Promise<Response> {
       if (error) throw new Error("claim failed");
       return data as "ok" | "user_limit" | "daily_cap";
     },
+    // Daily spend ledger (Supabase, forge_daily_spend) — same
+    // fail-open rule as generation: until Ted applies the migration
+    // the store reads "unknown" and the cap is unenforced.
+    dailySpend: createSupabaseDailySpendStore(async (fn, args) => {
+      const { data, error } = await serverBackend().rpc(fn, args);
+      return { data, error };
+    }),
   });
 }

@@ -23,6 +23,10 @@ import { cleanRequest, findContradictions, requestFromBrief, requestToMessage } 
 import { SITE_DESIGN_SCHEMA } from "./site-design";
 import { isDistinctFromRecent, pickDirection, planFingerprint, randomVariationSeed, recentFingerprints, recordRecentFingerprint, type VisualDirection } from "./variety";
 import { inferBusinessType } from "./plan-to-spec";
+import {
+  DailySpendBudget, createSupabaseDailySpendStore, resolveDailySpendCapUsd, secondsUntilUtcMidnight, utcDayString,
+  type DailySpendStore,
+} from "./daily-spend.server";
 
 export const LIMITS = { perUser: 20, perUserWindowMinutes: 60, dailyCap: 500, timeoutMs: 120000, briefMax: 1700, nameMax: 100 };
 
@@ -192,6 +196,24 @@ export function projectedAttemptCost(provider: Provider, regoloFree: boolean, ma
 /** Money to four decimals for logs and API bodies. */
 export function roundCostUsd(usd: number): number {
   return Math.round(usd * 10000) / 10000;
+}
+
+/** The cost object every generation/edit response carries: this run's
+ *  spend against the per-generation ceiling, plus today's spend
+ *  against the daily cap. dailySpentUsd is null and dailyCapEnforced
+ *  false when the cap is unenforced (disabled, no store wired, or the
+ *  ledger unreadable) — the response says so instead of pretending
+ *  the cap measured the day. */
+export function costBody(budget: GenerationCostBudget, daily: DailySpendBudget): {
+  estimatedUsd: number; capUsd: number; dailySpentUsd: number | null; dailyCapUsd: number; dailyCapEnforced: boolean;
+} {
+  return {
+    estimatedUsd: roundCostUsd(budget.spentUsd),
+    capUsd: budget.capUsd,
+    dailySpentUsd: daily.spentUsd === null ? null : roundCostUsd(daily.spentUsd),
+    dailyCapUsd: daily.capUsd,
+    dailyCapEnforced: daily.enforced,
+  };
 }
 
 /** The per-generation spend budget. One instance per generation (or per
@@ -400,6 +422,15 @@ export interface Deps {
   /** Per-generation dollar ceiling override (see resolveCostCapUsd).
    *  Absent: FORGE_GENERATION_COST_CAP_USD, then the default. */
   costCapUsd?: number;
+  /** Daily spend ledger (see daily-spend.server). Absent: the daily
+   *  cap is unenforced and the cost object says so — tests run
+   *  without a ledger, production wires the Supabase store in
+   *  respond(). */
+  dailySpend?: DailySpendStore;
+  /** Daily spend cap override in USD (see resolveDailySpendCapUsd).
+   *  Absent: FORGE_DAILY_SPEND_CAP_USD, then the default. 0 disables
+   *  the daily cap. */
+  dailySpendCapUsd?: number;
   /** Wall-clock budget override in ms (tests). Absent:
    *  GENERATION_TIME_BUDGET_MS (see above). */
   timeBudgetMs?: number;
@@ -696,7 +727,7 @@ export interface AttemptLog {
   checkIssues: string[] | null;
   /** Rubric score (0–100) of the draft this attempt produced, or null when no draft was scored. */
   qualityScore: number | null;
-  outcome: "ok" | "http_error" | "rate_limited" | "truncated" | "parse_failed" | "check_failed" | "exception" | "timeout" | "cost_cap";
+  outcome: "ok" | "http_error" | "rate_limited" | "truncated" | "parse_failed" | "check_failed" | "exception" | "timeout" | "cost_cap" | "daily_spend_cap";
 }
 
 function logAttempt(log: AttemptLog) {
@@ -755,6 +786,19 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   if (claim === null) return json(503, { error: "Generation is unavailable right now. Try again shortly.", diagnostics: "usage-limit check failed before any provider was tried" });
   if (claim === "user_limit") return json(429, { error: `You have reached the limit of ${LIMITS.perUser} drafts per hour. Please try again later.` }, { "Retry-After": "600" });
   if (claim === "daily_cap") return json(429, { error: "The studio has reached today's generation limit. Please try again tomorrow." }, { "Retry-After": "3600" });
+
+  // The daily spend cap: today's total across all users, read once
+  // before any billable attempt. When the ledger cannot be read (the
+  // migration is pending, or the ledger is down) the budget is
+  // unenforced and the run proceeds — the cap never blocks a
+  // generation it cannot measure (see daily-spend.server).
+  const dailyCapUsd = resolveDailySpendCapUsd(deps.env, deps.dailySpendCapUsd);
+  const daily = await DailySpendBudget.load(dailyCapUsd, deps.dailySpend, utcDayString(nowMs));
+  if (daily.enforced && (daily.spentUsd as number) >= dailyCapUsd) {
+    return json(429, {
+      error: `Today's generation spend ($${(daily.spentUsd as number).toFixed(2)}) has reached the $${dailyCapUsd.toFixed(2)} daily limit. Please try again tomorrow.`,
+    }, { "Retry-After": String(secondsUntilUtcMidnight(nowMs)) });
+  }
   // The detailed brief runs longer than the old 2,000-character cap; 4,000
   // characters is roughly 1,000 tokens, still far inside every provider's
   // context window alongside the system prompt and schema.
@@ -797,6 +841,10 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // stops. Free providers project $0, so the ceiling never blocks them.
   const budget = new GenerationCostBudget(resolveCostCapUsd(deps.env, deps.costCapUsd), regoloTrialFree(nowMs));
   let costCapHit = false;
+  // The daily cap hit this run (see the pre-attempt check below): the
+  // run stops with a 429 naming the daily limit, not the generic
+  // "no provider" sentence.
+  let dailyCapHit = false;
   // The wall-clock budget (R46): the run stops starting new attempts
   // once it has run longer than this, so a generation never brushes
   // the Studio's 600s abort. `nowMs` (captured above, before the
@@ -812,7 +860,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     warnings: [],
     quality: { score: winner.score.score, checks: winner.score.checks },
     candidates: candidates.map((c) => ({ provider: c.provider, attempt: c.attempt, score: c.score.score })),
-    cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
+    cost: costBody(budget, daily),
   });
 
   for (const [index, { provider, key }] of configured.entries()) {
@@ -854,6 +902,17 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
         costCapHit = true;
         logAttempt({ provider: provider.id, httpStatus: null, finishReason: null, usage: { prompt: null, completion: null, reasoning: null }, estimatedCostUsd: null, parseOk: null, checkIssues: null, qualityScore: null, outcome: "cost_cap" });
         diagnostics.push(`${provider.id}: skipped — generation cost $${budget.spentUsd.toFixed(4)} + projected $${budget.projectedCostUsd(provider).toFixed(4)} would exceed the $${budget.capUsd} per-generation limit`);
+        break;
+      }
+      // The daily cap binds the same way, on today's total: today's
+      // spend at run start, plus what this run has already spent, plus
+      // this attempt's worst-case projection. A free provider's
+      // projection is $0, so it is never blocked — and an unenforced
+      // budget (no ledger yet) never blocks either.
+      if (daily.wouldExceed(budget.projectedCostUsd(provider), budget.spentUsd)) {
+        dailyCapHit = true;
+        logAttempt({ provider: provider.id, httpStatus: null, finishReason: null, usage: { prompt: null, completion: null, reasoning: null }, estimatedCostUsd: null, parseOk: null, checkIssues: null, qualityScore: null, outcome: "daily_spend_cap" });
+        diagnostics.push(`${provider.id}: skipped — today's spend $${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} + projected $${budget.projectedCostUsd(provider).toFixed(4)} would exceed the $${dailyCapUsd} daily limit`);
         break;
       }
       attempt += 1;
@@ -906,8 +965,11 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
         const loggedUsage = extractUsage(data.usage);
         // The attempt ran, so its reported usage counts against the
         // generation's spend budget — including truncated and unparsable
-        // drafts, which still consumed tokens.
+        // drafts, which still consumed tokens. It counts against the
+        // daily cap the same way: recorded here, before any outcome
+        // branch, so every billable attempt lands in the ledger.
         const attemptCost = budget.addActual(provider, loggedUsage);
+        if (attemptCost > 0) await daily.record(attemptCost);
         // finish_reason "length" is its own outcome, not a silent fall-through:
         // the draft was cut off mid-JSON by the output cap, so no retry can
         // save it — the next provider starts fresh.
@@ -1021,15 +1083,28 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // fuller brief — a 62 or 72 must never reach the preview as if it
   // were a good draft.
   const costNote = costCapHit ? `cost ceiling $${budget.capUsd} reached ($${budget.spentUsd.toFixed(4)} spent)` : "";
+  const dailyNote = dailyCapHit ? `daily limit $${dailyCapUsd} would be passed ($${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} spent today)` : "";
   if (best) {
     const failed = failedCheckLabels(best.score);
     return json(503, {
       error: `The best draft scored ${best.score.score} out of 100 — below our usual ${BEST_OF_N_ACCEPT_SCORE}. ${failed.length ? `It failed: ${failed.join("; ")}` : ""} Try again with more detail in the brief.`,
-      diagnostics: [...diagnostics, `best draft ${best.score.score}/100 (provider ${best.provider}, attempt ${best.attempt})`, `failed checks: ${best.score.checks.filter((c) => !c.passed).map((c) => c.id).join(", ")}`, candidateCount >= BEST_OF_N_MAX_CANDIDATES ? `candidate budget (${BEST_OF_N_MAX_CANDIDATES}) reached` : "", costNote].filter(Boolean).join("; "),
+      diagnostics: [...diagnostics, `best draft ${best.score.score}/100 (provider ${best.provider}, attempt ${best.attempt})`, `failed checks: ${best.score.checks.filter((c) => !c.passed).map((c) => c.id).join(", ")}`, candidateCount >= BEST_OF_N_MAX_CANDIDATES ? `candidate budget (${BEST_OF_N_MAX_CANDIDATES}) reached` : "", costNote, dailyNote].filter(Boolean).join("; "),
       quality: { score: best.score.score, checks: best.score.checks },
       candidates: candidates.map((c) => ({ provider: c.provider, attempt: c.attempt, score: c.score.score })),
-      cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
+      cost: costBody(budget, daily),
     });
+  }
+
+  // The daily cap stopped the run before it could spend more: say so
+  // plainly, with today's spend, instead of the generic "no provider"
+  // sentence. A 429, like the count-based daily cap — come back
+  // tomorrow, when the UTC day (and the cap) resets.
+  if (dailyCapHit) {
+    return json(429, {
+      error: `Generation stopped: one more attempt would push today's spend past the $${dailyCapUsd.toFixed(2)} daily limit ($${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} spent so far). Please try again tomorrow.`,
+      diagnostics: [...diagnostics, dailyNote].filter(Boolean).join("; "),
+      cost: costBody(budget, daily),
+    }, { "Retry-After": String(secondsUntilUtcMidnight(now())) });
   }
 
   // The ceiling stopped the run before it could spend more (R6): say so
@@ -1039,7 +1114,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     return json(503, {
       error: `Generation stopped: it would cost more than the $${budget.capUsd} limit for one generation ($${budget.spentUsd.toFixed(4)} spent so far). Try again — a fresh generation gets a fresh budget.`,
       diagnostics: [...diagnostics, costNote].filter(Boolean).join("; "),
-      cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
+      cost: costBody(budget, daily),
     });
   }
 
@@ -1050,14 +1125,14 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     return json(503, {
       error: `Generation stopped: it ran longer than the ${Math.round(timeBudgetMs / 1000)}s time budget for one generation. Try again — a fresh generation gets a fresh budget.`,
       diagnostics: [...diagnostics].filter(Boolean).join("; "),
-      cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
+      cost: costBody(budget, daily),
     });
   }
 
   return json(503, {
     error: "No provider produced a usable draft. Please try again shortly.",
     diagnostics: [...diagnostics, candidateCount >= BEST_OF_N_MAX_CANDIDATES ? `candidate budget (${BEST_OF_N_MAX_CANDIDATES}) reached` : ""].filter(Boolean).join("; "),
-    cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
+    cost: costBody(budget, daily),
   });
 }
 
@@ -1139,5 +1214,12 @@ export async function respond(request: Request): Promise<Response> {
       if (error) throw new Error("claim failed");
       return data as "ok" | "user_limit" | "daily_cap";
     },
+    // Daily spend ledger (Supabase, forge_daily_spend). Until Ted
+    // applies the migration the store reads "unknown" and the cap is
+    // unenforced — generation never blocks on a missing table.
+    dailySpend: createSupabaseDailySpendStore(async (fn, args) => {
+      const { data, error } = await serverBackend().rpc(fn, args);
+      return { data, error };
+    }),
   });
 }

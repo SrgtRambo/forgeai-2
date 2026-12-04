@@ -669,7 +669,9 @@ describe("provider chain guards (R6)", () => {
     // own 503.
     expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
     expect(body.diagnostics).toContain("cost ceiling $0.01 reached");
-    expect(body.cost).toEqual({ estimatedUsd: 0.0069, capUsd: 0.01 });
+    // No daily-spend store is wired in this harness, so the daily cap
+    // is unenforced and the cost object says so.
+    expect(body.cost).toEqual({ estimatedUsd: 0.0069, capUsd: 0.01, dailySpentUsd: null, dailyCapUsd: 1, dailyCapEnforced: false });
   });
 
   it("logs the estimated cost of each attempt and reports the generation cost on success", async () => {
