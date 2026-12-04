@@ -167,6 +167,31 @@ describe("edit chat handler", () => {
     expect(sent.messages[1].content).toContain("Current draft (JSON):");
   });
 
+  it("retries once when the changed draft scores below the bar, then applies with a warning naming the score (R2)", async () => {
+    // Removing the services section leaves the services page with two
+    // sections, so pages-filled fails and the changed draft scores
+    // below 90. The edit gets one correction round with the failed
+    // checks named; when the retry scores below the bar too, the edit
+    // still applies — the owner asked for it — but the warning says
+    // the score and the failed checks plainly.
+    const patch = { op: "remove-section", pageKey: "services", sectionIndex: 0 };
+    const { d, seen } = mk(() => patchAnswer(patch));
+    const r = await createEditHandler(d)(req());
+    const body = await r.json();
+    expect(r.status).toBe(200);
+    expect(seen).toHaveLength(2);
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, OPENROUTER_URL]);
+    expect(body.score.score).toBeLessThan(90);
+    expect(body.score.checks.find((c: { id: string }) => c.id === "pages-filled")!.passed).toBe(false);
+    expect(body.scoreWarning).toMatch(/scores \d+ out of 100 — below the usual 90/);
+    expect(body.scoreWarning).toMatch(/at least three sections/);
+    expect(body.plan.pages.find((p: { key: string }) => p.key === "services")!.sections).toHaveLength(2);
+    // The retry went back with the score and the failed checks named.
+    const retryBody = JSON.parse(seen[1]!.init.body as string);
+    expect(retryBody.messages[1].content).toMatch(/scored \d+ out of 100 — below the usual 90/);
+    expect(retryBody.messages[1].content).toMatch(/at least three sections/);
+  });
+
   it("sends earlier chat turns with the request so follow-ups make sense", async () => {
     const { d, seen } = mk(() => patchAnswer({ op: "edit-copy", pageKey: "home", sectionIndex: 0, fields: { title: "Shorter still" } }));
     const r = await createEditHandler(d)(req("Bearer <redacted>", {

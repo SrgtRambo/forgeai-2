@@ -7,7 +7,7 @@
 import { parsePlan, SECTION_TYPES, ACCENTS, type PlanSection, type SitePlan } from "./site-plan";
 import { checkPlan, photoRequirementIssue } from "./site-validate";
 import {
-  BEST_OF_N_ACCEPT_SCORE, BEST_OF_N_MAX_CANDIDATES, scoreDraft, type QualityScore,
+  BEST_OF_N_ACCEPT_SCORE, BEST_OF_N_MAX_CANDIDATES, failedCheckLabels, scoreDraft, type QualityScore,
 } from "./quality-score";
 import { type PhotoImage, type PlanImage } from "./site-images";
 import type { PhotoFinder } from "./openverse.server";
@@ -521,7 +521,9 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // first attempt counts toward the bound, and so does a same-provider
   // retry — the retry is a fresh candidate draw. A draft at or above
   // BEST_OF_N_ACCEPT_SCORE ships at once, without spending the rest of
-  // the budget. The check-failure retry is unchanged: it still runs on
+  // the budget. A generation whose best candidate stays below the
+  // accept score fails instead of shipping it (R2): the bar is a gate,
+  // not advice. The check-failure retry is unchanged: it still runs on
   // the same provider first, inside the bound.
   interface Candidate { provider: ProviderId; attempt: number; score: QualityScore; plan: SitePlan; fixes: string[]; passed: string[] }
   const candidates: Candidate[] = [];
@@ -674,13 +676,20 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     }
   }
 
-  // A passing draft was sampled but none reached the accept score: ship
-  // the best of them rather than failing a generation that produced a
-  // usable draft.
+  // A passing draft was sampled but none reached the accept score: the
+  // gate is real, so the generation fails instead of shipping the best
+  // of a bad lot (2026-12-04, R2). The error names the best score and
+  // the checks it failed, so the owner can see why and retry with a
+  // fuller brief — a 62 or 72 must never reach the preview as if it
+  // were a good draft.
   if (best) {
-    if (best.fixes.length) emit({ stage: "fixed", fixes: best.fixes });
-    emit({ stage: "passed", checks: best.passed });
-    return json(200, successBody(best));
+    const failed = failedCheckLabels(best.score);
+    return json(503, {
+      error: `The best draft scored ${best.score.score} out of 100 — below our usual ${BEST_OF_N_ACCEPT_SCORE}. ${failed.length ? `It failed: ${failed.join("; ")}` : ""} Try again with more detail in the brief.`,
+      diagnostics: [...diagnostics, `best draft ${best.score.score}/100 (provider ${best.provider}, attempt ${best.attempt})`, `failed checks: ${best.score.checks.filter((c) => !c.passed).map((c) => c.id).join(", ")}`, candidateCount >= BEST_OF_N_MAX_CANDIDATES ? `candidate budget (${BEST_OF_N_MAX_CANDIDATES}) reached` : ""].filter(Boolean).join("; "),
+      quality: { score: best.score.score, checks: best.score.checks },
+      candidates: candidates.map((c) => ({ provider: c.provider, attempt: c.attempt, score: c.score.score })),
+    });
   }
 
   return json(503, {

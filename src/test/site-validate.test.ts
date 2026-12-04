@@ -21,6 +21,24 @@ describe("deterministic checks on a real draft", () => {
     expect(text).not.toMatch(/award|10 years|hello@linen|www\./i);
     expect(text).toContain("We notice the small moments.");
   });
+  it("removes an invented phone that only matches a longer number in the facts (R21)", () => {
+    // The same substring hole as the gate: facts with a part number
+    // "13035550148" must not vouch for the invented "(303) 555-0148".
+    const r21 = { ...req, facts: "Parts line 13035550148. Phone (555) 014-7780." };
+    const draft = cleanPlan({
+      ...raw,
+      pages: raw.pages.map((page) => page.key === "home"
+        ? { ...page, sections: page.sections.map((s) => s.type === "hero"
+          ? { ...s, body: `${s.body} Call (303) 555-0148 for a quote. Call (555) 014-7780 for bookings.` }
+          : s) }
+        : page),
+    })!;
+    const out = checkPlan(draft, r21);
+    const planText = JSON.stringify(out.plan);
+    expect(planText).not.toContain("555-0148");
+    expect(planText).toContain("(555) 014-7780");
+    expect(out.fixes.join(" ")).toMatch(/contact detail/);
+  });
   it("removes sentences naming what to avoid", () => expect(text).not.toMatch(/posed shots/i));
   it("passes the structure: hero first and every requested page", () => expect(out.issues).toEqual([]));
   it("sets the contact form from the request", () => expect(out.plan.contactForm).toBe(true));

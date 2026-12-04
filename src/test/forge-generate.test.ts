@@ -384,9 +384,11 @@ describe("forge generation", () => {
     expect(body.candidates[1]).toEqual({ provider: "groq", attempt: 2, score: body.quality.score });
     expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
   });
-  it("ships the best passing draft when none reaches the accept score", async () => {
+  it("refuses to ship when no candidate reaches the accept score", async () => {
     // Both providers return the same mediocre passing draft: the
-    // generation still succeeds, with the best of the two candidates.
+    // generation fails with a 503 naming the best score and the checks
+    // it failed, instead of shipping the best of a bad lot (R2). The
+    // gate is real — a sub-90 best never reaches the preview.
     // Mediocre means an over-long SEO title, one empty section, and a
     // two-section services page — well under the accept score.
     const mediocre = {
@@ -401,10 +403,15 @@ describe("forge generation", () => {
     const { d, seen } = mk(() => answer(mediocre));
     const r = await handleGenerate(req(), d);
     const body = await r.json();
-    expect(r.status).toBe(200);
-    expect(body.provider).toBe("openrouter");
+    expect(r.status).toBe(503);
+    expect(body.error).toMatch(/below our usual 90/);
     expect(body.quality.score).toBeLessThan(90);
+    expect(body.quality.checks.filter((c: { passed: boolean }) => !c.passed).map((c: { id: string }) => c.id)).toEqual(
+      expect.arrayContaining(["pages-filled"]),
+    );
     expect(body.candidates).toHaveLength(3);
+    expect(body.candidates.every((c: { score: number }) => c.score < 90)).toBe(true);
+    expect(body.diagnostics).toContain("candidate budget (3) reached");
     expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL, OPENAI_URL]);
   });
   it("repairs invented prices and phone numbers in the actual draft", async () => {
@@ -519,8 +526,21 @@ describe("forge generation", () => {
     expect(last.body.diagnostics).toBe("server error before a draft was produced");
   });
   it("still accepts an older name and brief", async () => {
-    const { d } = mk();
-    const r = await handleGenerate(req("Bearer t", { name: "Test Co", brief: "A small test company with services and contact pages." }), d);
+    // The legacy shape is { name, brief } instead of a request object.
+    // The brief must describe the business the mock draft answers — a
+    // "Test Co" brief with a bike-shop draft scores below the bar and
+    // the gate refuses it (R2), which is the gate working, not a
+    // rejection of the old shape. The mock draft carries a hero
+    // imageQuery, as a real model draft does: without one the gate
+    // falls back to the legacy request's empty industry and the
+    // on-topic check fails on an empty query.
+    const { d } = mk(() => answer({
+      ...plan,
+      pages: plan.pages.map((pg) => pg.key === "home"
+        ? { ...pg, sections: pg.sections.map((sec) => sec.type === "hero" ? { ...sec, imageQuery: "bicycle repair shop" } : sec) }
+        : pg),
+    }));
+    const r = await handleGenerate(req("Bearer t", { name: "Northside Bike Works", brief: "Same-day bike repairs and tune-ups for commuters and e-bike riders, with services and contact pages. Open Mon–Fri 7:30–18:00, Sat 9:00–16:00. Email hello@northsidebikes.example. Phone (555) 014-7780." }), d);
     expect(r.status).toBe(200);
   });
   it("keeps the exported Kilo constants and verifies its free model metadata", () => {

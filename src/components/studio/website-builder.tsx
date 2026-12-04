@@ -85,7 +85,7 @@ export function WebsiteBuilder(props: {
   // Per-provider failure summary from the server's 503 body, shown under
   // the generic error sentence and logged to the console (see generate()).
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
-  const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string; provider: string } | null>(null);
+  const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string; provider: string; qualityScore: number | null } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -357,7 +357,7 @@ export function WebsiteBuilder(props: {
         body: JSON.stringify({ request: r }),
       });
       requestSent = true;
-      let final: { status: number; body: { plan?: unknown; error?: string; diagnostics?: string; checks?: string[]; fixes?: string[]; model?: string; provider?: string } } | null = null;
+      let final: { status: number; body: { plan?: unknown; error?: string; diagnostics?: string; checks?: string[]; fixes?: string[]; model?: string; provider?: string; quality?: { score?: number } } } | null = null;
       if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
         const reader = res.body.getReader();
         const dec = new TextDecoder();
@@ -431,7 +431,7 @@ export function WebsiteBuilder(props: {
       }
       setStages((list) => list.map((x) => (x.state === "active" ? { ...x, state: "done" } : x)));
       setPlan(next); setDirty(true);
-      setReport({ checks: final.body.checks ?? [], fixes: final.body.fixes ?? [], model: final.body.model ?? "", provider: final.body.provider ?? "" });
+      setReport({ checks: final.body.checks ?? [], fixes: final.body.fixes ?? [], model: final.body.model ?? "", provider: final.body.provider ?? "", qualityScore: typeof final.body.quality?.score === "number" ? final.body.quality.score : null });
       setStep(4);
       // Live 2026-12-02: the AI edit chat only renders once the draft
       // is saved, and generation never saved — so the chat sat disabled
@@ -1157,6 +1157,12 @@ export function WebsiteBuilder(props: {
             {report && (
               <div className="rounded-xl border border-border bg-card/70 p-4">
                 <h3 className="text-sm font-semibold">Checks on this draft</h3>
+                {report.qualityScore !== null && (
+                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                    Draft quality <span className="font-semibold text-foreground">{report.qualityScore}/100</span>
+                    {report.qualityScore >= 90 ? " — clears our usual bar of 90." : " — below our usual bar of 90."}
+                  </p>
+                )}
                 <ul className="mt-2 space-y-1.5 text-xs text-muted-foreground">
                   {report.checks.map((c) => <li key={c} className="flex gap-2"><Check className="size-3.5 shrink-0 text-success" aria-hidden />{c}</li>)}
                   {report.fixes.map((f) => <li key={f} className="flex gap-2"><Wand2 className="size-3.5 shrink-0 text-primary" aria-hidden />{f}</li>)}

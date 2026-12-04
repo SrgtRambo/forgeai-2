@@ -249,6 +249,9 @@ describe("GET /api/site/download", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/zip");
     expect(res.headers.get("content-disposition")).toContain("northside-bike-works.zip");
+    // R4: the built half of the gate ran on this real build and the
+    // combined score rides in a header.
+    expect(Number(res.headers.get("x-forge-built-score"))).toBeGreaterThanOrEqual(90);
     const zip = await JSZip.loadAsync(await res.arrayBuffer());
     const names = Object.keys(zip.files);
     expect(names).toContain("index.html");
@@ -274,6 +277,13 @@ describe("GET /api/site/download", () => {
       "token-1",
     );
     expect(res.status).toBe(200);
+    // R4: the download is never blocked by the gate, but the header
+    // shows the built score dropped — the hero photo never landed, so
+    // built-shows-photos fails and the score falls below the good build.
+    const good = await get(handlerWith([projectRow()]), "proj-1", "token-1");
+    expect(Number(res.headers.get("x-forge-built-score"))).toBeLessThan(
+      Number(good.headers.get("x-forge-built-score")),
+    );
     const zip = await JSZip.loadAsync(await res.arrayBuffer());
     const names = Object.keys(zip.files);
     expect(names.filter((n) => n.startsWith("assets/images/"))).toEqual([]);

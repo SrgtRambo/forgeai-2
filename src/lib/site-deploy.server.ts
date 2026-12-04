@@ -21,6 +21,9 @@
 // reaches the browser, the repo, or an error message.
 import { cleanPlan } from "./site-plan";
 import { buildSiteFilesForPlan, defaultFetchPhoto } from "./site-download.server";
+import {
+  builtHardFailures, scoreCandidate, type QualityScore,
+} from "./quality-score";
 import { readProjectAnalytics } from "./site-analytics.server";
 import { readStripeKey } from "./site-customer.server";
 import type { SubmissionsDb } from "./site-submissions.server";
@@ -257,6 +260,30 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
       return json(503, { error: "The site could not be built right now. Try again shortly." });
     }
 
+    // The built half of the quality gate runs on every real deploy (R4):
+    // the draft half already gated generation, but only the built files
+    // can show a dropped hero photo, a dead link or a broken store. A
+    // hard-fail built check refuses the deploy outright — the broken
+    // site never goes live — and the built score rides in the response
+    // so the Studio can show it. Without saved requirements there is
+    // nothing to score against, so the gate is skipped, never faked.
+    let builtQuality: QualityScore | null = null;
+    if (plan.request) {
+      const combined = scoreCandidate(plan, plan.request, files);
+      builtQuality = combined;
+      const hard = builtHardFailures(combined);
+      console.log(JSON.stringify({
+        event: "forge-deploy-built-score", projectId, score: combined.score,
+        failed: combined.checks.filter((c) => !c.passed).map((c) => c.id),
+      }));
+      if (hard.length) {
+        return json(422, {
+          error: `The built site failed the quality gate and was not deployed: ${hard.map((c) => `${c.label} — ${c.detail}`).join("; ")}. Fix the draft and try again.`,
+          builtQuality: { score: combined.score, checks: combined.checks },
+        });
+      }
+    }
+
     const name = vercelProjectName(row.name || plan.businessName, projectId);
     let vercelProjectId = typeof row.vercel_project_id === "string" ? row.vercel_project_id : "";
     let projectName = name;
@@ -356,9 +383,14 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
         url: liveUrl,
         projectName,
         deploymentId,
+        ...(builtQuality ? { builtQuality: { score: builtQuality.score, checks: builtQuality.checks } } : {}),
       });
     }
 
-    return json(200, { url: liveUrl, projectName });
+    return json(200, {
+      url: liveUrl,
+      projectName,
+      ...(builtQuality ? { builtQuality: { score: builtQuality.score, checks: builtQuality.checks } } : {}),
+    });
   };
 }

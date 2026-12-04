@@ -17,6 +17,7 @@ import { FX_KIT_ASSETS } from "./fx-kit-assets.server";
 setFxKitAssets(FX_KIT_ASSETS);
 import { cleanPlan, type SitePlan } from "./site-plan";
 import { collectPlanImages, planToSpec } from "./plan-to-spec";
+import { scoreCandidate } from "./quality-score";
 import { readProjectAnalytics } from "./site-analytics.server";
 import type { ProjectAnalyticsState } from "./site-analytics";
 import { readStripeKey } from "./site-customer.server";
@@ -215,6 +216,21 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
       return json(503, { error: "The download could not be built right now. Try again shortly." });
     }
 
+    // The built half of the quality gate runs on every real build (R4),
+    // and the score rides in a header so the Studio can show it. A
+    // download is the owner taking files to look at them, so a failing
+    // built check is reported, never a reason to refuse the ZIP — the
+    // deploy route is the one that blocks.
+    let builtScore: number | null = null;
+    if (plan.request) {
+      const combined = scoreCandidate(plan, plan.request, files);
+      builtScore = combined.score;
+      console.log(JSON.stringify({
+        event: "forge-download-built-score", projectId, score: combined.score,
+        failed: combined.checks.filter((c) => !c.passed).map((c) => c.id),
+      }));
+    }
+
     const zip = new JSZip();
     for (const [path, content] of Object.entries(files)) {
       // Normalise binary entries to a Buffer: JSZip's type checks are
@@ -231,6 +247,7 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
       headers: {
         "content-type": "application/zip",
         "content-disposition": `attachment; filename="${zipName(row.name || plan.businessName)}"`,
+        ...(builtScore !== null ? { "x-forge-built-score": String(builtScore) } : {}),
       },
     });
   };

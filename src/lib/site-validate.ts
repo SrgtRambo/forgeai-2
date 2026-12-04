@@ -25,6 +25,87 @@ const MONEY = /([$€£¥]\s?\d[\d,.]*|\d[\d,.]*\s?(mxn|usd|eur|gbp|pesos|dollar
 const REQUIRES_PHOTOS = /\b(real|actual|genuine) (photos?|photography|photographs)\b|\bphotos? required\b/i;
 const digits = (s: string) => s.replace(/\D/g, "");
 
+/**
+ * How a draft value is proven to come from the brief, shared by the
+ * repair step (checkPlan) and the gate (scoreDraft) so the two can never
+ * drift apart again. The old rule was digit-substring matching, which a
+ * longer number in the brief could game: facts containing "Parts line
+ * 13035550148" let a draft invent "Call (303) 555-0148", because
+ * "3035550148" is a substring of "13035550148" (audit R21).
+ *
+ * Phones match as whole numbers, not substrings: a source token only
+ * counts as a phone when it looks like one — separators (+, spaces,
+ * dashes, parens) — so a bare 11-digit part number never vouches for a
+ * 10-digit phone. A leading 1 (country code) is stripped on both sides,
+ * so "+1 (303) 555-0148" in the brief still vouches for "(303) 555-0148"
+ * in the draft. Prices match by numeric value ($200 is not $1,200);
+ * emails match as whole addresses, not substrings.
+ */
+export function normalizePhoneDigits(s: string): string {
+  const d = digits(s);
+  return d.length === 11 && d.startsWith("1") ? d.slice(1) : d;
+}
+
+/** A phone-like token in the brief only counts when it looks like a phone number — separators or a leading +. */
+function looksLikePhone(token: string): boolean {
+  return token.startsWith("+") || /[\s().-]/.test(token);
+}
+
+export function moneyValue(s: string): number | null {
+  const raw = s.replace(/[^0-9.]/g, "");
+  if (!raw || raw === ".") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : null;
+}
+
+export interface SourceContacts {
+  emails: Set<string>;
+  phones: Set<string>;
+  prices: Set<number>;
+}
+
+/** The contact details and prices the brief actually supplies, as sets a draft value must belong to. */
+export function sourceContacts(source: string): SourceContacts {
+  const emails = new Set<string>();
+  for (const m of source.match(EMAIL) ?? []) emails.add(m.replace(/\.+$/, "").toLowerCase());
+  const phones = new Set<string>();
+  for (const m of source.match(PHONE) ?? []) {
+    if (looksLikePhone(m)) phones.add(normalizePhoneDigits(m));
+  }
+  const prices = new Set<number>();
+  for (const m of source.match(MONEY) ?? []) {
+    const v = moneyValue(m);
+    if (v !== null) prices.add(v);
+  }
+  MONEY.lastIndex = 0;
+  return { emails, phones, prices };
+}
+
+export function isInventedEmail(m: string, contacts: SourceContacts): boolean {
+  return !contacts.emails.has(m.replace(/\.+$/, "").toLowerCase());
+}
+
+export function isInventedPhone(m: string, contacts: SourceContacts): boolean {
+  return !contacts.phones.has(normalizePhoneDigits(m));
+}
+
+export function isInventedPrice(m: string, contacts: SourceContacts): boolean {
+  const v = moneyValue(m);
+  return v === null || !contacts.prices.has(v);
+}
+
+/** True when a phrase appears as whole words, not inside a longer word: "certified" in "uncertified" does not count. */
+export function containsPhrase(haystackLower: string, phraseLower: string): boolean {
+  const isWord = (c: string | undefined) => c !== undefined && /[a-z0-9]/.test(c);
+  let from = 0;
+  for (;;) {
+    const i = haystackLower.indexOf(phraseLower, from);
+    if (i < 0) return false;
+    if (!isWord(haystackLower[i - 1]) && !isWord(haystackLower[i + phraseLower.length])) return true;
+    from = i + 1;
+  }
+}
+
 /** Drops each sentence of a text that fails a test; keeps the rest word for word. */
 function dropSentences(text: string, bad: (sentence: string) => boolean): string {
   const parts = text.split(/(?<=[.!?])\s+/).filter(Boolean);
@@ -73,20 +154,20 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   const fixes: string[] = [], issues: string[] = [], passed: string[] = [];
   const source = personText(req);
   const sourceLower = source.toLowerCase();
-  const sourceDigits = digits(source);
+  const contacts = sourceContacts(source);
   const noPrices = refusesPrices(req);
   const quotesGiven = /["“”']/.test(req.facts) || /\btestimonial|review|quote/i.test(req.facts);
   const noTestimonials = refuses(req, /testimonials?|reviews?/i) || !req.features.includes("testimonials") || !quotesGiven;
   const hoursGiven = req.demoMode || /\d|mon|tue|wed|thu|fri|sat|sun|daily|open/i.test(`${req.facts}\n${req.sourceSite?.summary ?? ""}`);
 
   const invented = (s: string) => {
-    const e = s.match(EMAIL)?.some((m) => !sourceLower.includes(m.replace(/\.+$/, "").toLowerCase()));
-    const p = s.match(PHONE)?.some((m) => !sourceDigits.includes(digits(m)));
+    const e = s.match(EMAIL)?.some((m) => isInventedEmail(m, contacts));
+    const p = s.match(PHONE)?.some((m) => isInventedPhone(m, contacts));
     const u = URL_RE.test(s); URL_RE.lastIndex = 0;
-    const money = (s.match(MONEY) ?? []).some((m) => noPrices || (!req.demoMode && !sourceDigits.includes(digits(m))));
+    const money = (s.match(MONEY) ?? []).some((m) => noPrices || (!req.demoMode && isInventedPrice(m, contacts)));
     MONEY.lastIndex = 0;
     const claim = CLAIMS.exec(s);
-    const c = !!claim && !sourceLower.includes(claim[0].toLowerCase());
+    const c = !!claim && !containsPhrase(sourceLower, claim[0].toLowerCase());
     return { e: !!e, p: !!p, u, money, c, filler: FILLER.test(s) };
   };
   const counts = { contact: 0, price: 0, claim: 0, filler: 0, testimonials: 0, hours: 0, avoided: 0 };
@@ -110,7 +191,7 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
       if (s.type === "hours" && !hoursGiven) { counts.hours++; return []; }
       const items = s.items.map((i) => {
         let price = i.price;
-        if (price && (noPrices || (!req.demoMode && (!sourceDigits.includes(digits(price)) || digits(price) === "")))) { price = null; counts.price++; }
+        if (price && (noPrices || (!req.demoMode && (isInventedPrice(price, contacts) || moneyValue(price) === null)))) { price = null; counts.price++; }
         return { title: cleanText(i.title), text: cleanText(i.text), price, imageQuery: i.imageQuery ?? null, image: i.image ?? null };
         // Same rule as cleanSections in site-plan.ts: an item that carries
         // only an imageQuery is a gallery photo, not an empty item.
@@ -208,10 +289,14 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
       if (noPrices) issues.push("A store needs prices, but prices are turned off for this site.");
       else if (!req.demoMode) {
         // Provenance is checked on the dollar amount, not the cents:
-        // $28 is 2800 cents, but the facts say "28".
+        // $28 is 2800 cents, but the facts say "28" — and $28 is not
+        // $128, so the comparison is numeric equality, not a digit
+        // substring (same hole as the phone check, R21).
         const inventedPrices = store.products.filter((p) => {
-          const d = digits(String(p.priceCents / 100));
-          return d.length === 0 || !sourceDigits.includes(d);
+          // Unpriced products are already reported by the check above;
+          // only a priced product can have an invented price.
+          if (!p.priceCents || p.priceCents <= 0) return false;
+          return !contacts.prices.has(p.priceCents / 100);
         }).length;
         if (inventedPrices) issues.push(`${inventedPrices} product price${inventedPrices > 1 ? "s are" : " is"} not in the facts given.`);
       }

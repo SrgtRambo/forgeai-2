@@ -11,6 +11,9 @@
 import { auditBuiltFiles } from "../../backend/src/site/cta-targets.js";
 import { pickMotionEffects } from "./motion";
 import { photoTitleMatchesStrict } from "./site-images";
+import {
+  containsPhrase, isInventedEmail, isInventedPhone, isInventedPrice, sourceContacts,
+} from "./site-validate";
 import { countMismatch } from "./site-validate";
 import { COLOR_OPTIONS, PAGE_OPTIONS, personText, refusesPrices, type WebsiteRequest } from "./website-request";
 import type { PlanSection, SitePlan } from "./site-plan";
@@ -44,7 +47,6 @@ const MONEY = /([$€£¥]\s?\d[\d,.]*|\d[\d,.]*\s?(mxn|usd|eur|gbp|pesos|dollar
 const CLAIMS = /\b(award[- ]winning|number one|#1|no\.? ?1|best in (town|the city|the area|class)|world[- ]class|5[- ]star|five[- ]star|guarantee[ds]?|certified|licensed|insured|trusted by \d|\d+\+? (years|clients|customers|projects|weddings|happy))/i;
 const FILLER = /\b(welcome to our website|we are passionate about|one[- ]stop shop|cutting[- ]edge|look no further|unlock your|elevate your|in today'?s fast[- ]paced|seamless|empower|supercharge|ecosystem|journey|delight|robust|revolutionary|game[- ]changing|next[- ]gen|unleash|effortless|all[- ]in[- ]one)/i;
 const PLACEHOLDER = /placeholder|dummyimage|placehold\.co|lorem/i;
-const digits = (s: string) => s.replace(/\D/g, "");
 
 const ACTION_BY_GOAL: Record<string, string> = {
   leads: "contact",
@@ -132,7 +134,6 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
   const all = plan.sections;
   const source = personText(req);
   const sourceLower = source.toLowerCase();
-  const sourceDigits = digits(source);
   const noPrices = refusesPrices(req);
 
   // Completeness: every requested page is there.
@@ -284,24 +285,28 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
 
   // No invented contact, prices, hours or claims: nothing in the plan that
   // was not in the request facts. Mirrors the checkPlan rules (demo mode
-  // allows illustrative prices; a refused price never passes).
+  // allows illustrative prices; a refused price never passes). Provenance
+  // is whole-token, never substring: a phone matches only a phone the
+  // brief actually gave, a price only its numeric value, an email only
+  // the exact address — the shared rule in site-validate.ts (R21).
   const invented: string[] = [];
+  const contacts = sourceContacts(source);
   for (const text of allText(plan)) {
     for (const m of text.match(EMAIL) ?? []) {
-      if (!sourceLower.includes(m.replace(/\.+$/, "").toLowerCase())) invented.push(`email ${m}`);
+      if (isInventedEmail(m, contacts)) invented.push(`email ${m}`);
     }
     for (const m of text.match(PHONE) ?? []) {
-      if (!sourceDigits.includes(digits(m))) invented.push(`phone ${m}`);
+      if (isInventedPhone(m, contacts)) invented.push(`phone ${m}`);
     }
     URL_RE.lastIndex = 0;
     if (URL_RE.test(text)) invented.push("link");
     URL_RE.lastIndex = 0;
     for (const m of text.match(MONEY) ?? []) {
-      if (noPrices || (!req.demoMode && !sourceDigits.includes(digits(m)))) invented.push(`price ${m}`);
+      if (noPrices || (!req.demoMode && isInventedPrice(m, contacts))) invented.push(`price ${m}`);
     }
     MONEY.lastIndex = 0;
     const claim = CLAIMS.exec(text);
-    if (claim && !sourceLower.includes(claim[0].toLowerCase())) invented.push(`claim "${claim[0]}"`);
+    if (claim && !containsPhrase(sourceLower, claim[0].toLowerCase())) invented.push(`claim "${claim[0]}"`);
     CLAIMS.lastIndex = 0;
   }
   checks.push({
@@ -783,6 +788,31 @@ export function scoreCandidate(plan: SitePlan, req: WebsiteRequest, builtFiles?:
   if (!builtFiles) return draft;
   const built = scoreBuilt(builtFiles, plan);
   return combine([...draft.checks, ...built.checks]);
+}
+
+/**
+ * Built checks that fail a deploy outright, whatever the combined score
+ * (R43): a site with a dead link, a broken store, a missing hero photo
+ * or no mobile nav must not go live, even if the draft half scored 100
+ * and the failure only costs a few points. Everything else built-side
+ * is reported in the score, not a blocker.
+ */
+export const BUILT_HARD_FAIL_CHECKS = [
+  "built-no-dead-links",
+  "built-store",
+  "built-shows-photos",
+  "built-mobile-nav",
+] as const;
+
+/** The hard-fail built checks this score failed, if any. */
+export function builtHardFailures(score: QualityScore): QualityCheck[] {
+  const hard = new Set<string>(BUILT_HARD_FAIL_CHECKS);
+  return score.checks.filter((c) => hard.has(c.id) && !c.passed);
+}
+
+/** The failed checks of a score as plain labels, for error messages. */
+export function failedCheckLabels(score: QualityScore): string[] {
+  return score.checks.filter((c) => !c.passed).map((c) => `${c.label} — ${c.detail}`);
 }
 
 function combine(checks: QualityCheck[]): QualityScore {

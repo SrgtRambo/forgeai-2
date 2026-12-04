@@ -19,6 +19,7 @@ const MAX_STORED_MESSAGES = 30;
 
 interface DisplayMessage extends EditChatMessage {
   changed?: string[];
+  score?: number;
   scoreWarning?: string;
   error?: string;
 }
@@ -92,6 +93,7 @@ export function EditChat(props: {
         role: "assistant",
         content: result.changed.join(" "),
         changed: result.changed,
+        score: result.score.score,
         scoreWarning: result.scoreWarning,
       }]);
     } catch (e) {
@@ -129,6 +131,9 @@ export function EditChat(props: {
                 )}
                 {m.scoreWarning && (
                   <p className="mt-1.5 text-[11px] leading-relaxed text-amber-700">{m.scoreWarning}</p>
+                )}
+                {!m.scoreWarning && typeof m.score === "number" && (
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">Draft quality {m.score}/100.</p>
                 )}
               </div>
             </div>

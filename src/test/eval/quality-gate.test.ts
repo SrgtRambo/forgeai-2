@@ -16,7 +16,7 @@ import { planToSpec } from "../../lib/plan-to-spec";
 import { EVAL_BRIEFS } from "./briefs";
 import { buildStoreGoldenPlan } from "./golden";
 import { sampleStoreRequest } from "../../lib/website-request";
-import { northsidePlan } from "../northside-plan-fixture";
+import { northsidePlan, northsideRequest } from "../northside-plan-fixture";
 
 const PROJECT_ID = "00000000-0000-4000-8000-000000000001";
 const FAKE_JPEG = Buffer.from("fake-jpeg-bytes");
@@ -200,6 +200,103 @@ describe("generation quality gate", () => {
     expect(failedIds(score)).toContain("no-invented");
     expect(score.checks.find((c) => c.id === "no-invented")!.detail).toContain("555-9999");
     expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: an invented phone that is a substring of a longer number in the facts fails no-invented (R21)", () => {
+    // The audit's probe: facts containing "Parts line 13035550148" let
+    // a draft invent "Call (303) 555-0148", because "3035550148" is a
+    // substring of "13035550148". Whole-token matching must fail it —
+    // a bare part number never vouches for a phone number.
+    const req = { ...northsideRequest(), facts: `${northsideRequest().facts} Parts line 13035550148.` };
+    const plan = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "about"
+          ? { ...s, body: `${s.body} Call (303) 555-0148 for a quote.` }
+          : s)),
+      })),
+    })!;
+    const score = scoreDraft(plan, req);
+    expect(failedIds(score)).toContain("no-invented");
+    expect(score.checks.find((c) => c.id === "no-invented")!.detail).toContain("phone 303) 555-0148");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: an invented price that is a substring of a bigger price in the facts fails no-invented (R21)", () => {
+    // "$200" is a digit substring of "$1,200" — the old rule passed it.
+    // Prices match by numeric value now, so $200 is not $1,200.
+    const req = { ...northsideRequest(), noPrices: false, facts: `${northsideRequest().facts} Full overhaul $1,200.` };
+    const plan = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "about"
+          ? { ...s, body: `${s.body} Full overhaul $200.` }
+          : s)),
+      })),
+    })!;
+    const score = scoreDraft(plan, req);
+    expect(failedIds(score)).toContain("no-invented");
+    expect(score.checks.find((c) => c.id === "no-invented")!.detail).toContain("price $200");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: an invented email that is a substring of a real address fails no-invented (R21)", () => {
+    // "quinn2011@gmail.com" is a substring of the brief's
+    // "jonesquinn2011@gmail.com" — emails match as whole addresses now.
+    const req = { ...northsideRequest(), facts: `${northsideRequest().facts} Email jonesquinn2011@gmail.com for bookings.` };
+    const plan = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "about"
+          ? { ...s, body: `${s.body} Email quinn2011@gmail.com for bookings.` }
+          : s)),
+      })),
+    })!;
+    const score = scoreDraft(plan, req);
+    expect(failedIds(score)).toContain("no-invented");
+    expect(score.checks.find((c) => c.id === "no-invented")!.detail).toContain("email quinn2011@gmail.com");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: a claim inside a longer word in the facts does not vouch for it (R21)", () => {
+    // "certified" inside "uncertified" is not the brief giving the
+    // claim — claims match as whole words now.
+    const req = { ...northsideRequest(), facts: `${northsideRequest().facts} We are an uncertified workshop.` };
+    const plan = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "about"
+          ? { ...s, body: `${s.body} Our certified mechanics fix everything.` }
+          : s)),
+      })),
+    })!;
+    const score = scoreDraft(plan, req);
+    expect(failedIds(score)).toContain("no-invented");
+    expect(score.checks.find((c) => c.id === "no-invented")!.detail).toContain('claim "certified"');
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: the real phone and price from the facts pass no-invented (R21)", () => {
+    // The stricter matching must not flag what the brief actually gave:
+    // the real phone (555) 014-7780 and the real price $1,200 survive
+    // the repair step and pass the gate.
+    const req = { ...northsideRequest(), noPrices: false, facts: `${northsideRequest().facts} Full overhaul $1,200.` };
+    const raw = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "about"
+          ? { ...s, body: `${s.body} Call (555) 014-7780. Full overhaul $1,200.` }
+          : s)),
+      })),
+    })!;
+    const checked = checkPlan(raw, req);
+    const score = scoreDraft(checked.plan, req);
+    expect(score.checks.find((c) => c.id === "no-invented")!.passed).toBe(true);
   });
 
   it("northside: marketing-fluff copy fails copy-quality", () => {

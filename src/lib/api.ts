@@ -851,18 +851,25 @@ export async function listWorkflowRuns(id: string): Promise<WorkflowRun[]> {
   return rows as WorkflowRun[];
 }
 
-export async function deployProject(projectId: string): Promise<{ url: string; projectName: string }> {  const res = await fetch("/api/site/deploy", {
+export async function deployProject(projectId: string): Promise<{ url: string; projectName: string; builtQuality?: { score: number; checks: Array<{ id: string; label: string; passed: boolean; detail: string }> } }> {  const res = await fetch("/api/site/deploy", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
     body: JSON.stringify({ projectId }),
   });
   const body: unknown = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(inboxError(body, "Could not deploy the site."));
-  const out = body as { url?: unknown; projectName?: unknown };
+  const out = body as { url?: unknown; projectName?: unknown; builtQuality?: unknown };
   if (typeof out.url !== "string" || typeof out.projectName !== "string") {
     throw new Error("Could not deploy the site.");
   }
-  return { url: out.url, projectName: out.projectName };
+  const builtQuality = out.builtQuality as { score?: unknown; checks?: unknown } | undefined;
+  return {
+    url: out.url,
+    projectName: out.projectName,
+    ...(builtQuality && typeof builtQuality.score === "number" && Array.isArray(builtQuality.checks)
+      ? { builtQuality: builtQuality as { score: number; checks: Array<{ id: string; label: string; passed: boolean; detail: string }> } }
+      : {}),
+  };
 }
 
 // ── The edit chat: one requested change to a saved draft ──

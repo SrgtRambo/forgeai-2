@@ -14,7 +14,7 @@ import {
 import { cleanPlan, SECTION_TYPES, type SitePlan } from "./site-plan";
 import { SITE_DESIGN_CHOICES, type SiteDesignPlan } from "./site-design";
 import { checkPlan } from "./site-validate";
-import { BEST_OF_N_ACCEPT_SCORE, scoreDraft } from "./quality-score";
+import { BEST_OF_N_ACCEPT_SCORE, failedCheckLabels, scoreDraft } from "./quality-score";
 import { applyPlanEdit, cleanPlanEdit, isEditInScope, summarizeChanges, type PlanEditOp } from "./site-edit";
 import type { WebsiteRequest } from "./website-request";
 import type { SubmissionsDb } from "./site-submissions.server";
@@ -129,7 +129,8 @@ function buildUserMessage(req: WebsiteRequest, plan: SitePlan, message: string, 
 type PatchFailure =
   | { kind: "parse" }
   | { kind: "guard" }
-  | { kind: "checks"; issues: string[] };
+  | { kind: "checks"; issues: string[] }
+  | { kind: "score"; score: number; failed: string[] };
 
 /** Extracts one patch op from a model answer, or names why it is unusable. */
 function extractPatch(text: string): { op: PlanEditOp } | { failure: PatchFailure } {
@@ -150,7 +151,9 @@ const feedbackFor = (failure: PatchFailure): string =>
     ? "Your last answer was not one patch object matching the schema. Reply with exactly one JSON object — one op — and nothing else."
     : failure.kind === "guard"
       ? "Your last patch changed more than the one section it targeted. Change only what was asked, and reply with exactly one patch object."
-      : `The changed draft had these problems. Fix these and return the patch again, as one JSON object:\n${failure.issues.map((i) => `- ${i}`).join("\n")}`;
+      : failure.kind === "score"
+        ? `The changed draft scored ${failure.score} out of 100 — below the usual ${BEST_OF_N_ACCEPT_SCORE}. These checks failed: ${failure.failed.join("; ")}. Fix these and return the patch again, as one JSON object.`
+        : `The changed draft had these problems. Fix these and return the patch again, as one JSON object:\n${failure.issues.map((i) => `- ${i}`).join("\n")}`;
 
 export function createEditHandler(deps: EditDeps) {
   return async function handleEdit(request: Request): Promise<Response> {
@@ -283,6 +286,19 @@ export function createEditHandler(deps: EditDeps) {
             break;
           }
           const quality = scoreDraft(checked.plan, req);
+          // The accept bar reaches the edit chat as a correction round:
+          // a changed draft below the bar gets one retry with the failed
+          // checks named, the same retry a check failure gets. If it
+          // still scores below the bar, the edit applies — the owner
+          // asked for this exact change to their own draft — but the
+          // warning below says the score and the failed checks plainly,
+          // and saving clears the approval, so it never deploys unseen.
+          if (quality.score < BEST_OF_N_ACCEPT_SCORE && attempt === 0) {
+            const failed = failedCheckLabels(quality);
+            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "score_low", detail: failed.join("; ") });
+            userMessage = `${baseMessage}\n\n${feedbackFor({ kind: "score", score: quality.score, failed })}`;
+            continue;
+          }
           const changed = summarizeChanges(plan, checked.plan);
           logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "ok" });
           return json(200, {
@@ -293,7 +309,7 @@ export function createEditHandler(deps: EditDeps) {
             provider: provider.id,
             model: provider.model,
             ...(quality.score < BEST_OF_N_ACCEPT_SCORE
-              ? { scoreWarning: `The changed draft scores ${quality.score} out of 100 — below the usual ${BEST_OF_N_ACCEPT_SCORE}. Save it only if the change looks right in the preview.` }
+              ? { scoreWarning: `The changed draft scores ${quality.score} out of 100 — below the usual ${BEST_OF_N_ACCEPT_SCORE}. Failed checks: ${failedCheckLabels(quality).join("; ")}. Save it only if the change looks right in the preview.` }
               : {}),
           });
         } catch (err) {

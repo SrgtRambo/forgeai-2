@@ -283,6 +283,8 @@ interface HandlerSetup {
   vercel?: StubVercelOptions;
   dbOptions?: FakeDbOptions;
   maxPolls?: number;
+  /** Photo bytes for a URL, or null when the photo cannot be fetched. */
+  fetchPhoto?: (url: string) => Promise<Uint8Array | null>;
 }
 
 function handlerWith(setup: HandlerSetup) {
@@ -291,7 +293,7 @@ function handlerWith(setup: HandlerSetup) {
   const handler = createDeployHandler({
     db,
     authenticate,
-    fetchPhoto: async () => FAKE_JPEG,
+    fetchPhoto: setup.fetchPhoto ?? (async () => FAKE_JPEG),
     vercelToken: setup.token === undefined ? "vercel-token" : setup.token ?? undefined,
     vercelFetch: vercel.fetchFn,
     maxPolls: setup.maxPolls ?? 5,
@@ -400,9 +402,18 @@ describe("POST /api/site/deploy", () => {
     const { handler, vercel, db } = handlerWith({ projects: [projectRow()] });
     const res = await post(handler, { projectId: "proj-1" }, "token-1");
     expect(res.status).toBe(200);
-    const body = (await res.json()) as { url: string; projectName: string };
+    const body = (await res.json()) as { url: string; projectName: string; builtQuality?: { score: number; checks: Array<{ id: string; passed: boolean }> } };
     expect(body.url).toBe("https://forge-northside-bike-works-proj-1.vercel.app");
     expect(body.projectName).toBe("forge-northside-bike-works-proj-1");
+    // R4: the built half of the gate ran on this real build and the
+    // combined score rides in the response. The fixture is a hand-written
+    // plan with a known-bad "certified mechanic" claim checkPlan would
+    // have cut at generation time, so the draft half scores 93, not 100
+    // — the assertion that matters here is the built half: every built
+    // check passes, so nothing blocks the deploy.
+    expect(typeof body.builtQuality?.score).toBe("number");
+    expect(body.builtQuality!.score).toBeGreaterThanOrEqual(90);
+    expect(body.builtQuality!.checks.filter((c) => c.id.startsWith("built-")).every((c) => c.passed)).toBe(true);
 
     // Project create: static, no framework.
     const create = vercel.calls.find((c) => c.url === "https://api.vercel.com/v10/projects");
@@ -446,6 +457,24 @@ describe("POST /api/site/deploy", () => {
     );
     expect(recorded.values.vercel_project_id).toBe("prj_123");
     expect(recorded.filters).toContainEqual({ col: "id", value: "proj-1" });
+  });
+
+  it("refuses the deploy when the built site fails a hard-fail gate check, and never calls Vercel (R4)", async () => {
+    // Every photo fails to download, so the built home page has no
+    // <img> even though the plan carries a hero photo: built-shows-photos
+    // fails, and the broken site must not go live.
+    const { handler, vercel, db } = handlerWith({
+      projects: [projectRow()],
+      fetchPhoto: async () => null,
+    });
+    const res = await post(handler, { projectId: "proj-1" }, "token-1");
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { error: string; builtQuality?: { score: number; checks: Array<{ id: string; passed: boolean }> } };
+    expect(body.error).toMatch(/built-shows-photos|hero photo/);
+    expect(body.builtQuality).toBeDefined();
+    expect(body.builtQuality!.checks.find((c) => c.id === "built-shows-photos")!.passed).toBe(false);
+    expect(vercel.calls).toEqual([]);
+    expect(db.updates).toEqual([]);
   });
 
   it("redeploys into the recorded Vercel project without creating another", async () => {

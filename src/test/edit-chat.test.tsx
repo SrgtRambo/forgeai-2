@@ -54,6 +54,8 @@ describe("EditChat", () => {
     expect(onEditApplied).toHaveBeenCalledWith(editedPlan);
     expect(screen.getByText("Shorten the hero headline.")).toBeInTheDocument();
     expect(screen.getByText("Updated the hero section on Home")).toBeInTheDocument();
+    // R2: the gate score is shown on every applied edit, not just in a warning.
+    expect(screen.getByText("Draft quality 98/100.")).toBeInTheDocument();
     expect(screen.getByLabelText("Ask for an edit")).toHaveValue("");
   });
 
