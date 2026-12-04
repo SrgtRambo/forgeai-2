@@ -17,16 +17,12 @@
 // exist" error text (the DbResult error shape carries no code).
 import type { SubmissionsDb } from "../site-submissions.server";
 import type { RunRecord, RunnableWorkflow, TriggerKind } from "./types";
+import { isMissingTableError } from "../db-errors";
+
+export { isMissingTableError } from "../db-errors";
 
 export const WORKFLOWS_TABLE = "forge_workflows";
 export const RUNS_TABLE = "forge_workflow_runs";
-
-/** True when a Supabase error means the table does not exist yet
- *  (migration pending). Anything else is a real failure. */
-export function isMissingTableError(error: { message: string } | null | undefined): boolean {
-  if (!error) return false;
-  return /does not exist/i.test(error.message) || /42P01/.test(error.message);
-}
 
 export type StoreResult<T> =
   | { ok: true; value: T }

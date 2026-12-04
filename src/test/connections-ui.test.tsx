@@ -243,4 +243,11 @@ describe("ConnectionsPanel", () => {
     expect(within(rowAfter).queryByText(/hooks\.slack\.com\/services/)).not.toBeInTheDocument();
     expect(within(rowAfter).getByRole("button", { name: "Remove webhook" })).toBeInTheDocument();
   });
+
+  it("says the checks only prove read access — a Connected badge does not prove a send will work (R22)", async () => {
+    render(<ConnectionsPanel />);
+    await screen.findByTestId("connections-panel");
+    expect(screen.getByText(/only prove we can read your account/)).toBeInTheDocument();
+    expect(screen.getByText(/does not prove a send will work/)).toBeInTheDocument();
+  });
 });

@@ -17,6 +17,7 @@
 
 import type { OwnerConnectionFetch, OwnerSendResult, PersonConnectionFetch } from "./gmail";
 import type { ConnectorsDb } from "./db";
+import { isMissingTableError, MissingTableError } from "../db-errors";
 
 /** Slack auth.test endpoint, used to probe a Foundable Slack connection. */
 export const SLACK_AUTH_TEST_URL = "https://slack.com/api/auth.test";
@@ -170,7 +171,11 @@ export interface SlackWebhookRecord {
 /**
  * Read the owner's stored Slack webhook URL (server-side only).
  * Returns null where none is stored. The URL is returned only to
- * server code — no handler ever sends it to the browser.
+ * server code — no handler ever sends it to the browser. A missing
+ * connections table is NOT swallowed into null: it throws a typed
+ * MissingTableError, so the caller can say the migration is missing
+ * instead of misdiagnosing "not connected". Any other DB error
+ * still answers null (no row, no connection).
  */
 export async function readSlackWebhook(db: ConnectorsDb, ownerUserId: string): Promise<SlackWebhookRecord | null> {
   const { data, error } = await db
@@ -180,7 +185,11 @@ export async function readSlackWebhook(db: ConnectorsDb, ownerUserId: string): P
     .eq("connector", SLACK_SECRET_CONNECTOR)
     .eq("secret_name", SLACK_WEBHOOK_SECRET_NAME)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error) {
+    if (isMissingTableError(error)) throw new MissingTableError(CONNECTION_SECRETS_TABLE);
+    return null;
+  }
+  if (!data) return null;
   const row = data as { secret_value?: unknown; verified_at?: unknown };
   if (typeof row.secret_value !== "string" || !row.secret_value) return null;
   return {
@@ -211,7 +220,10 @@ export async function saveSlackWebhook(
       },
       { onConflict: "owner_id,connector,secret_name" },
     );
-  if (error) throw new Error("The Slack webhook could not be saved right now.");
+  if (error) {
+    if (isMissingTableError(error)) throw new MissingTableError(CONNECTION_SECRETS_TABLE);
+    throw new Error("The Slack webhook could not be saved right now.");
+  }
 }
 
 /** Delete the owner's stored Slack webhook URL. */
@@ -222,7 +234,10 @@ export async function deleteSlackWebhook(db: ConnectorsDb, ownerUserId: string):
     .eq("owner_id", ownerUserId)
     .eq("connector", SLACK_SECRET_CONNECTOR)
     .eq("secret_name", SLACK_WEBHOOK_SECRET_NAME);
-  if (error) throw new Error("The Slack webhook could not be removed right now.");
+  if (error) {
+    if (isMissingTableError(error)) throw new MissingTableError(CONNECTION_SECRETS_TABLE);
+    throw new Error("The Slack webhook could not be removed right now.");
+  }
 }
 
 /** Mark the owner's Slack webhook verified after a real post succeeds. */

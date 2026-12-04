@@ -195,6 +195,10 @@ export function ConnectionsPanel() {
       <p className="mt-1 text-sm text-muted-foreground">
         Connect the apps your workflows and generated sites can act on. Nothing here is connected until it really is.
       </p>
+      <p className="mt-1 text-sm text-muted-foreground">
+        These checks only prove we can read your account. Sending mail and creating events need the matching write
+        permission too — a Connected badge does not prove a send will work.
+      </p>
       {!statusAvailable && (
         <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
           The connection-status service is not available yet, so this panel shows your Gmail and Calendar connections

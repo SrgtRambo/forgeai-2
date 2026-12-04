@@ -21,6 +21,7 @@ import { readCalendarList } from "./google-calendar";
 import { readGmailProfile, type OwnerConnectionFetch, type PersonConnectionFetch } from "./gmail";
 import { probeSlackConnection, readSlackWebhook } from "./slack";
 import type { ConnectorsDb } from "./db";
+import { CONNECTIONS_MIGRATION_MESSAGE, MissingTableError } from "../db-errors";
 
 export interface ConnectorHealth {
   connected: boolean;
@@ -91,16 +92,21 @@ export async function checkCalendarHealth(fetchers: HealthFetchers): Promise<Con
 export async function checkSlackHealth(fetchers: HealthFetchers): Promise<ConnectorHealth> {
   // Whether a webhook URL is saved is a fact of its own, independent
   // of which path is connected — read it first so every answer below
-  // can carry it, even when the Foundable probe succeeds.
+  // can carry it, even when the Foundable probe succeeds. A missing
+  // connections table is remembered, not swallowed: the webhook
+  // state is genuinely unknown then, and the answer below names the
+  // migration instead of blaming the probe or the connection.
   let webhookSaved: boolean | undefined;
   let stored: Awaited<ReturnType<typeof readSlackWebhook>> = null;
   let storedReadFailed = false;
+  let storedReadMissingTable = false;
   if (fetchers.db && fetchers.ownerUserId) {
     try {
       stored = await readSlackWebhook(fetchers.db, fetchers.ownerUserId);
       webhookSaved = stored !== null;
-    } catch {
-      storedReadFailed = true;
+    } catch (error) {
+      if (error instanceof MissingTableError) storedReadMissingTable = true;
+      else storedReadFailed = true;
     }
   }
   const withSaved = (h: ConnectorHealth): ConnectorHealth =>
@@ -117,6 +123,12 @@ export async function checkSlackHealth(fetchers: HealthFetchers): Promise<Connec
     probeError = error instanceof Error ? error : new Error("unknown error");
   }
   if (fetchers.db && fetchers.ownerUserId) {
+    if (storedReadMissingTable) {
+      // The probe did not connect, and the webhook store cannot even
+      // be read — the honest answer names the migration, not the
+      // probe error and not "not connected".
+      return withSaved(notConnected(CONNECTIONS_MIGRATION_MESSAGE));
+    }
     if (storedReadFailed) {
       return withSaved(notConnected("Slack could not be checked right now (the saved webhook could not be read)."));
     }

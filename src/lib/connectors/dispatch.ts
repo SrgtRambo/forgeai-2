@@ -50,6 +50,7 @@ import { createCalendarEventAsOwner, createCalendarEventAsUser, validateCalendar
 import { isValidEmailAddress, sendGmailAsOwner, sendGmailAsUser, type OwnerConnectionFetch, type PersonConnectionFetch } from "./gmail";
 import { markSlackWebhookVerified, postSlackViaConnection, postSlackWebhook, readSlackWebhook, type SlackFetch } from "./slack";
 import type { ConnectorsDb } from "./db";
+import { CONNECTIONS_MIGRATION_MESSAGE, MissingTableError } from "../db-errors";
 
 export type DispatchConnector = "gmail" | "google_calendar" | "slack";
 export type DispatchActionName = "send_email" | "create_event" | "post_message";
@@ -78,7 +79,7 @@ export interface DispatchDeps {
 
 export type DispatchResult =
   | { ok: true; providerId?: string }
-  | { ok: false; error: string; notConnected?: boolean };
+  | { ok: false; error: string; notConnected?: boolean; migrationPending?: boolean };
 
 export const IDEMPOTENCY_TABLE = "forge_connector_idempotency";
 
@@ -110,6 +111,33 @@ const OWNER_FAILURE_GUIDANCE: Record<"gmail" | "google_calendar", { expired: str
 
 function explainOwnerFailure(connector: "gmail" | "google_calendar", failure: string): string {
   const guidance = OWNER_FAILURE_GUIDANCE[connector];
+  if (/HTTP 401\b/.test(failure)) return `${failure} ${guidance.expired}`;
+  if (/HTTP 403\b/.test(failure)) return `${failure} ${guidance.forbidden}`;
+  return failure;
+}
+
+/**
+ * Plain-language guidance for the same two failures on the
+ * signed-in owner's own (Studio) connection. The fix there is to
+ * reconnect in Studio — not to connect in Foundable — so the
+ * wording names Studio. A 403 here means the health check's read
+ * passed but the write scope was never granted: "connected" never
+ * proved the send would work, and this message says so by naming
+ * the missing permission.
+ */
+const USER_FAILURE_GUIDANCE: Record<"gmail" | "google_calendar", { expired: string; forbidden: string }> = {
+  gmail: {
+    expired: "The Studio Gmail connection looks expired — reconnect Gmail in Studio.",
+    forbidden: "Gmail is connected but sending is not permitted — reconnect Gmail in Studio to grant sending.",
+  },
+  google_calendar: {
+    expired: "The Studio Google Calendar connection looks expired — reconnect Google Calendar in Studio.",
+    forbidden: "Google Calendar is connected but creating events is not permitted — reconnect Google Calendar in Studio to grant event creation.",
+  },
+};
+
+function explainUserFailure(connector: "gmail" | "google_calendar", failure: string): string {
+  const guidance = USER_FAILURE_GUIDANCE[connector];
   if (/HTTP 401\b/.test(failure)) return `${failure} ${guidance.expired}`;
   if (/HTTP 403\b/.test(failure)) return `${failure} ${guidance.forbidden}`;
   return failure;
@@ -279,9 +307,12 @@ export async function dispatchConnectorAction(
           // A per-user send that threw (e.g. repeated "unknown" —
           // retry is safe) is a failure, never a success; name the
           // owner failure too when the fallback was reached because
-          // the owner path broke.
+          // the owner path broke. A 403 on this path gets the same
+          // scope-specific wording as the owner path, aimed at
+          // Studio instead of Foundable.
           const userFailure = error instanceof Error ? error.message : "The Studio Gmail connection could not be reached.";
-          return { ok: false, error: ownerFailure ? `${explainOwnerFailure("gmail", ownerFailure)} ${userFailure}` : userFailure };
+          const explainedUserFailure = explainUserFailure("gmail", userFailure);
+          return { ok: false, error: ownerFailure ? `${explainOwnerFailure("gmail", ownerFailure)} ${explainedUserFailure}` : explainedUserFailure };
         }
       }
       if (ownerFailure) return ownerFailed("gmail", ownerFailure);
@@ -323,7 +354,8 @@ export async function dispatchConnectorAction(
           return finish(created.id);
         } catch (error) {
           const userFailure = error instanceof Error ? error.message : "The Studio Google Calendar connection could not be reached.";
-          return { ok: false, error: ownerFailure ? `${explainOwnerFailure("google_calendar", ownerFailure)} ${userFailure}` : userFailure };
+          const explainedUserFailure = explainUserFailure("google_calendar", userFailure);
+          return { ok: false, error: ownerFailure ? `${explainOwnerFailure("google_calendar", ownerFailure)} ${explainedUserFailure}` : explainedUserFailure };
         }
       }
       if (ownerFailure) return ownerFailed("google_calendar", ownerFailure);
@@ -348,7 +380,20 @@ export async function dispatchConnectorAction(
       }
     }
     if (deps.db) {
-      const stored = await readSlackWebhook(deps.db, ctx.ownerUserId);
+      // A missing connections table is a migration problem, not a
+      // missing connection: answer 503-shaped (migrationPending) with
+      // the plain migration message — never 409 "Connect Slack
+      // first", which would send the owner in a paste-the-webhook
+      // loop while every save 502s for the same reason.
+      let stored;
+      try {
+        stored = await readSlackWebhook(deps.db, ctx.ownerUserId);
+      } catch (error) {
+        if (error instanceof MissingTableError) {
+          return { ok: false, error: CONNECTIONS_MIGRATION_MESSAGE, migrationPending: true };
+        }
+        throw error;
+      }
       if (!stored) {
         return { ok: false, error: "Connect Slack in Studio first.", notConnected: true };
       }

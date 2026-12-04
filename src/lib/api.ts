@@ -3,6 +3,7 @@
 import { backend } from "@/lib/backend";
 import { cleanPlan, type SitePlan } from "@/lib/site-plan";
 import { cleanWorkflowPlan, type WorkflowPlan } from "@/lib/workflow-spec";
+import { isMissingTableError, SHARING_MIGRATION_MESSAGE } from "@/lib/db-errors";
 
 export interface ApiUser { id: string; name: string | null; email: string | null }
 export interface ApiProject {
@@ -129,7 +130,8 @@ export async function saveWorkflow(id: string | null, input: { name: string; bri
 // ── Read-only, revocable project links ───────────────────────────────────
 // Links expire after 14 days by default and show a read-only preview only.
 // The share table needs supabase/migrations/20261202_forge_project_sharing.sql
-// applied before these calls work; without it they fail with a database error.
+// applied before these calls work; without it they fail with the plain
+// migration message below, never the raw database error.
 export interface ProjectShare {
   id: string;
   project_id: string;
@@ -159,7 +161,7 @@ export async function createProjectShare(projectId: string, expiresInDays = 14):
     token,
     expires_at: expiresAt,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(isMissingTableError(error) ? SHARING_MIGRATION_MESSAGE : error.message);
   return `${window.location.origin}/share/${token}`;
 }
 
@@ -169,7 +171,7 @@ export async function revokeProjectShares(projectId: string): Promise<void> {
     .update({ revoked_at: new Date().toISOString() })
     .eq("project_id", projectId)
     .is("revoked_at", null);
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(isMissingTableError(error) ? SHARING_MIGRATION_MESSAGE : error.message);
 }
 
 export interface SharedProjectPayload {

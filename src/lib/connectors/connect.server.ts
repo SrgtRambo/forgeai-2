@@ -22,6 +22,7 @@ import {
   saveSlackWebhook,
   type SlackFetch,
 } from "./slack";
+import { CONNECTIONS_MIGRATION_MESSAGE, MissingTableError } from "../db-errors";
 
 export interface ConnectHandlerDeps {
   db: ConnectorsDb;
@@ -164,7 +165,8 @@ export function createSlackWebhookHandler(deps: ConnectHandlerDeps) {
     if (request.method === "DELETE") {
       try {
         await deleteSlackWebhook(deps.db, userId);
-      } catch {
+      } catch (error) {
+        if (error instanceof MissingTableError) return json(503, { error: CONNECTIONS_MIGRATION_MESSAGE });
         return json(502, { error: "The Slack webhook could not be removed right now. Try again shortly." });
       }
       return json(200, { deleted: true });
@@ -189,7 +191,8 @@ export function createSlackWebhookHandler(deps: ConnectHandlerDeps) {
     }
     try {
       await saveSlackWebhook(deps.db, userId, webhookUrl.trim(), deps.now);
-    } catch {
+    } catch (error) {
+      if (error instanceof MissingTableError) return json(503, { error: CONNECTIONS_MIGRATION_MESSAGE });
       return json(502, { error: "The Slack webhook could not be saved right now. Try again shortly." });
     }
     return json(200, { saved: true, verified: false });
@@ -201,8 +204,9 @@ export function createSlackWebhookHandler(deps: ConnectHandlerDeps) {
  * — owner only. Thin authenticated wrapper over
  * dispatchConnectorAction (the contract other agents consume).
  * Validation failures are 400, not-connected is 409 (the Studio UI
- * treats that as "connect first"), provider failures are 502, and
- * success is { ok: true, providerId? }.
+ * treats that as "connect first"), provider failures are 502, a
+ * missing connections migration is 503 with the plain migration
+ * message, and success is { ok: true, providerId? }.
  */
 export function createConnectDispatchHandler(deps: ConnectHandlerDeps) {
   return async function handleConnectDispatch(request: Request): Promise<Response> {
@@ -250,6 +254,7 @@ export function createConnectDispatchHandler(deps: ConnectHandlerDeps) {
       return json(502, { error: "The connector could not be reached right now. Try again shortly." });
     }
     if (result.ok) return json(200, { ok: true, ...(result.providerId ? { providerId: result.providerId } : {}) });
+    if (result.migrationPending) return json(503, { error: result.error });
     if (result.notConnected) return json(409, { error: result.error });
     if (result.error.startsWith("Invalid")) return json(400, { error: result.error });
     return json(502, { error: result.error });
