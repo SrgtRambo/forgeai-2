@@ -55,18 +55,49 @@ function frame(sh: SheetModel, title: string, sub: string, span: number, _sample
 }
 
 /** A data table. Editable tables get: a "YOU TYPE / AUTOMATIC" label row with units and examples above the
- *  headers, EXAMPLE 1 / EXAMPLE 2 markers in column A beside the sample rows, and frozen headers. */
-function addTable(sh: SheetModel, name: string, headerRow: number, firstCol: number, cols: Col[], rows: (string | number | null)[][], opts: { freeze?: boolean; examples?: boolean } = {}): TableOut {
+ *  headers, EXAMPLE 1 / EXAMPLE 2 markers in column A beside the sample rows, and frozen headers.
+ *  The formatting runs deep: every table is pre-formatted down to `deep` (default 500 rows), so the
+ *  yellow inputs, grey formulas and borders do not end after the examples — a row the user adds
+ *  underneath is already a working row. The table object itself still covers only the example rows
+ *  (charts and whole-column totals are built on that), but the pre-formatted rows carry the same
+ *  formulas as plain A1 formulas, guarded so they stay blank until the row has data. */
+const DEEP_ROWS = 500;
+function addTable(sh: SheetModel, name: string, headerRow: number, firstCol: number, cols: Col[], rows: (string | number | null)[][], opts: { freeze?: boolean; examples?: boolean; deep?: number; list?: boolean } = {}): TableOut {
   const examples = opts.examples !== false && opts.freeze !== false;
   const last = headerRow + Math.max(1, rows.length);
+  const deep = Math.max(last, opts.deep ?? (examples ? DEEP_ROWS : 0));
+  const letterOf = (colName: string) => {
+    const i = cols.findIndex((c) => c.name === colName);
+    return i < 0 ? null : colL(firstCol + i);
+  };
+  const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const thisRow = new RegExp(`${escRe(name)}\\[\\[#This Row\\],\\[([^\\]]+)\\]\\]`, "g");
+  /** Plain A1 version of a calc formula for one row. Structured [#This Row] refs only work inside
+   *  the table body, and Google Sheets drops the table object on import — A1 works everywhere. */
+  const a1 = (formula: string, r: number) =>
+    formula.replace(thisRow, (_m, colName: string) => {
+      const L = letterOf(colName);
+      return L ? `${L}${r}` : _m;
+    });
+  /** Blank until the row has data: the row's input cells, as A1 refs. */
+  const inputCells = (r: number) => cols.flatMap((c, i) => (c.calc ? [] : [`${colL(firstCol + i)}${r}`])).join(",");
+  const guard = (formula: string, r: number) => {
+    const refs = inputCells(r);
+    return refs ? `IF(COUNTA(${refs})=0,"",${formula})` : formula;
+  };
   cols.forEach((c, i) => {
     const col = firstCol + i;
     sh.set(headerRow, col, c.name, c.calc ? S.hdrCalc : S.hdrIn);
     if (examples) sh.set(headerRow - 1, col, `${c.calc ? "AUTOMATIC" : "YOU TYPE"}${c.hint ? `\n${c.hint}` : ""}`, c.calc ? S.kindCalc : S.kindIn);
     if (c.w) sh.width(col, c.w);
     for (let r = headerRow + 1; r <= last; r++) {
-      if (c.calc) sh.formula(r, col, c.calc, calcCell(c.fmt, c.h));
+      if (c.calc) sh.formula(r, col, guard(a1(c.calc, r), r), calcCell(c.fmt, c.h));
       else sh.set(r, col, rows[r - headerRow - 1]?.[i] ?? null, inCell(c.fmt, c.h));
+    }
+    // Pre-formatted rows below the examples: same yellow inputs, same grey formulas — blank until used.
+    for (let r = last + 1; r <= deep; r++) {
+      if (c.calc) sh.formula(r, col, guard(a1(c.calc, r), r), calcCell(c.fmt, c.h));
+      else sh.set(r, col, null, inCell(c.fmt, c.h));
     }
   });
   sh.heights.set(headerRow, 32);
@@ -77,7 +108,7 @@ function addTable(sh: SheetModel, name: string, headerRow: number, firstCol: num
     sh.set(headerRow, firstCol - 1, "Row type", S.hdrCalc);
     for (let r = headerRow + 1; r <= last; r++) sh.set(r, firstCol - 1, `EXAMPLE ${r - headerRow}`, S.example);
   }
-  sh.tables.push({ name, headerRow, firstCol, lastRow: last, columns: cols.map((c) => ({ name: c.name, formula: c.calc })) });
+  sh.tables.push({ name, headerRow, firstCol, lastRow: last, deep, list: opts.list ?? false, columns: cols.map((c) => ({ name: c.name, formula: c.calc })) });
   sh.printTitleRows = { first: examples ? headerRow - 1 : headerRow, last: headerRow };
   sh.protected = true;
   if (opts.freeze !== false) sh.freeze = { row: headerRow, col: 0 };
@@ -95,6 +126,41 @@ function addTable(sh: SheetModel, name: string, headerRow: number, firstCol: num
 }
 const colL = (n: number) => ref(1, n).replace(/\d+/g, "");
 const DV_END = 2000;
+/** Rewrite every structured table reference in a sheet's cell formulas to a plain A1 range.
+ *  `tblUnits[Unit]` becomes `'Settings'!$B$9:$B$17`; a data table becomes the whole pre-formatted
+ *  block (`'Ingredients'!$B$5:$B$500`), so lookups, duplicate checks and SUMIFS keep working on
+ *  rows the user adds below the examples. Plain A1 is what Google Sheets actually evaluates:
+ *  Sheets drops the Excel Table object on import and converts structured refs to the example
+ *  rows only, which silently breaks every cross-row formula below them. The table parts keep
+ *  their structured `calculatedColumnFormula` (Excel metadata for the table object itself).
+ *  Deliberately NOT run on the Dashboard: its KPI formulas use ROWS() over a table column, and
+ *  a deep range there would count blank rows as flagged checks. The dashboard keeps structured
+ *  refs, which Sheets converts to the example rows on import — its current behaviour. */
+function resolveTableRefs(sheets: SheetModel[]): void {
+  const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const registry = new Map<string, { sheet: string; cols: Map<string, string>; first: number; last: number }>();
+  for (const sh of sheets) {
+    for (const t of sh.tables) {
+      const cols = new Map<string, string>();
+      t.columns.forEach((c, i) => cols.set(c.name, colL(t.firstCol + i)));
+      registry.set(t.name, { sheet: sh.name, cols, first: t.headerRow + 1, last: t.list ? t.lastRow : t.deep });
+    }
+  }
+  const pattern = registry.size === 0 ? null : new RegExp(`(${[...registry.keys()].map(escRe).join("|")})\\[([^\\[\\]#][^\\]]*)\\]`, "g");
+  if (!pattern) return;
+  for (const sh of sheets) {
+    for (const cell of sh.cells.values()) {
+      if (!cell.f) continue;
+      cell.f = cell.f.replace(pattern, (m, table: string, header: string) => {
+        const t = registry.get(table);
+        if (!t) throw new Error(`unknown table ${table} in formula on ${sh.name}`);
+        const col = t.cols.get(header);
+        if (!col) throw new Error(`unknown column ${header} in ${table} (formula on ${sh.name})`);
+        return `${quoteSheet(t.sheet)}!$${col}$${t.first}:$${col}$${t.last}`;
+      });
+    }
+  }
+}
 const listDV = (sh: SheetModel, t: TableOut, col: string, source: string, label: string) =>
   sh.validations.push({ sqref: `${colL(t.col(col))}${t.first}:${colL(t.col(col))}${DV_END}`, type: "list", formula1: source, title: label, error: `Choose a value from the ${label} list (edit the list on the Settings sheet).`, prompt: `Pick from the ${label} list.` });
 const numDV = (sh: SheetModel, t: TableOut, col: string, label: string, min = 0, max?: number) =>
@@ -188,8 +254,13 @@ function startSheet(spec: WorkbookSpec, g: StartInfo): SheetModel {
   r++;
   const built = new Date(spec.builtAt);
   const when = Number.isNaN(built.getTime()) ? "" : built.toLocaleDateString("en-US", { month: "long", year: "numeric" });
-  sh.set(r, 3, `Made with Forge AI${when ? ` · ${when}` : ""} · Your data stays in this file.`, S.muted);
+  // The green runs all the way down the page: a spine down the left edge from the title band,
+  // and the footer as a bottom green band in the same green — the tab never just stops mid-page.
+  for (let rr = 3; rr <= r; rr++) sh.set(rr, 1, null, { fill: GREEN });
+  for (let c = 1; c <= 4; c++) sh.set(r, c, null, { fill: GREEN });
+  sh.set(r, 3, `Made with Forge AI${when ? ` · ${when}` : ""} · Your data stays in this file.`, { color: "FFFFFF", fill: GREEN, size: 10, italic: true, wrap: true, v: "top" });
   sh.merge(r, 3, r, 4);
+  sh.heights.set(r, 22);
   return sh;
 }
 
@@ -257,9 +328,9 @@ async function recipeWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   settings.validations.push({ sqref: "C5", type: "decimal", operator: "between", formula1: "0", formula2: "0.99", title: "Target margin", error: "Enter a percentage between 0% and 99%.", prompt: "e.g. 75%" });
   [2, 3, 4, 5, 6, 7, 8, 9].forEach((c, i) => settings.width(c, [24, 14, 14, 3, 24, 3, 22, 3][i] ?? 10));
   addTable(settings, "tblUnits", 8, 2, [{ name: "Unit", w: 24 }, { name: "Base Unit", w: 14 }, { name: "Factor", fmt: "0.0000", w: 14 }],
-    [["g", "g", 1], ["kg", "g", 1000], ["oz", "g", 28.3495], ["lb", "g", 453.592], ["ml", "ml", 1], ["L", "ml", 1000], ["fl oz", "ml", 29.5735], ["each", "each", 1], ["dozen", "each", 12]], { freeze: false });
-  addTable(settings, "tblCats", 8, 6, [{ name: "Ingredient Category", w: 24 }], [["Coffee"], ["Dairy"], ["Bakery"], ["Pantry"], ["Packaging"], ["Other"]], { freeze: false });
-  addTable(settings, "tblMenuCats", 8, 8, [{ name: "Menu Category", w: 22 }], [["Hot drinks"], ["Cold drinks"], ["Bakery"], ["Food"]], { freeze: false });
+    [["g", "g", 1], ["kg", "g", 1000], ["oz", "g", 28.3495], ["lb", "g", 453.592], ["ml", "ml", 1], ["L", "ml", 1000], ["fl oz", "ml", 29.5735], ["each", "each", 1], ["dozen", "each", 12]], { freeze: false, deep: 40, list: true });
+  addTable(settings, "tblCats", 8, 6, [{ name: "Ingredient Category", w: 24 }], [["Coffee"], ["Dairy"], ["Bakery"], ["Pantry"], ["Packaging"], ["Other"]], { freeze: false, deep: 40, list: true });
+  addTable(settings, "tblMenuCats", 8, 8, [{ name: "Menu Category", w: 22 }], [["Hot drinks"], ["Cold drinks"], ["Bakery"], ["Food"]], { freeze: false, deep: 40, list: true });
   settings.set(4, 2, "Add rows under any list to extend it. Factor = how many base units (g, ml or each) one of the unit contains.", S.muted);
   settings.merge(4, 2, 4, 8);
   settings.heights.set(4, 20);
@@ -462,7 +533,9 @@ async function recipeWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
     dashboard: "Pick the month at the top. Sales, profit, margins, what to reorder and charts update by themselves.",
     settings: "Target margin, units and dropdown lists. Change only if you need to.",
   });
-  return writeXlsx(ordered(start, [ing, menu, rec, stock, sales], d, settings), {
+  const all = ordered(start, [ing, menu, rec, stock, sales], d, settings);
+  resolveTableRefs(all.filter((s) => s.name !== "Dashboard"));
+  return writeXlsx(all, {
     title: spec.title,
     names: [
       { name: "TargetMargin", ref: "Settings!$C$5" },
@@ -489,11 +562,11 @@ async function jobsWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
   settings.set(5, 4, "Defaults to today. Type a fixed date to review the workload as of another day.", S.muted);
   settings.validations.push({ sqref: "C5", type: "date", operator: "greaterThanOrEqual", formula1: "36526", title: "As-of date", error: "Enter a valid date or keep =TODAY()." });
   [2, 3, 4, 5, 6, 7, 8, 9].forEach((c, i) => settings.width(c, [24, 16, 3, 22, 3, 22, 3, 3][i] ?? 10));
-  const team = addTable(settings, "tblTeam", 8, 2, [{ name: "Technician", w: 24 }, { name: "Hourly Cost", fmt: MONEY, w: 16 }], [["Alex Rivera", 38], ["Sam Okafor", 34], ["Jordan Lee", 42]], { freeze: false });
+  const team = addTable(settings, "tblTeam", 8, 2, [{ name: "Technician", w: 24 }, { name: "Hourly Cost", fmt: MONEY, w: 16 }], [["Alex Rivera", 38], ["Sam Okafor", 34], ["Jordan Lee", 42]], { freeze: false, deep: 40, list: true });
   numDV(settings, team, "Hourly Cost", "Hourly cost");
-  const stat = addTable(settings, "tblStatus", 8, 5, [{ name: "Status", w: 22 }, { name: "Open", w: 10, h: "center" }], [["Quoted", "Yes"], ["Booked", "Yes"], ["In Progress", "Yes"], ["Completed", "No"], ["Invoiced", "No"], ["Cancelled", "No"]], { freeze: false });
+  const stat = addTable(settings, "tblStatus", 8, 5, [{ name: "Status", w: 22 }, { name: "Open", w: 10, h: "center" }], [["Quoted", "Yes"], ["Booked", "Yes"], ["In Progress", "Yes"], ["Completed", "No"], ["Invoiced", "No"], ["Cancelled", "No"]], { freeze: false, deep: 40, list: true });
   settings.validations.push({ sqref: `F${stat.first}:F40`, type: "list", formula1: '"Yes,No"', title: "Open", error: "Choose Yes or No." });
-  const svc = addTable(settings, "tblServices", 8, 8, [{ name: "Service", w: 22 }], [["Repair call-out"], ["Installation"], ["Maintenance visit"], ["Inspection"], ["Project"]], { freeze: false });
+  const svc = addTable(settings, "tblServices", 8, 8, [{ name: "Service", w: 22 }], [["Repair call-out"], ["Installation"], ["Maintenance visit"], ["Inspection"], ["Project"]], { freeze: false, deep: 40, list: true });
   settings.set(4, 2, "Add rows under any list to extend it. 'Open = Yes' statuses count as active work on the dashboard.", S.muted);
   settings.merge(4, 2, 4, 8);
 
@@ -582,7 +655,9 @@ async function jobsWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
     dashboard: "Open jobs, overdue jobs, pipeline value, profit and charts update by themselves.",
     settings: "Your technicians and hourly costs, statuses and service types. Add your team here first if the names differ.",
   });
-  return writeXlsx(ordered(start, [jobs], d, settings), {
+  const all = ordered(start, [jobs], d, settings);
+  resolveTableRefs(all.filter((s) => s.name !== "Dashboard"));
+  return writeXlsx(all, {
     title: spec.title,
     names: [
       { name: "AsOfDate", ref: "Settings!$C$5" },
@@ -612,7 +687,7 @@ async function customWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
       if (c.type !== "list" || !c.options?.length) return;
       const tblName = `tblList${ti + 1}x${listCol}`;
       const colHeader = `${t.name} ${c.header}`.slice(0, 34);
-      const o = addTable(settings, tblName, 6, listCol, [{ name: colHeader, w: 24 }], c.options.map((x) => [x]), { freeze: false });
+      const o = addTable(settings, tblName, 6, listCol, [{ name: colHeader, w: 24 }], c.options.map((x) => [x]), { freeze: false, deep: 40, list: true });
       const nm = `lst${ti + 1}x${listCol}`;
       names.push({ name: nm, ref: `Settings!$${colL(listCol)}$7:$${colL(listCol)}$40` });
       listFor.set(`${ti}:${c.header}`, nm);
@@ -740,6 +815,7 @@ async function customWorkbook(spec: WorkbookSpec): Promise<Uint8Array> {
     settings: hasLists ? "Dropdown lists used by the input tabs. Add a row under a list to add a choice." : undefined,
   });
   const all = ordered(start, sheets, d, hasLists ? settings : undefined);
+  resolveTableRefs(all.filter((s) => s.name !== "Dashboard"));
   return writeXlsx(all, { title: spec.title, names });
 }
 

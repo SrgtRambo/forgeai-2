@@ -63,6 +63,10 @@ export interface TableDef {
   firstCol: number;
   columns: { name: string; formula?: string }[];
   lastRow: number;
+  /** Last pre-formatted row of the table (deep rows included). */
+  deep: number;
+  /** True for a Settings reference list: lookups span only its actual rows, not the deep block. */
+  list: boolean;
   style?: string;
 }
 export interface ChartDef {
