@@ -157,6 +157,27 @@ describe("compileRunnableWorkflow", () => {
     expect(compileRunnableWorkflow(noValue).errors.join(" ")).toMatch(/needs a value/);
   });
 
+  it("normalises a payload.-prefixed condition field and notes it — it never silently never-matches", () => {
+    const r = base();
+    r.conditions = [{ id: "c1", field: "payload.submission.email", op: "contains", value: "example.com" }];
+    const { workflow, errors, notes } = compileRunnableWorkflow(r);
+    expect(errors).toEqual([]);
+    expect(workflow!.conditions).toEqual([
+      { field: "submission.email", op: "contains", value: "example.com" },
+    ]);
+    expect(notes.join(" ")).toMatch(/saved as "submission\.email"/);
+
+    const bad = base();
+    bad.conditions = [{ id: "c1", field: "payload.submission.nickname", op: "contains", value: "x" }];
+    expect(compileRunnableWorkflow(bad).errors.join(" ")).toMatch(/never carries that field/);
+
+    const scheduled = scheduleRequest();
+    scheduled.conditions = [{ id: "c1", field: "payload.triggeredAt", op: "exists", value: "" }];
+    const compiled = compileRunnableWorkflow(scheduled);
+    expect(compiled.errors).toEqual([]);
+    expect(compiled.workflow!.conditions).toEqual([{ field: "triggeredAt", op: "exists" }]);
+  });
+
   it("rejects dependency loops", () => {
     const r = base();
     r.actions[0]!.dependsOn = ["a2"];

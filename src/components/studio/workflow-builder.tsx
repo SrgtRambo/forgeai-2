@@ -757,6 +757,9 @@ export function WorkflowBuilder(props: {
             {shape.description} Use {"{{payload.field}}"} templates in action inputs to reuse these
             values.
           </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Conditions use plain field names — e.g. submission.email, not payload.submission.email.
+          </p>
           {shape.strict && shape.fields.length > 0 && (
             <datalist id="wf-payload-fields">
               {shape.fields.map((f) => (

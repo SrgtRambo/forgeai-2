@@ -11,12 +11,20 @@
 // recorded as succeeded):
 // - Conditions: every condition must pass, or the run is recorded as
 //   "skipped — conditions not met" with no actions attempted.
+//   Conditions use bare field names ("submission.email"); a condition
+//   written with the template prefix ("payload.submission.email") is
+//   normalised to the bare name instead of silently never matching.
 // - Order: actions run in dependency order (topological sort, stable
 //   in the order the person gave them — the same style as
 //   workflow-spec's order()). An action starts only after every step
 //   it depends on has succeeded; otherwise it is recorded skipped.
 // - Templates: {{payload.field}} in action configs is interpolated
 //   from the payload (dot paths, e.g. {{payload.submission.email}}).
+//   After interpolation every required input must be non-empty — a
+//   {{payload.field}} with no value in this run fails the step with
+//   the field named, before anything is dispatched. An email is never
+//   sent with an empty To, and a run is never recorded as succeeded
+//   while a step failed, even one that failed before dispatch.
 // - Retries / onFailure: "retry" re-attempts up to `retries` times,
 //   then stops the run; "skip" records the failure and continues;
 //   "stop" halts immediately; "manual" marks the run as needing a
@@ -165,15 +173,37 @@ export function templateFields(value: unknown): string[] {
   return out;
 }
 
+const PAYLOAD_PREFIX = "payload.";
+
+/** Conditions are written with bare field names ("submission.email")
+ *  — the same names templates use inside {{payload.…}}. A condition
+ *  written with the template prefix ("payload.submission.email") is
+ *  the easy mistake to make, and it used to silently never match.
+ *  Strip one leading "payload." so the person's intent is honoured.
+ *  The compiler and the API cleaner normalise on save; the runner
+ *  also accepts the prefix at run time, so workflows saved before
+ *  this fix heal instead of silently skipping. */
+export function normalizeConditionField(field: string): string {
+  const trimmed = field.trim();
+  return trimmed.startsWith(PAYLOAD_PREFIX) ? trimmed.slice(PAYLOAD_PREFIX.length) : trimmed;
+}
+
 /** One condition against the trigger payload. "exists" needs a
  *  present, non-null, non-empty value; the comparisons stringify
  *  both sides, except greater/less-than which compare numbers and
- *  fail when either side is not a number. */
+ *  fail when either side is not a number. A field written with the
+ *  "payload." prefix falls back to the bare name when the prefixed
+ *  lookup finds nothing — the exact name wins first, so a webhook
+ *  payload that genuinely nests under a top-level "payload" key
+ *  still reads correctly. */
 export function evaluateCondition(
   condition: RunnableCondition,
   payload: Record<string, unknown>,
 ): boolean {
-  const actual = payloadValue(payload, condition.field);
+  let actual = payloadValue(payload, condition.field);
+  if (actual === undefined && condition.field.startsWith(PAYLOAD_PREFIX)) {
+    actual = payloadValue(payload, condition.field.slice(PAYLOAD_PREFIX.length));
+  }
   switch (condition.op) {
     case "exists":
       return actual !== undefined && actual !== null && actual !== "";
@@ -216,6 +246,56 @@ export function interpolateTemplates(value: unknown, payload: Record<string, unk
     );
   }
   return value;
+}
+
+/** The config keys each action type must carry after interpolation.
+ *  Mirrors ACTION_INPUTS in workflow-runnable.ts (which also carries
+ *  the builder labels) — the runner enforces the same contract at
+ *  runtime, because a workflow saved through the API can carry
+ *  anything the compiler never saw. */
+export const REQUIRED_ACTION_INPUTS: Record<
+  RunnableActionType,
+  { key: string; label: string; notSent: string }[]
+> = {
+  send_email: [
+    { key: "to", label: "To", notSent: "the email was not sent" },
+    { key: "subject", label: "Subject", notSent: "the email was not sent" },
+    { key: "text", label: "Message", notSent: "the email was not sent" },
+  ],
+  create_calendar_event: [
+    { key: "summary", label: "Title", notSent: "the calendar event was not created" },
+    { key: "startIso", label: "Starts", notSent: "the calendar event was not created" },
+    { key: "endIso", label: "Ends", notSent: "the calendar event was not created" },
+  ],
+  post_slack: [{ key: "text", label: "Message", notSent: "the Slack message was not posted" }],
+};
+
+/** Validate one action's config against the run payload, after
+ *  template interpolation. Returns a plain-language error when a
+ *  required input is empty — naming the template field when a
+ *  {{payload.field}} ref had no value — or null when the action may
+ *  be dispatched. Nothing is sent on a failed validation: a run must
+ *  never "succeed" while sending a broken message, and an email is
+ *  never dispatched with an empty To. */
+export function validateActionConfig(
+  action: RunnableAction,
+  payload: Record<string, unknown>,
+): string | null {
+  const interpolated = interpolateTemplates(action.config, payload) as Record<string, unknown>;
+  for (const { key, label, notSent } of REQUIRED_ACTION_INPUTS[action.type]) {
+    const raw = action.config[key];
+    const value = interpolated[key];
+    const text = value === undefined || value === null ? "" : String(value).trim();
+    if (text !== "") continue;
+    if (typeof raw === "string") {
+      const refs = templateFields(raw);
+      if (refs.length > 0) {
+        return `Template {{payload.${refs[0]}}} has no value in this run's payload — "${label}" is empty, so ${notSent}.`;
+      }
+    }
+    return `"${label}" is empty, so ${notSent}.`;
+  }
+  return null;
 }
 
 /** Actions in an order where each runs after everything it depends
@@ -302,7 +382,11 @@ export function cleanRunnableWorkflow(raw: unknown): {
   for (const c of conditionsRaw) {
     if (!c || typeof c !== "object") continue;
     const cond = c as Record<string, unknown>;
-    const field = str(cond.field, 120);
+    // A "payload." prefix is the template syntax leaking into a
+    // condition — normalise it to the bare field name (see
+    // normalizeConditionField) so a saved workflow never silently
+    // never-matches at run time.
+    const field = normalizeConditionField(str(cond.field, 120));
     const op = typeof cond.op === "string" && (CONDITION_OPS as readonly string[]).includes(cond.op)
       ? (cond.op as ConditionOp)
       : null;
@@ -413,7 +497,10 @@ export interface RunOptions {
  * Status derivation, in order:
  * - conditions fail → "skipped" (steps: [], note explains why).
  * - no actions, or a cycle slipped through → "failed" (nothing ran).
- * - every attempted step succeeded → "succeeded".
+ * - a required input is empty after interpolation → that step fails
+ *   before dispatch (0 attempts, the missing field named), and the
+ *   run is failed/partial by the step statuses below.
+ * - every step succeeded → "succeeded".
  * - some steps succeeded and others failed/skipped → "partial".
  * - no step succeeded → "failed".
  * A run that timed out is failed/partial, never succeeded, and
@@ -512,34 +599,43 @@ export async function runWorkflow(
     let providerId: string | undefined;
     let attempts = 0;
     let ok = false;
-    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      attempts = attempt;
-      if (now().getTime() > deadlineMs) {
-        timedOut = true;
-        lastError = "Timed out — the workflow's time limit was reached.";
-        break;
-      }
-      let answer: Awaited<ReturnType<DispatchConnectorAction>>;
-      try {
-        answer = await deps.dispatch(actionToDispatch(action, payload), {
-          ownerUserId: workflow.ownerUserId,
-          ...(opts.sessionToken ? { sessionToken: opts.sessionToken } : {}),
-          idempotencyKey: `run:${runId}:${action.id}`,
-        });
-      } catch (e) {
-        answer = {
-          ok: false,
-          error: e instanceof Error ? e.message : "The connector could not be reached.",
-        };
-      }
-      if (answer.ok) {
-        ok = true;
-        providerId = answer.providerId;
-        break;
-      }
-      lastError = answer.error || lastError;
-      if (answer.notConnected) {
-        lastError = `Not connected: ${answer.error || "connect the account in Studio first."}`;
+    const validationError = validateActionConfig(action, payload);
+    if (validationError) {
+      // A required input is empty after interpolation — usually a
+      // {{payload.field}} with no value in this run. Nothing is
+      // dispatched, so the step fails here with 0 attempts; retrying
+      // could never help. The onFailure rule below decides the run.
+      lastError = validationError;
+    } else {
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        attempts = attempt;
+        if (now().getTime() > deadlineMs) {
+          timedOut = true;
+          lastError = "Timed out — the workflow's time limit was reached.";
+          break;
+        }
+        let answer: Awaited<ReturnType<DispatchConnectorAction>>;
+        try {
+          answer = await deps.dispatch(actionToDispatch(action, payload), {
+            ownerUserId: workflow.ownerUserId,
+            ...(opts.sessionToken ? { sessionToken: opts.sessionToken } : {}),
+            idempotencyKey: `run:${runId}:${action.id}`,
+          });
+        } catch (e) {
+          answer = {
+            ok: false,
+            error: e instanceof Error ? e.message : "The connector could not be reached.",
+          };
+        }
+        if (answer.ok) {
+          ok = true;
+          providerId = answer.providerId;
+          break;
+        }
+        lastError = answer.error || lastError;
+        if (answer.notConnected) {
+          lastError = `Not connected: ${answer.error || "connect the account in Studio first."}`;
+        }
       }
     }
 
@@ -574,16 +670,18 @@ export async function runWorkflow(
     }
   }
 
-  const attempted = steps.filter((s) => s.attempts > 0);
-  const succeeded = attempted.filter((s) => s.status === "succeeded").length;
+  // Derive the status from step statuses, not from attempt counts:
+  // a step that failed before dispatch (a required input was empty
+  // after interpolation) has 0 attempts but still failed — the run
+  // must never read "succeeded" while any step failed.
+  const succeededSteps = steps.filter((s) => s.status === "succeeded").length;
+  const failedSteps = steps.filter((s) => s.status === "failed").length;
   const status =
-    attempted.length === 0
-      ? "failed"
-      : succeeded === attempted.length && !timedOut
-        ? "succeeded"
-        : succeeded > 0
-          ? "partial"
-          : "failed";
+    failedSteps === 0 && succeededSteps > 0 && !timedOut
+      ? "succeeded"
+      : succeededSteps > 0
+        ? "partial"
+        : "failed";
 
   return {
     ...base,

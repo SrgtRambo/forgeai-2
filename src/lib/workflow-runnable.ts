@@ -24,7 +24,7 @@
 //   manual/webhook: caller-defined, accepted on trust with a note).
 // - a workflow that fails validation returns workflow: null and
 //   plain-language errors naming exactly what is unrunnable and why.
-import { orderActions, templateFields, triggerRunnability } from "./workflow-runner/runner";
+import { normalizeConditionField, orderActions, templateFields, triggerRunnability } from "./workflow-runner/runner";
 import type {
   RunnableAction,
   RunnableActionType,
@@ -209,7 +209,17 @@ export function compileRunnableWorkflow(request: WorkflowRequest): CompiledRunna
   // --- Conditions: real fields, real comparisons. ---
   const conditions: RunnableCondition[] = [];
   for (const c of request.conditions) {
-    const field = c.field.trim();
+    const rawField = c.field.trim();
+    // Templates use {{payload.…}}, so a condition written as
+    // "payload.submission.email" is the easy mistake — normalise it
+    // to the bare field name and say so, instead of saving a
+    // condition that would silently never match at run time.
+    const field = normalizeConditionField(rawField);
+    if (field !== rawField) {
+      notes.push(
+        `Condition field "${rawField}" was saved as "${field}" — conditions use field names without the payload. prefix (templates in actions use {{payload.…}}).`,
+      );
+    }
     if (!field) {
       errors.push("Each condition needs a field to check.");
       continue;

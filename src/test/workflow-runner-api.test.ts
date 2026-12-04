@@ -197,7 +197,7 @@ const validBody = {
   trigger: { kind: "form", config: {} },
   projectId: "proj-1",
   conditions: [],
-  actions: [{ id: "a1", type: "send_email", config: { to: "me@example.com", subject: "Hi {{payload.submission.name}}" }, dependsOn: [], onFailure: "retry", retries: 1 }],
+  actions: [{ id: "a1", type: "send_email", config: { to: "me@example.com", subject: "Hi {{payload.submission.name}}", text: "You have a new message." }, dependsOn: [], onFailure: "retry", retries: 1 }],
 };
 
 async function seedWorkflow(d: WorkflowHandlerDeps, body: unknown = validBody, token = "token-owner") {
@@ -371,7 +371,7 @@ describe("POST /api/workflows/cron", () => {
     const { body } = await seedWorkflow(d, {
       name: "Every hour",
       trigger: { kind: "schedule", config: { intervalMinutes: 60 } },
-      actions: [{ id: "a1", type: "send_email", config: { to: "me@example.com" }, dependsOn: [], onFailure: "stop", retries: 0 }],
+      actions: [{ id: "a1", type: "send_email", config: { to: "me@example.com", subject: "Hourly digest", text: "Here it is." }, dependsOn: [], onFailure: "stop", retries: 0 }],
     });
     const id = (body as unknown as { workflow: { id: string } }).workflow.id;
     const url = "http://x/api/workflows/cron";

@@ -60,6 +60,20 @@ describe("evaluateCondition", () => {
     expect(evaluateCondition({ field: "submission.name", op: "exists" }, p)).toBe(true);
     expect(evaluateCondition({ field: "submission.age", op: "greater_than", value: "abc" }, p)).toBe(false);
   });
+
+  it("accepts a payload.-prefixed field — it reads the bare field, never silently never-matches", () => {
+    const p = { submission: { name: "Ana", age: 30 } };
+    expect(evaluateCondition({ field: "payload.submission.name", op: "equals", value: "Ana" }, p)).toBe(true);
+    expect(evaluateCondition({ field: "payload.submission.name", op: "equals", value: "Bob" }, p)).toBe(false);
+    expect(evaluateCondition({ field: "payload.submission.age", op: "greater_than", value: "18" }, p)).toBe(true);
+    expect(evaluateCondition({ field: "payload.submission.email", op: "exists" }, p)).toBe(false);
+  });
+
+  it("the exact field wins: a payload genuinely nested under payload still reads", () => {
+    const p = { payload: { urgency: "low" }, urgency: "high" };
+    expect(evaluateCondition({ field: "payload.urgency", op: "equals", value: "low" }, p)).toBe(true);
+    expect(evaluateCondition({ field: "payload.urgency", op: "equals", value: "high" }, p)).toBe(false);
+  });
 });
 
 describe("interpolateTemplates", () => {
@@ -110,7 +124,7 @@ describe("runWorkflow", () => {
     const { dispatch, calls } = okDispatch();
     const wf = baseWorkflow({
       actions: [
-        { id: "c1", type: "create_calendar_event", config: { summary: "Call {{payload.submission.name}}" }, dependsOn: [], onFailure: "stop", retries: 0 },
+        { id: "c1", type: "create_calendar_event", config: { summary: "Call {{payload.submission.name}}", startIso: "2026-12-12T10:00:00", endIso: "2026-12-12T11:00:00" }, dependsOn: [], onFailure: "stop", retries: 0 },
         { id: "s1", type: "post_slack", config: { channel: "#leads", text: "New lead" }, dependsOn: ["c1"], onFailure: "stop", retries: 0 },
       ],
     });
@@ -119,7 +133,7 @@ describe("runWorkflow", () => {
     expect((calls[0]! as { action: { connector: string; action: string } }).action).toEqual({
       connector: "google_calendar",
       action: "create_event",
-      input: { summary: "Call Ana Ruiz" },
+      input: { summary: "Call Ana Ruiz", startIso: "2026-12-12T10:00:00", endIso: "2026-12-12T11:00:00" },
     });
     expect((calls[1] as { action: { connector: string; action: string } }).action.connector).toBe("slack");
     expect(run.steps.map((s) => s.actionId)).toEqual(["c1", "s1"]);
@@ -147,8 +161,8 @@ describe("runWorkflow", () => {
     };
     const wf = baseWorkflow({
       actions: [
-        { id: "a1", type: "send_email", config: {}, dependsOn: [], onFailure: "retry", retries: 2 },
-        { id: "a2", type: "post_slack", config: {}, dependsOn: [], onFailure: "stop", retries: 0 },
+        { id: "a1", type: "send_email", config: { to: "owner@example.com", subject: "Hi", text: "Hello" }, dependsOn: [], onFailure: "retry", retries: 2 },
+        { id: "a2", type: "post_slack", config: { text: "Ping" }, dependsOn: [], onFailure: "stop", retries: 0 },
       ],
     });
     const run = await runWorkflow(wf, payload, { dispatch, runId: "run-4" });
@@ -166,9 +180,9 @@ describe("runWorkflow", () => {
       action.action === "send_email" ? { ok: false, error: "nope" } : { ok: true, providerId: "s-1" };
     const wf = baseWorkflow({
       actions: [
-        { id: "a1", type: "send_email", config: {}, dependsOn: [], onFailure: "skip", retries: 0 },
-        { id: "a2", type: "post_slack", config: {}, dependsOn: ["a1"], onFailure: "stop", retries: 0 },
-        { id: "a3", type: "post_slack", config: {}, dependsOn: [], onFailure: "stop", retries: 0 },
+        { id: "a1", type: "send_email", config: { to: "owner@example.com", subject: "Hi", text: "Hello" }, dependsOn: [], onFailure: "skip", retries: 0 },
+        { id: "a2", type: "post_slack", config: { text: "Ping" }, dependsOn: ["a1"], onFailure: "stop", retries: 0 },
+        { id: "a3", type: "post_slack", config: { text: "Ping" }, dependsOn: [], onFailure: "stop", retries: 0 },
       ],
     });
     const run = await runWorkflow(wf, payload, { dispatch, runId: "run-5" });
@@ -184,8 +198,8 @@ describe("runWorkflow", () => {
     const fail: DispatchConnectorAction = async () => ({ ok: false, error: "boom" });
     const stopWf = baseWorkflow({
       actions: [
-        { id: "a1", type: "send_email", config: {}, dependsOn: [], onFailure: "stop", retries: 0 },
-        { id: "a2", type: "post_slack", config: {}, dependsOn: [], onFailure: "stop", retries: 0 },
+        { id: "a1", type: "send_email", config: { to: "owner@example.com", subject: "Hi", text: "Hello" }, dependsOn: [], onFailure: "stop", retries: 0 },
+        { id: "a2", type: "post_slack", config: { text: "Ping" }, dependsOn: [], onFailure: "stop", retries: 0 },
       ],
     });
     const stopped = await runWorkflow(stopWf, payload, { dispatch: fail, runId: "run-6" });
@@ -195,8 +209,8 @@ describe("runWorkflow", () => {
 
     const manualWf = baseWorkflow({
       actions: [
-        { id: "a1", type: "send_email", config: {}, dependsOn: [], onFailure: "manual", retries: 0 },
-        { id: "a2", type: "post_slack", config: {}, dependsOn: [], onFailure: "stop", retries: 0 },
+        { id: "a1", type: "send_email", config: { to: "owner@example.com", subject: "Hi", text: "Hello" }, dependsOn: [], onFailure: "manual", retries: 0 },
+        { id: "a2", type: "post_slack", config: { text: "Ping" }, dependsOn: [], onFailure: "stop", retries: 0 },
       ],
     });
     const manual = await runWorkflow(manualWf, payload, { dispatch: fail, runId: "run-7" });
@@ -216,8 +230,8 @@ describe("runWorkflow", () => {
     const wf = baseWorkflow({
       timeoutMinutes: 1,
       actions: [
-        { id: "a1", type: "send_email", config: {}, dependsOn: [], onFailure: "stop", retries: 0 },
-        { id: "a2", type: "post_slack", config: {}, dependsOn: [], onFailure: "stop", retries: 0 },
+        { id: "a1", type: "send_email", config: { to: "owner@example.com", subject: "Hi", text: "Hello" }, dependsOn: [], onFailure: "stop", retries: 0 },
+        { id: "a2", type: "post_slack", config: { text: "Ping" }, dependsOn: [], onFailure: "stop", retries: 0 },
       ],
     });
     const run = await runWorkflow(wf, payload, { dispatch, now, runId: "run-8" });
@@ -245,6 +259,114 @@ describe("runWorkflow", () => {
     expect(run.status).toBe("failed");
     expect(run.steps[0]!.error).toMatch(/Not connected/);
   });
+
+  it("a payload.-prefixed condition that matches runs — it is not silently skipped", async () => {
+    const { dispatch, calls } = okDispatch();
+    const wf = baseWorkflow({
+      conditions: [{ field: "payload.submission.name", op: "equals", value: "Ana Ruiz" }],
+    });
+    const run = await runWorkflow(wf, payload, { dispatch, runId: "run-11" });
+    expect(run.status).toBe("succeeded");
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("runWorkflow template validation (R5)", () => {
+  it("a send_email whose To template has no value fails before dispatch — no email is sent", async () => {
+    const { dispatch, calls } = okDispatch();
+    const wf = baseWorkflow({
+      actions: [
+        {
+          id: "a1",
+          type: "send_email",
+          config: { to: "{{payload.missingEmail}}", subject: "Hi", text: "Hello" },
+          dependsOn: [],
+          onFailure: "stop",
+          retries: 2,
+        },
+      ],
+    });
+    const run = await runWorkflow(wf, payload, { dispatch, runId: "run-r5-1" });
+    expect(run.status).toBe("failed");
+    expect(run.steps).toEqual([
+      {
+        actionId: "a1",
+        status: "failed",
+        error: 'Template {{payload.missingEmail}} has no value in this run\'s payload — "To" is empty, so the email was not sent.',
+        attempts: 0,
+      },
+    ]);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("the same guard covers calendar events and Slack messages", async () => {
+    const { dispatch, calls } = okDispatch();
+    const calendar = baseWorkflow({
+      actions: [
+        {
+          id: "c1",
+          type: "create_calendar_event",
+          config: { summary: "Call", startIso: "{{payload.missingDate}}", endIso: "2026-12-12T11:00:00" },
+          dependsOn: [],
+          onFailure: "stop",
+          retries: 0,
+        },
+      ],
+    });
+    const calRun = await runWorkflow(calendar, payload, { dispatch, runId: "run-r5-2" });
+    expect(calRun.status).toBe("failed");
+    expect(calRun.steps[0]!.error).toMatch(/{{payload\.missingDate}} has no value/);
+    expect(calRun.steps[0]!.error).toMatch(/"Starts" is empty/);
+    expect(calRun.steps[0]!.attempts).toBe(0);
+
+    const slack = baseWorkflow({
+      actions: [
+        { id: "s1", type: "post_slack", config: { text: "{{payload.missing}}" }, dependsOn: [], onFailure: "stop", retries: 0 },
+      ],
+    });
+    const slackRun = await runWorkflow(slack, payload, { dispatch, runId: "run-r5-3" });
+    expect(slackRun.status).toBe("failed");
+    expect(slackRun.steps[0]!.error).toMatch(/{{payload\.missing}} has no value/);
+    expect(slackRun.steps[0]!.error).toMatch(/Slack message was not posted/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("a required input that is empty with no template also fails, naming the input", async () => {
+    const { dispatch, calls } = okDispatch();
+    const wf = baseWorkflow({
+      actions: [
+        { id: "a1", type: "send_email", config: { to: "", subject: "Hi", text: "Hello" }, dependsOn: [], onFailure: "stop", retries: 0 },
+      ],
+    });
+    const run = await runWorkflow(wf, payload, { dispatch, runId: "run-r5-4" });
+    expect(run.status).toBe("failed");
+    expect(run.steps[0]!.error).toBe('"To" is empty, so the email was not sent.');
+    expect(calls).toHaveLength(0);
+  });
+
+  it("a validation failure with onFailure skip lets the next action run — the run is partial, never succeeded", async () => {
+    const { dispatch, calls } = okDispatch();
+    const wf = baseWorkflow({
+      actions: [
+        {
+          id: "a1",
+          type: "send_email",
+          config: { to: "{{payload.missingEmail}}", subject: "Hi", text: "Hello" },
+          dependsOn: [],
+          onFailure: "skip",
+          retries: 2,
+        },
+        { id: "a2", type: "post_slack", config: { text: "Ping" }, dependsOn: [], onFailure: "stop", retries: 0 },
+      ],
+    });
+    const run = await runWorkflow(wf, payload, { dispatch, runId: "run-r5-5" });
+    expect(run.status).toBe("partial");
+    expect(run.steps).toMatchObject([
+      { actionId: "a1", status: "failed", attempts: 0 },
+      { actionId: "a2", status: "succeeded", attempts: 1 },
+    ]);
+    expect(calls).toHaveLength(1);
+  });
 });
 
 describe("cleanRunnableWorkflow", () => {
@@ -263,6 +385,17 @@ describe("cleanRunnableWorkflow", () => {
     expect(workflow?.name).toBe("Notify me");
     expect(workflow?.trigger.kind).toBe("form");
     expect(workflow?.timeoutMinutes).toBe(30);
+  });
+
+  it("normalises a payload.-prefixed condition field on clean", () => {
+    const { workflow, errors } = cleanRunnableWorkflow({
+      ...valid,
+      conditions: [{ field: "payload.submission.type", op: "equals", value: "booking" }],
+    });
+    expect(errors).toEqual([]);
+    expect(workflow?.conditions).toEqual([
+      { field: "submission.type", op: "equals", value: "booking" },
+    ]);
   });
 
   it("rejects cycles and unknown action types with plain errors", () => {
