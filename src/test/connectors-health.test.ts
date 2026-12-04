@@ -189,18 +189,23 @@ describe("slack health — webhook is only connected once verified", () => {
     });
     expect(health.connected).toBe(true);
     expect(health.account).toBe("Acme · jones");
+    // No db was given, so the health check cannot say whether a
+    // webhook is saved — the field stays absent, never a guess.
+    expect(health.webhookSaved).toBeUndefined();
   });
 
   it("is not-connected when nothing is stored and no connection exists", async () => {
     const health = await checkSlackHealth(fetchers(new FakeDb()));
     expect(health.connected).toBe(false);
     expect(health.message).toContain("not connected");
+    expect(health.webhookSaved).toBe(false);
   });
 
   it("is NOT connected for a stored-but-never-verified webhook", async () => {
     const health = await checkSlackHealth(fetchers(dbWithWebhook(null)));
     expect(health.connected).toBe(false);
     expect(health.message).toContain("not verified");
+    expect(health.webhookSaved).toBe(true);
   });
 
   it("is connected for a stored webhook a real post has verified", async () => {
@@ -209,6 +214,7 @@ describe("slack health — webhook is only connected once verified", () => {
       connected: true,
       account: "Incoming webhook",
       message: "Slack connected via incoming webhook (verified by a real post).",
+      webhookSaved: true,
     });
   });
 
@@ -274,6 +280,7 @@ describe("R3 — a broken owner connection falls back to the per-user connection
       connected: true,
       account: "Incoming webhook",
       message: "Slack connected via incoming webhook (verified by a real post).",
+      webhookSaved: true,
     });
   });
 

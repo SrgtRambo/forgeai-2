@@ -27,18 +27,22 @@ import {
 // GET /api/connect/status answers one row per catalog entry, so its
 // ids are google-workspace, microsoft-365, slack, hubspot — never
 // gmail/google_calendar. The Google row is COMBINED: connected when
-// Gmail or Calendar is connected, with a message naming each ("Gmail
-// connected as …; Google Calendar not connected."). The per-row Gmail
-// and Calendar connect/disconnect buttons below it use the live
-// per-user checks (listMyConnections through Foundable), which are
-// also the fallback when the status service is not available yet.
+// Gmail or Calendar is connected, "Partially connected" when only one
+// half works, with a message naming each ("Gmail connected as …;
+// Google Calendar not connected."). The per-row Gmail and Calendar
+// connect/disconnect buttons below it use the live per-user checks
+// (listMyConnections through Foundable), which are also the fallback
+// when the status service is not available yet.
 // Owner-level Google OAuth starts in Foundable under Build → Tools →
 // Integrations — the panel says that in the status service's own
 // words instead of offering a button that cannot work from Studio.
 // Slack has three honest states: not connected, webhook saved but not
 // verified yet (a real post has not succeeded through it), and
 // connected (verified). The webhook URL is stored server-side only
-// (forge_connection_secrets) and never echoed back.
+// (forge_connection_secrets) and never echoed back. "Remove webhook"
+// appears only when a webhook is actually saved in Studio — never
+// for a Foundable-only Slack connection, which can only be removed
+// in Foundable.
 
 type RowId = "gmail" | "google_calendar" | "google-workspace" | "slack" | "microsoft-365" | "hubspot";
 
@@ -107,6 +111,7 @@ export function ConnectionsPanel() {
     setSlackConfigured(slackState.configured);
     setSlackVerified(slackState.verified);
     setSlackMessage(slackState.message ?? null);
+    return status?.connectors ?? null;
   }, []);
 
   useEffect(() => {
@@ -140,7 +145,36 @@ export function ConnectionsPanel() {
   // state read is the fallback, and the local save below.
   const slackConnected = slackStatus?.connected ?? slackVerified;
   const slackNote = slackStatus?.message ?? slackMessage;
-  const slackSaved = slackConnected || slackConfigured || !!slackNote?.match(/saved but not verified/i);
+  // "Saved" for the badge is broad — a webhook saved, or Slack
+  // connected some other way. "Remove webhook" is narrower: only a
+  // webhook saved in Studio can be removed here. A Foundable-only
+  // connection must never show a Remove button for a webhook that
+  // does not exist.
+  const slackWebhookSaved = slackConfigured;
+  const slackSaved = slackConnected || slackWebhookSaved;
+
+  // Removing a webhook only removes the webhook. When Slack is also
+  // connected through Foundable, the refresh still shows Connected —
+  // the notice says so instead of claiming a disconnect that did not
+  // happen.
+  async function removeSlack() {
+    setBusy("disconnect-slack");
+    setNotice(null);
+    try {
+      await removeSlackWebhook();
+      const entries = await refresh();
+      const still = entries?.find((e) => e.id === "slack");
+      setNotice(
+        still?.connected
+          ? "Slack webhook removed. Slack is still connected through Foundable."
+          : "Slack webhook removed.",
+      );
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Could not remove the Slack webhook. Try again.");
+    } finally {
+      setBusy(null);
+    }
+  }
 
   // Status entries for connectors this panel has no row for are still
   // shown, honestly, rather than dropped.
@@ -164,7 +198,7 @@ export function ConnectionsPanel() {
       {!statusAvailable && (
         <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
           The connection-status service is not available yet, so this panel shows your Gmail and Calendar connections
-          directly. Microsoft 365, HubSpot and Google Workspace are still planned.
+          directly. Microsoft 365 and HubSpot are still planned.
         </p>
       )}
       <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
@@ -262,8 +296,16 @@ export function ConnectionsPanel() {
                       </p>
                     )}
                   </div>
-                  <Badge className={status?.connected ? "bg-success/15 text-success hover:bg-success/15" : "bg-muted text-muted-foreground hover:bg-muted"}>
-                    {status ? (status.connected ? "Connected" : "Not connected") : "Not checked"}
+                  <Badge
+                    className={
+                      status?.connected
+                        ? status.partial
+                          ? "bg-amber-500/15 text-amber-700 hover:bg-amber-500/15"
+                          : "bg-success/15 text-success hover:bg-success/15"
+                        : "bg-muted text-muted-foreground hover:bg-muted"
+                    }
+                  >
+                    {status ? (status.connected ? (status.partial ? "Partially connected" : "Connected") : "Not connected") : "Not checked"}
                   </Badge>
                 </div>
               </li>
@@ -289,18 +331,23 @@ export function ConnectionsPanel() {
                     {slackConnected ? "Connected" : slackSaved ? "Saved — not verified" : "Not connected"}
                   </Badge>
                 </div>
-                {slackSaved ? (
+                {slackWebhookSaved ? (
                   <div>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       disabled={busy !== null}
-                      onClick={() => act("disconnect-slack", () => removeSlackWebhook(), "Slack disconnected.", "Could not disconnect Slack. Try again.")}
+                      onClick={() => void removeSlack()}
                     >
                       {busy === "disconnect-slack" ? "Removing…" : "Remove webhook"}
                     </Button>
                   </div>
+                ) : slackConnected ? (
+                  <p className="text-sm text-muted-foreground">
+                    Slack is connected through Foundable. To disconnect it, remove Slack in Foundable
+                    under Build → Tools → Integrations.
+                  </p>
                 ) : (
                   <form
                     onSubmit={(e) => {

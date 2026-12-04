@@ -151,7 +151,7 @@ export function CategoryDashboard({
           <p className="text-sm text-muted-foreground">
             <span className="font-semibold text-foreground">{current.name}</span> selected.{" "}
             {current.id === "workflow"
-              ? "Six guided steps, a review, then a runnable workflow you can save, run by hand, and watch in the run log — plus a Markdown specification you can edit and download. Form, manual and webhook triggers run today; schedule needs CRON_SECRET plus an external cron caller; email and record triggers become a manual-start workflow instead."
+              ? "Six guided steps, a review, then a runnable workflow you can save, run by hand, and watch in the run log — plus a Markdown specification you can edit and download. Form, manual and webhook triggers run today; scheduled runs need a timer set up first; email and record triggers become a manual-start workflow instead."
               : current.id === "website"
                 ? "A guided brief in four short steps, then a draft you can preview at phone, tablet and desktop widths and save."
                 : "Complete a guided product brief, generate a structured draft and export a usable starter artifact."}

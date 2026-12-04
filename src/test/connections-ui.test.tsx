@@ -92,6 +92,8 @@ describe("ConnectionsPanel", () => {
     render(<ConnectionsPanel />);
     await screen.findByTestId("connections-panel");
     expect(await screen.findByText(/connection-status service is not available yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Microsoft 365 and HubSpot are still planned/)).toBeInTheDocument();
+    expect(screen.queryByText(/Google Workspace are still planned/)).not.toBeInTheDocument();
     expect(screen.getByTestId("connector-row-gmail")).toBeInTheDocument();
     expect(screen.getByTestId("connector-row-google_calendar")).toBeInTheDocument();
   });
@@ -103,6 +105,7 @@ describe("ConnectionsPanel", () => {
           id: "google-workspace",
           lifecycle: "available",
           connected: true,
+          partial: true,
           account: "status@gmail.com",
           message: "Gmail connected as status@gmail.com; Google Calendar not connected.",
         },
@@ -113,7 +116,8 @@ describe("ConnectionsPanel", () => {
     });
     render(<ConnectionsPanel />);
     const googleRow = await screen.findByTestId("connector-row-google-workspace");
-    expect(within(googleRow).getByText("Connected")).toBeInTheDocument();
+    expect(within(googleRow).getByText("Partially connected")).toBeInTheDocument();
+    expect(within(googleRow).queryByText("Connected")).not.toBeInTheDocument();
     expect(within(googleRow).getByText(/Gmail connected as status@gmail.com; Google Calendar not connected\./)).toBeInTheDocument();
     const slackRow = screen.getByTestId("connector-row-slack");
     expect(within(slackRow).getByText(/Paste an incoming-webhook URL in Studio/)).toBeInTheDocument();
@@ -121,6 +125,9 @@ describe("ConnectionsPanel", () => {
   });
 
   it("shows a saved-but-unverified Slack webhook as saved, not connected", async () => {
+    // The API reports a saved webhook as configured — the mock here
+    // mirrors what getSlackWebhookState returns in production.
+    slackConfigured = true;
     mocked.getConnectStatus.mockResolvedValue({
       connectors: [
         {
@@ -148,6 +155,36 @@ describe("ConnectionsPanel", () => {
     expect(within(slackRow).getByText(/Slack webhook saved but not verified yet/)).toBeInTheDocument();
     expect(within(slackRow).queryByRole("button", { name: "Save webhook" })).not.toBeInTheDocument();
     expect(within(slackRow).getByRole("button", { name: "Remove webhook" })).toBeInTheDocument();
+  });
+
+  it("never offers Remove webhook when Slack is connected through Foundable only", async () => {
+    mocked.getConnectStatus.mockResolvedValue({
+      connectors: [
+        {
+          id: "google-workspace",
+          lifecycle: "available",
+          connected: false,
+          message: "Google is not connected. Connect it in Foundable under Build → Tools → Integrations, or in Studio.",
+        },
+        {
+          id: "slack",
+          lifecycle: "available",
+          connected: true,
+          webhookSaved: false,
+          account: "Acme · jones",
+          message: "Slack connected (Acme · jones).",
+        },
+        { id: "microsoft-365", lifecycle: "planned", connected: false, message: "Microsoft 365 is not available yet — planned connector." },
+        { id: "hubspot", lifecycle: "planned", connected: false, message: "HubSpot is not available yet — planned connector." },
+      ],
+    });
+    render(<ConnectionsPanel />);
+    const slackRow = await screen.findByTestId("connector-row-slack");
+    expect(within(slackRow).getByText("Connected")).toBeInTheDocument();
+    expect(within(slackRow).queryByRole("button", { name: "Remove webhook" })).not.toBeInTheDocument();
+    expect(within(slackRow).queryByRole("button", { name: "Save webhook" })).not.toBeInTheDocument();
+    expect(within(slackRow).getByText(/Slack is connected through Foundable/)).toBeInTheDocument();
+    expect(mocked.removeSlackWebhook).not.toHaveBeenCalled();
   });
 
   it("shows planned connectors as Coming later with no Connect button", async () => {

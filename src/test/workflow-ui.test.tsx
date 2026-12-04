@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkflowPanel } from "@/components/studio/workflow-panel";
 import {
   createWorkflow,
+  listProjects,
   listWorkflowRuns,
   listWorkflows,
   runWorkflow,
@@ -19,6 +20,7 @@ import {
 
 vi.mock("@/lib/api", () => ({
   listWorkflows: vi.fn(),
+  listProjects: vi.fn(),
   createWorkflow: vi.fn(),
   setWorkflowEnabled: vi.fn(),
   runWorkflow: vi.fn(),
@@ -27,6 +29,7 @@ vi.mock("@/lib/api", () => ({
 
 const mocked = {
   listWorkflows: vi.mocked(listWorkflows),
+  listProjects: vi.mocked(listProjects),
   createWorkflow: vi.mocked(createWorkflow),
   setWorkflowEnabled: vi.mocked(setWorkflowEnabled),
   runWorkflow: vi.mocked(runWorkflow),
@@ -43,7 +46,7 @@ const MANUAL: RunnableWorkflow = {
   ],
   enabled: true,
   runnable: true,
-  runnableReason: "Run it from Studio, or POST /api/workflows/:id/run.",
+  runnableReason: "Run it from Studio whenever you want.",
 };
 
 const EMAIL_TRIGGER: RunnableWorkflow = {
@@ -57,7 +60,7 @@ const EMAIL_TRIGGER: RunnableWorkflow = {
   enabled: false,
   runnable: false,
   runnableReason:
-    "Not live yet: no Gmail watch event reaches this app — /api/connection-events only handles Google Calendar pings, and Gmail messages carry no trigger payload here.",
+    "Not live yet: nothing watches your inbox for this workflow — it runs when a person starts it instead.",
 };
 
 const RUN: WorkflowRun = {
@@ -101,6 +104,7 @@ const SKIPPED_RUN: WorkflowRun = {
 beforeEach(() => {
   vi.clearAllMocks();
   mocked.listWorkflows.mockResolvedValue([MANUAL, EMAIL_TRIGGER]);
+  mocked.listProjects.mockResolvedValue([]);
   mocked.listWorkflowRuns.mockResolvedValue([RUN, FAILED_RUN, SKIPPED_RUN]);
   mocked.createWorkflow.mockImplementation(async (input) => ({
     workflow: { ...MANUAL, ...input, id: "wf-new" } as RunnableWorkflow,
@@ -127,19 +131,19 @@ describe("WorkflowPanel", () => {
     render(<WorkflowPanel />);
     const manualRow = await screen.findByTestId("workflow-row-wf-manual");
     expect(within(manualRow).getByText("Reply to new enquiries")).toBeInTheDocument();
-    expect(within(manualRow).getByText(/Run it from Studio, or POST \/api\/workflows\/:id\/run\./)).toBeInTheDocument();
+    expect(within(manualRow).getByText(/Run it from Studio whenever you want\./)).toBeInTheDocument();
     expect(within(manualRow).queryByText(/Trigger not live yet/)).not.toBeInTheDocument();
     expect(within(manualRow).getByRole("button", { name: "Run" })).toBeEnabled();
 
     const emailRow = screen.getByTestId("workflow-row-wf-email");
     expect(
-      within(emailRow).getByText(/Trigger not live yet: no Gmail watch event reaches this app/),
+      within(emailRow).getByText(/Trigger not live yet: nothing watches your inbox for this workflow/),
     ).toBeInTheDocument();
     expect(within(emailRow).getByText("Off")).toBeInTheDocument();
     expect(within(emailRow).getByText(/subject contains pricing/)).toBeInTheDocument();
   });
 
-  it("warns in the create form that an email trigger is not live yet, and that schedule needs CRON_SECRET plus an external caller", async () => {
+  it("warns in the create form that an email trigger is not live yet, and that scheduled runs need a timer set up first", async () => {
     render(<WorkflowPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "New runnable workflow" }));
     const form = screen.getByTestId("workflow-create-form");
@@ -147,8 +151,23 @@ describe("WorkflowPanel", () => {
     fireEvent.change(within(form).getByLabelText("Trigger"), { target: { value: "email" } });
     expect(within(form).getByText(/Trigger not live yet: no Gmail watch event reaches this app/)).toBeInTheDocument();
     fireEvent.change(within(form).getByLabelText("Trigger"), { target: { value: "schedule" } });
-    expect(within(form).getByText(/CRON_SECRET is set in Foundable Secrets/)).toBeInTheDocument();
-    expect(within(form).getByText(/cron-job.org \/ GitHub Actions/)).toBeInTheDocument();
+    expect(within(form).getByText(/Scheduled runs need a timer set up first/)).toBeInTheDocument();
+    expect(within(form).queryByText(/CRON_SECRET|cron-job.org|POST \/api\/workflows\/cron/)).not.toBeInTheDocument();
+  });
+
+  it("offers the owner's saved sites by name for a form trigger, never a bare id to find", async () => {
+    mocked.listProjects.mockResolvedValue([
+      { id: "site-1", name: "Summit Plumbing", brief: "", stage: "", plan: {}, created_at: "", updated_at: "" },
+      { id: "site-2", name: "Northside Bike Works", brief: "", stage: "", plan: {}, created_at: "", updated_at: "" },
+    ] as never);
+    render(<WorkflowPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "New runnable workflow" }));
+    const form = screen.getByTestId("workflow-create-form");
+    fireEvent.change(within(form).getByLabelText("Trigger"), { target: { value: "form" } });
+    const picker = await within(form).findByLabelText("Site (project) it watches");
+    expect(within(picker as HTMLElement).getByRole("option", { name: "Summit Plumbing" })).toBeInTheDocument();
+    expect(within(picker as HTMLElement).getByRole("option", { name: "Northside Bike Works" })).toBeInTheDocument();
+    expect(within(form).queryByPlaceholderText(/Project id of the generated site/)).not.toBeInTheDocument();
   });
 
   it("creates a workflow from real connector actions only", async () => {

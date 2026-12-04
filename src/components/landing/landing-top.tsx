@@ -70,13 +70,13 @@ export function Hero() {
         <div className="animate-rise mt-10 flex w-full flex-col gap-3 [animation-delay:240ms] sm:w-auto sm:flex-row">
           <Link
             to="/studio"
-            className="glow-hover inline-flex items-center justify-center gap-2 rounded-xl bg-accent-gradient px-7 py-3.5 text-base font-semibold text-primary-foreground"
+            className="glow-hover inline-flex items-center justify-center gap-2 rounded-xl bg-accent-gradient px-7 py-3.5 text-base font-semibold text-primary-foreground shadow-sm active:scale-[0.97]"
           >
             Start Building <ArrowRight className="h-4 w-4" />
           </Link>
           <a
             href="#examples"
-            className="glow-hover inline-flex items-center justify-center rounded-xl border border-border bg-surface/60 px-7 py-3.5 text-base font-semibold text-foreground hover:border-primary-glow/60"
+            className="glow-hover inline-flex items-center justify-center rounded-xl border border-border bg-surface/60 px-7 py-3.5 text-base font-semibold text-foreground shadow-sm hover:border-primary-glow/60 active:scale-[0.97]"
           >
             See examples
           </a>
@@ -340,7 +340,7 @@ export function Examples() {
                 <p className="mt-1 text-sm text-muted-foreground">{ex.text}</p>
                 <Link
                   to="/studio"
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground transition-colors hover:border-primary-glow/60 hover:text-primary-glow"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground shadow-sm transition-colors hover:border-primary-glow/60 hover:text-primary-glow active:scale-[0.97]"
                 >
                   View example <ArrowRight className="h-3.5 w-3.5" />
                 </Link>

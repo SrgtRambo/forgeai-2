@@ -145,7 +145,7 @@ export function InboxList({ submissions, onMarkRead, onAddToCalendar, calendarCo
                   type="button"
                   onClick={() => onMarkRead(s.id)}
                   aria-label={`Mark message from ${s.name} as read`}
-                  className="block w-full rounded-lg border border-border bg-card/70 p-4 text-left hover:border-primary/50"
+                  className="block w-full rounded-lg border border-border bg-card/70 p-4 text-left shadow-sm hover:border-primary/50 active:scale-[0.97]"
                 >
                   {body}
                 </button>
@@ -159,7 +159,7 @@ export function InboxList({ submissions, onMarkRead, onAddToCalendar, calendarCo
                     onClick={() => onAddToCalendar(s.id)}
                     disabled={calendarAddingId === s.id || calendarAddedIds.includes(s.id)}
                     aria-label={`Add booking from ${s.name} to your calendar`}
-                    className="rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:border-primary/50 disabled:opacity-50"
+                    className="rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground shadow-sm hover:border-primary/50 disabled:opacity-50 active:scale-[0.97]"
                   >
                     {calendarAddedIds.includes(s.id)
                       ? "Added to calendar"
@@ -197,7 +197,7 @@ export function InboxList({ submissions, onMarkRead, onAddToCalendar, calendarCo
                         onClick={() => void handleSendReply(s.id)}
                         disabled={sendingId === s.id || !(drafts[s.id] ?? "").trim()}
                         aria-label={`Send reply to ${s.name}`}
-                        className="rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground hover:border-primary/50 disabled:opacity-50"
+                        className="rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground shadow-sm hover:border-primary/50 disabled:opacity-50 active:scale-[0.97]"
                       >
                         {sendingId === s.id ? "Sending…" : "Send reply"}
                       </button>

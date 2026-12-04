@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -32,10 +32,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProfilePrefill, prefillWorkflow } from "@/components/studio/profile-prefill";
 import {
   createWorkflow,
+  listProjects,
   listWorkflowRuns,
   runWorkflow,
   saveWorkflow,
   setWorkflowEnabled,
+  type ApiProject,
   type RunnableWorkflow,
   type WorkflowRun,
 } from "@/lib/api";
@@ -142,6 +144,25 @@ export function WorkflowBuilder(props: {
   const [runsOpen, setRunsOpen] = useState(false);
   const [runsLoading, setRunsLoading] = useState(false);
   const [runnableNotice, setRunnableNotice] = useState<string | null>(null);
+
+  // The owner's saved websites, for the form trigger's site picker —
+  // a name to choose, never a bare id to go and find. Loaded once;
+  // a failed load falls back to a plain text field.
+  const [sites, setSites] = useState<ApiProject[] | null>(null);
+  const [sitesFailed, setSitesFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    listProjects()
+      .then((rows) => {
+        if (live) setSites(rows);
+      })
+      .catch(() => {
+        if (live) setSitesFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   type ListKey = "conditions" | "actions";
   const patch = <K extends ListKey>(k: K, id: string, v: Partial<WorkflowRequest[K][number]>) =>
@@ -303,6 +324,10 @@ export function WorkflowBuilder(props: {
     PAYLOAD_SHAPES[r.trigger.kind as keyof typeof PAYLOAD_SHAPES] ?? PAYLOAD_SHAPES.manual;
   const named = r.actions.filter((a) => a.name.trim() || a.type);
 
+  // Non-null view of the loaded sites for the picker branches below
+  // (the loading/failed branches are handled separately).
+  const siteList = sites ?? [];
+
   // The compiled result: the runnable workflow, its run controls, and the Markdown companion.
   if (step === 6 && plan) {
     return (
@@ -390,7 +415,7 @@ export function WorkflowBuilder(props: {
                   : " · no conditions"}
                 {` · trigger: ${TRIGGER_KINDS.find((k) => k.id === runnable.workflow!.trigger.kind)?.label ?? runnable.workflow.trigger.kind}`}
                 {runnable.workflow.trigger.kind === "schedule"
-                  ? " · needs CRON_SECRET + an external caller"
+                  ? " · needs a timer set up first"
                   : ""}
               </p>
               {runnableNotice && (
@@ -422,8 +447,10 @@ export function WorkflowBuilder(props: {
                         shown once.
                       </p>
                       <p className="mt-1 break-all">URL: {runnableSaved.webhookUrl}</p>
-                      <p className="mt-1 break-all">
-                        Token (send as the x-workflow-token header): {runnableSaved.webhookToken}
+                      <p className="mt-1 break-all">Token: {runnableSaved.webhookToken}</p>
+                      <p className="mt-1 text-muted-foreground">
+                        The other service sends this token when it calls this workflow. The exact
+                        steps are in the workflow&apos;s specification.
                       </p>
                     </div>
                   )}
@@ -670,7 +697,7 @@ export function WorkflowBuilder(props: {
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             One trigger starts a run. Form, manual and webhook triggers run today; schedule needs
-            CRON_SECRET plus an external caller; email and record triggers cannot fire, so they
+            a timer set up first; email and record triggers cannot fire, so they
             become a manual-start workflow instead.
           </p>
           <div className="mt-6 space-y-3">
@@ -708,22 +735,51 @@ export function WorkflowBuilder(props: {
               <Field
                 id="wf-tp"
                 label="Site (project) it watches"
-                hint="The project id of the generated site whose form submissions start this workflow."
+                hint="Choose the generated site whose form submissions start this workflow."
               >
-                <Input
-                  id="wf-tp"
-                  maxLength={120}
-                  value={r.trigger.projectId ?? ""}
-                  onChange={(e) => setTrigger({ projectId: e.target.value })}
-                  placeholder="Project id of the generated site"
-                />
+                {sites === null && !sitesFailed ? (
+                  <Input id="wf-tp" value="" disabled placeholder="Loading your sites…" />
+                ) : sitesFailed ? (
+                  <Input
+                    id="wf-tp"
+                    maxLength={120}
+                    value={r.trigger.projectId ?? ""}
+                    onChange={(e) => setTrigger({ projectId: e.target.value })}
+                    placeholder="Project id of the generated site"
+                  />
+                ) : siteList.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No saved websites yet — save a website first, then choose it here.
+                  </p>
+                ) : (
+                  <Select
+                    value={r.trigger.projectId ?? ""}
+                    onValueChange={(v) => setTrigger({ projectId: v })}
+                  >
+                    <SelectTrigger id="wf-tp">
+                      <SelectValue placeholder="Choose the site" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {siteList.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          {s.name}
+                        </SelectItem>
+                      ))}
+                      {r.trigger.projectId && !siteList.some((s) => s.id === r.trigger.projectId) && (
+                        <SelectItem value={r.trigger.projectId}>
+                          Saved site ({r.trigger.projectId.slice(0, 8)}…)
+                        </SelectItem>
+                      )}
+                    </SelectContent>
+                  </Select>
+                )}
               </Field>
             )}
             {r.trigger.kind === "schedule" && (
               <Field
                 id="wf-ti"
                 label="Run every (minutes)"
-                hint="The external caller checks this often; a run only happens when the workflow is due."
+                hint="The timer checks this often; a run only happens when the workflow is due."
               >
                 <Input
                   id="wf-ti"

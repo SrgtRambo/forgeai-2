@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, CheckCircle2, Circle, Download, FileJson, FileSpreadsheet, LoaderCircle, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Circle, Download, FileSpreadsheet, FileText, LoaderCircle, Sparkles, TriangleAlert, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { backend } from "@/lib/backend";
 import { saveProductProject, type ProductPlan } from "@/lib/api";
@@ -7,7 +7,7 @@ import { mergeProductSample } from "@/lib/product-samples";
 import { downloadProduct, softwareAppHtml } from "@/lib/product-artifacts";
 import { ARCHETYPE_LABEL, buildSpec, detectArchetype, type Archetype } from "@/lib/workbook/workbook-spec";
 import { buildWorkbook } from "@/lib/workbook/workbook-build";
-import { readable } from "@/lib/readable";
+import { readable, humanizeKey } from "@/lib/readable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -206,6 +206,81 @@ export function ProductBuilder({
   const sections = product
     ? Object.entries(product).filter(([key]) => !["title", "summary"].includes(key))
     : [];
+
+  // The readable rendering of the generated product — the same
+  // sections the Overview shows. The Details tab renders it without
+  // the per-list cap, so every item is visible. Nothing here ever
+  // shows raw JSON to the owner.
+  function renderOverview(limit: number | null) {
+    return (
+      <div className="mt-4 max-h-[570px] space-y-4 overflow-y-auto pr-1">
+        {sections.map(([key, value]) => (
+          <article key={key} className="rounded-xl border border-border p-4">
+            <h4 className="mb-2 font-semibold">
+              {humanizeKey(key)}
+            </h4>
+            {Array.isArray(value) ? (
+              <ul className="space-y-2">
+                {(limit === null ? value : value.slice(0, limit)).map((item, i) => (
+                  <li key={i} className="text-sm">
+                    {item && typeof item === "object" ? (
+                      <>
+                        <strong>
+                          {String(
+                            (item as Record<string, unknown>).name ||
+                              (item as Record<string, unknown>).label ||
+                              (item as Record<string, unknown>).day ||
+                              (item as Record<string, unknown>).platform ||
+                              `Item ${i + 1}`,
+                          )}
+                        </strong>
+                        <dl className="mt-1 space-y-1 text-muted-foreground">
+                          {Object.entries(item as Record<string, unknown>)
+                            .filter(
+                              ([k]) => !["name", "label", "day", "platform"].includes(k),
+                            )
+                            .map(([k, v]) => (
+                              <div key={k}>
+                                <dt className="inline font-medium text-foreground/80">{humanizeKey(k)}: </dt>
+                                <dd className="inline whitespace-pre-wrap">{readable(v)}</dd>
+                              </div>
+                            ))}
+                        </dl>
+                      </>
+                    ) : (
+                      readable(item)
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <pre className="whitespace-pre-wrap text-sm text-muted-foreground">
+                {readable(value)}
+              </pre>
+            )}
+          </article>
+        ))}
+        <div className="rounded-xl bg-muted p-4 text-xs text-muted-foreground">
+          {detail.output} The generated result is a starting point, not a verified
+          production system. Check formulas, assumptions, accessibility and business
+          requirements before relying on it.
+        </div>
+        {kind === "software" && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
+            The downloadable app is a local browser prototype using this device’s
+            localStorage. It is not a multi-user hosted system and has no secure login or
+            cloud database.
+          </div>
+        )}
+        {kind === "dashboards" && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
+            Dashboard metric values are intentionally blank/demo-only. This starter does
+            not connect to live business data.
+          </div>
+        )}
+      </div>
+    );
+  }
   async function save() {
     if (!product) return;
     setSaving(true);
@@ -405,7 +480,7 @@ export function ProductBuilder({
               <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
                 <Sparkles className="size-6" />
               </div>
-              <h3 className="font-semibold">Your workspace is ready</h3>
+              <h3 className="font-semibold">Nothing generated yet</h3>
               <p className="mt-2 max-w-sm text-sm text-muted-foreground">
                 Generate a draft to see the actual structure, review its contents and export a
                 usable starter artifact.
@@ -465,7 +540,7 @@ export function ProductBuilder({
                   variant={view === "data" ? "secondary" : "ghost"}
                   onClick={() => setView("data")}
                 >
-                  <FileJson className="size-4" /> Full structure
+                  <FileText className="size-4" /> Details
                 </Button>
               </div>
               {view === "app" && kind === "software" ? (
@@ -488,76 +563,9 @@ export function ProductBuilder({
                   </p>
                 </div>
               ) : view === "data" ? (
-                <pre className="mt-4 max-h-[550px] overflow-auto rounded-xl bg-muted p-4 text-xs leading-relaxed">
-                  {JSON.stringify(product, null, 2)}
-                </pre>
+                renderOverview(null)
               ) : (
-                <div className="mt-4 max-h-[570px] space-y-4 overflow-y-auto pr-1">
-                  {sections.map(([key, value]) => (
-                    <article key={key} className="rounded-xl border border-border p-4">
-                      <h4 className="mb-2 font-semibold capitalize">
-                        {key.replace(/([A-Z])/g, " $1")}
-                      </h4>
-                      {Array.isArray(value) ? (
-                        <ul className="space-y-2">
-                          {value.slice(0, 16).map((item, i) => (
-                            <li key={i} className="text-sm">
-                              {item && typeof item === "object" ? (
-                                <>
-                                  <strong>
-                                    {String(
-                                      (item as Record<string, unknown>).name ||
-                                        (item as Record<string, unknown>).label ||
-                                        (item as Record<string, unknown>).day ||
-                                        (item as Record<string, unknown>).platform ||
-                                        `Item ${i + 1}`,
-                                    )}
-                                  </strong>
-                                  <dl className="mt-1 space-y-1 text-muted-foreground">
-                                    {Object.entries(item as Record<string, unknown>)
-                                      .filter(
-                                        ([k]) => !["name", "label", "day", "platform"].includes(k),
-                                      )
-                                      .map(([k, v]) => (
-                                        <div key={k}>
-                                          <dt className="inline font-medium text-foreground/80 capitalize">{k.replace(/([A-Z])/g, " $1")}: </dt>
-                                          <dd className="inline whitespace-pre-wrap">{readable(v)}</dd>
-                                        </div>
-                                      ))}
-                                  </dl>
-                                </>
-                              ) : (
-                                readable(item)
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : (
-                        <pre className="whitespace-pre-wrap text-sm text-muted-foreground">
-                          {readable(value)}
-                        </pre>
-                      )}
-                    </article>
-                  ))}
-                  <div className="rounded-xl bg-muted p-4 text-xs text-muted-foreground">
-                    {detail.output} The generated result is a starting point, not a verified
-                    production system. Check formulas, assumptions, accessibility and business
-                    requirements before relying on it.
-                  </div>
-                  {kind === "software" && (
-                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
-                      The downloadable app is a local browser prototype using this device’s
-                      localStorage. It is not a multi-user hosted system and has no secure login or
-                      cloud database.
-                    </div>
-                  )}
-                  {kind === "dashboards" && (
-                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
-                      Dashboard metric values are intentionally blank/demo-only. This starter does
-                      not connect to live business data.
-                    </div>
-                  )}
-                </div>
+                renderOverview(16)
               )}
             </>
           )}

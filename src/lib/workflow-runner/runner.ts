@@ -105,29 +105,28 @@ export function triggerRunnability(
     case "form":
       return { runnable: true, reason: "Runs when a visitor submits a form on the linked site." };
     case "manual":
-      return { runnable: true, reason: "Run it from Studio, or POST /api/workflows/:id/run." };
+      return { runnable: true, reason: "Run it from Studio whenever you want." };
     case "webhook":
       return {
         runnable: true,
-        reason: "Runs when POST /api/workflows/trigger/:id is called with this workflow's secret token.",
+        reason: "Runs when another service calls this workflow with its secret token.",
       };
     case "schedule":
       return opts.cronConfigured
         ? {
             runnable: true,
-            reason:
-              "Runs when the cron endpoint is called: point an external cron caller at POST /api/workflows/cron with the CRON_SECRET header (see src/lib/workflow-runner/CRON.md). No native Workers cron trigger exists in this repo.",
+            reason: "Runs on its schedule — the timer is set up.",
           }
         : {
             runnable: false,
             reason:
-              "Not live yet: set CRON_SECRET and point an external cron caller at POST /api/workflows/cron (see src/lib/workflow-runner/CRON.md). This repo has no native Workers cron trigger.",
+              "Not live yet: scheduled runs need a timer set up first. For now, run it by hand from Studio.",
           };
     case "email":
       return {
         runnable: false,
         reason:
-          "Not live yet: no Gmail watch event reaches this app — /api/connection-events only handles Google Calendar pings, and Gmail messages carry no trigger payload here.",
+          "Not live yet: nothing watches your inbox for this workflow — it runs when a person starts it instead.",
       };
     case "record":
       return {

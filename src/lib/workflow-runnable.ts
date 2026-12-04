@@ -15,9 +15,9 @@
 //   so a brief asking for one is compiled to the closest runnable
 //   equivalent — a manual trigger, started by a person — and the
 //   substitution is reported in `notes`, never hidden.
-// - schedule triggers are compiled as-is but only run once
-//   CRON_SECRET is set in Foundable Secrets and an external caller
-//   hits POST /api/workflows/cron; the note says so.
+// - schedule triggers are compiled as-is but only run once a timer
+//   is set up (the exact steps are in the Markdown specification);
+//   the note says so.
 // - template refs and condition fields are checked against the
 //   trigger's real payload shape (form: the submission fields the
 //   submit hook actually sends; schedule: only triggeredAt/kind;
@@ -173,8 +173,8 @@ export function compileRunnableWorkflow(request: WorkflowRequest): CompiledRunna
   }
   if (effectiveKind === "schedule") {
     notes.push(
-      "Schedule triggers run only once CRON_SECRET is set in Foundable Secrets and an external caller " +
-        "(cron-job.org / GitHub Actions) hits POST /api/workflows/cron. There is no native Workers cron trigger in this repo.",
+      "Scheduled runs need a timer set up first — for now, run this workflow by hand from Studio. " +
+        "The timer setup is in the workflow's specification.",
     );
   }
   const shape = PAYLOAD_SHAPES[effectiveKind];
@@ -182,7 +182,7 @@ export function compileRunnableWorkflow(request: WorkflowRequest): CompiledRunna
   if (effectiveKind === "form") {
     const projectId = request.trigger.projectId?.trim() ?? "";
     if (!projectId) {
-      errors.push("A form trigger needs the site (project) it watches — add the project id.");
+      errors.push("A form trigger needs the site (project) it watches — choose the site.");
     }
   }
   if (effectiveKind === "schedule") {

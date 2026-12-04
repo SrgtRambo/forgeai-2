@@ -46,7 +46,7 @@ export function LandingNav() {
           </Link>
           <Link
             to="/studio"
-            className="glow-hover rounded-lg bg-accent-gradient px-4 py-2 text-sm font-semibold text-primary-foreground"
+            className="glow-hover rounded-lg bg-accent-gradient px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm active:scale-[0.97]"
           >
             Get Started
           </Link>
@@ -54,7 +54,7 @@ export function LandingNav() {
 
         <button
           type="button"
-          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border text-foreground md:hidden"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border text-foreground shadow-sm md:hidden active:scale-[0.97]"
           aria-label={open ? "Close menu" : "Open menu"}
           aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
@@ -86,7 +86,7 @@ export function LandingNav() {
             <Link
               to="/studio"
               onClick={close}
-              className="glow-hover mt-2 rounded-lg bg-accent-gradient px-4 py-3 text-center text-base font-semibold text-primary-foreground"
+              className="glow-hover mt-2 rounded-lg bg-accent-gradient px-4 py-3 text-center text-base font-semibold text-primary-foreground shadow-sm active:scale-[0.97]"
             >
               Get Started
             </Link>

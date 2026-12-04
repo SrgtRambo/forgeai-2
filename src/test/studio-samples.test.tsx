@@ -38,7 +38,7 @@ vi.mock("@/components/studio/profile-prefill", () => ({
   ProfilePrefill: () => null,
   prefillWorkflow: vi.fn(),
 }));
-vi.mock("@/lib/api", () => ({ saveWorkflow: vi.fn(), saveProductProject: vi.fn() }));
+vi.mock("@/lib/api", () => ({ saveWorkflow: vi.fn(), saveProductProject: vi.fn(), listProjects: vi.fn(async () => []) }));
 vi.mock("@/lib/product-artifacts", () => ({ downloadProduct: vi.fn() }));
 
 describe("Website Builder sample", () => {

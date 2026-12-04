@@ -229,12 +229,33 @@ describe("GET /api/connect/status", () => {
       account: "owner@example.com",
     });
     expect(byId.slack).toMatchObject({ lifecycle: "available", connected: true, account: "Incoming webhook" });
+    expect(byId.slack.webhookSaved).toBe(true);
     expect(byId["microsoft-365"]).toMatchObject({ lifecycle: "planned", connected: false });
     expect(byId["microsoft-365"].message).toContain("planned");
     expect(byId.hubspot).toMatchObject({ lifecycle: "planned", connected: false });
     // No secret value anywhere in the status response.
     expect(JSON.stringify(body)).not.toContain("hooks.slack.com");
     expect(JSON.stringify(body)).not.toContain("secret-abc");
+  });
+
+  it("reports google as partially connected when only Gmail works", async () => {
+    const gmailOnly: OwnerConnectionFetch = async (_provider, address) => {
+      if (address.includes("gmail")) return answer({ emailAddress: "owner@example.com" });
+      return null;
+    };
+    const response = await createConnectStatusHandler(deps(new FakeDb(), { connectionFetch: gmailOnly }))(
+      new Request("https://example.com/api/connect/status", {
+        headers: { authorization: "Bearer token-owner" },
+      }),
+    );
+    const body = await response.json();
+    const google = body.connectors.find((c: { id: string }) => c.id === "google-workspace");
+    expect(google.connected).toBe(true);
+    expect(google.partial).toBe(true);
+    expect(google.message).toContain("Gmail connected as owner@example.com");
+    expect(google.message).toContain("Google Calendar not connected");
+    const slack = body.connectors.find((c: { id: string }) => c.id === "slack");
+    expect(slack.webhookSaved).toBe(false);
   });
 
   it("reports google as not-connected when both probes find nothing", async () => {

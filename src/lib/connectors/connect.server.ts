@@ -73,8 +73,12 @@ function combineGoogle(gmail: ConnectorHealth, calendar: ConnectorHealth): Conne
     gmail.connected ? `Gmail connected as ${gmail.account ?? "your account"}` : "Gmail not connected",
     calendar.connected ? `Google Calendar connected (${calendar.account ?? "primary calendar"})` : "Google Calendar not connected",
   ];
+  // One half connected is not "Connected" — the badge says so, and
+  // the message already names which half is missing.
+  const partial = gmail.connected !== calendar.connected;
   return {
     connected: true,
+    ...(partial ? { partial: true } : {}),
     ...(gmail.account ? { account: gmail.account } : calendar.account ? { account: calendar.account } : {}),
     message: `${parts.join("; ")}.`,
   };
@@ -127,6 +131,8 @@ export function createConnectStatusHandler(deps: ConnectHandlerDeps) {
           id: entry.id,
           lifecycle: entry.lifecycle,
           connected: health.connected,
+          ...(health.partial ? { partial: true } : {}),
+          ...(health.webhookSaved !== undefined ? { webhookSaved: health.webhookSaved } : {}),
           ...(health.account ? { account: health.account } : {}),
           message: health.message,
         };

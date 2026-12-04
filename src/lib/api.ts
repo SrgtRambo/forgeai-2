@@ -626,6 +626,10 @@ export interface ConnectStatusEntry {
   id: string;
   lifecycle: "planned" | "configuring" | "available" | "disabled";
   connected: boolean;
+  /** Google Workspace only: exactly one of Gmail / Calendar is connected. */
+  partial?: boolean;
+  /** Slack only: the owner has a webhook URL saved in Studio. */
+  webhookSaved?: boolean;
   account?: string | null;
   message?: string | null;
 }
@@ -677,9 +681,18 @@ export async function getSlackWebhookState(): Promise<SlackWebhookState> {
   if (!entry) return off;
   const message = typeof entry.message === "string" ? entry.message : null;
   const savedUnverified = !!message && /saved but not verified/i.test(message);
+  // "configured" means a webhook URL is saved in Studio — NOT merely
+  // that Slack is connected. A Foundable-only connection must never
+  // make the panel offer to remove a webhook that does not exist.
+  // Prefer the machine-readable field; fall back to the message
+  // wording when the server did not send it.
+  const webhookSaved =
+    typeof entry.webhookSaved === "boolean"
+      ? entry.webhookSaved
+      : savedUnverified || /connected via incoming webhook/i.test(message ?? "");
   return {
-    configured: entry.connected || savedUnverified,
-    verified: entry.connected,
+    configured: webhookSaved,
+    verified: webhookSaved && entry.connected,
     available: true,
     ...(message ? { message } : {}),
   };

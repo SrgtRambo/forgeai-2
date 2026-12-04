@@ -8,10 +8,12 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   createWorkflow,
+  listProjects,
   listWorkflowRuns,
   listWorkflows,
   runWorkflow,
   setWorkflowEnabled,
+  type ApiProject,
   type RunnableWorkflow,
   type RunnableWorkflowAction,
   type RunnableWorkflowActionId,
@@ -32,8 +34,8 @@ import { TRIGGER_KINDS } from "@/lib/workflow-spec";
 //   - form, manual, webhook — live. Webhook returns its secret token
 //     + URL once, at creation, never in lists: the panel shows them
 //     once and tells the owner to save them.
-//   - schedule — live only when CRON_SECRET is set and an external
-//     caller knocks on POST /api/workflows/cron.
+//   - schedule — live only once a timer is set up (the exact steps
+//     are in the workflow's Markdown specification).
 //   - email, record — not live yet, with the runner's reason.
 // A manual Run works for any enabled workflow, whatever its trigger.
 // Actions are the real connector actions only: send_email,
@@ -166,6 +168,12 @@ export function WorkflowPanel() {
   const [draftActions, setDraftActions] = useState<DraftAction[]>([newDraftAction()]);
   const [showForm, setShowForm] = useState(false);
 
+  // The owner's saved websites, for the form trigger's site picker —
+  // a name to choose, never a bare id to go and find. Loaded with the
+  // workflows; a failed load falls back to a plain text field.
+  const [sites, setSites] = useState<ApiProject[] | null>(null);
+  const [sitesFailed, setSitesFailed] = useState(false);
+
   const refresh = useCallback(async () => {
     const rows = await listWorkflows();
     if (rows === null) {
@@ -181,6 +189,9 @@ export function WorkflowPanel() {
     refresh()
       .catch((e: Error) => setNotice(e.message))
       .finally(() => setLoading(false));
+    listProjects()
+      .then(setSites)
+      .catch(() => setSitesFailed(true));
   }, [refresh]);
 
   async function loadRuns(id: string) {
@@ -299,6 +310,10 @@ export function WorkflowPanel() {
   const selectClass =
     "flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
+  // Non-null view of the loaded sites for the picker branches below
+  // (the loading/failed branches are handled separately).
+  const siteList = sites ?? [];
+
   if (loading) {
     return (
       <div data-testid="workflow-panel" className="rounded-2xl border border-border bg-card/70 p-5">
@@ -314,8 +329,8 @@ export function WorkflowPanel() {
       <h3 className="text-base font-semibold">Runnable workflows</h3>
       <p className="mt-1 text-sm text-muted-foreground">
         Workflows that really run, built from actions your connected apps can perform. Form, manual
-        and webhook triggers run today; schedule needs CRON_SECRET in Foundable Secrets plus an
-        external cron caller, and email and record triggers are not live yet.
+        and webhook triggers run today; scheduled runs need a timer set up first, and email and
+        record triggers are not live yet.
       </p>
       {notice && (
         <p className="mt-3 text-sm text-destructive" role="alert">
@@ -332,8 +347,10 @@ export function WorkflowPanel() {
             Webhook for “{webhookOnce.name}” — save this token now, it is shown once.
           </p>
           <p className="mt-1 break-all">URL: {webhookOnce.url}</p>
-          <p className="mt-1 break-all">
-            Token (send as the x-workflow-token header): {webhookOnce.token}
+          <p className="mt-1 break-all">Token: {webhookOnce.token}</p>
+          <p className="mt-1 text-muted-foreground">
+            The other service sends this token when it calls this workflow. The exact steps are in
+            the workflow&apos;s specification.
           </p>
           <Button
             type="button"
@@ -406,9 +423,8 @@ export function WorkflowPanel() {
                   )}
                   {trigger === "schedule" && (
                     <p className="text-xs text-muted-foreground">
-                      Schedule runs only once CRON_SECRET is set in Foundable Secrets and an
-                      external caller (cron-job.org / GitHub Actions) hits POST /api/workflows/cron
-                      with it. There is no native Workers cron trigger in this repo.
+                      Scheduled runs need a timer set up first — ask us, or use the manual Run
+                      button for now.
                     </p>
                   )}
                   {trigger === "webhook" && (
@@ -420,12 +436,39 @@ export function WorkflowPanel() {
                 {trigger === "form" && (
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="wf-project">Site (project) it watches</Label>
-                    <Input
-                      id="wf-project"
-                      value={triggerProjectId}
-                      onChange={(e) => setTriggerProjectId(e.target.value)}
-                      placeholder="Project id of the generated site"
-                    />
+                    {sites === null && !sitesFailed ? (
+                      <Input id="wf-project" value="" disabled placeholder="Loading your sites…" />
+                    ) : sitesFailed ? (
+                      <Input
+                        id="wf-project"
+                        value={triggerProjectId}
+                        onChange={(e) => setTriggerProjectId(e.target.value)}
+                        placeholder="Project id of the generated site"
+                      />
+                    ) : siteList.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">
+                        No saved websites yet — save a website first, then choose it here.
+                      </p>
+                    ) : (
+                      <select
+                        id="wf-project"
+                        className={selectClass}
+                        value={triggerProjectId}
+                        onChange={(e) => setTriggerProjectId(e.target.value)}
+                      >
+                        <option value="">Choose the site</option>
+                        {siteList.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                        {triggerProjectId && !siteList.some((s) => s.id === triggerProjectId) && (
+                          <option value={triggerProjectId}>
+                            Saved site ({triggerProjectId.slice(0, 8)}…)
+                          </option>
+                        )}
+                      </select>
+                    )}
                   </div>
                 )}
                 {trigger === "schedule" && (

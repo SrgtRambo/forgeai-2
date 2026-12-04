@@ -10,6 +10,7 @@ import { useState } from "react";
 import { WorkflowBuilder } from "@/components/studio/workflow-builder";
 import {
   createWorkflow,
+  listProjects,
   listWorkflowRuns,
   runWorkflow,
   saveWorkflow,
@@ -26,6 +27,7 @@ import {
 
 vi.mock("@/lib/api", () => ({
   createWorkflow: vi.fn(),
+  listProjects: vi.fn(),
   listWorkflowRuns: vi.fn(),
   runWorkflow: vi.fn(),
   setWorkflowEnabled: vi.fn(),
@@ -41,6 +43,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 const mocked = {
   createWorkflow: vi.mocked(createWorkflow),
+  listProjects: vi.mocked(listProjects),
   listWorkflowRuns: vi.mocked(listWorkflowRuns),
   runWorkflow: vi.mocked(runWorkflow),
   setWorkflowEnabled: vi.mocked(setWorkflowEnabled),
@@ -135,6 +138,7 @@ function renderBuilder(initial: WorkflowRequest) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocked.createWorkflow.mockResolvedValue({ workflow: SAVED });
+  mocked.listProjects.mockResolvedValue([]);
   mocked.listWorkflowRuns.mockResolvedValue([RUN]);
   mocked.runWorkflow.mockResolvedValue(RUN);
   mocked.setWorkflowEnabled.mockImplementation(async (id, enabled) => ({ ...SAVED, enabled }));
@@ -196,5 +200,37 @@ describe("WorkflowBuilder save-as-runnable", () => {
     expect(screen.getByText("Not runnable yet")).toBeInTheDocument();
     expect(screen.getByText(/needs the site \(project\) it watches/)).toBeInTheDocument();
     expect(screen.queryByTestId("save-runnable")).not.toBeInTheDocument();
+  });
+
+  it("offers the owner's saved sites by name for a form trigger, never a bare id to find", async () => {
+    mocked.listProjects.mockResolvedValue([
+      { id: "site-1", name: "Summit Plumbing", brief: "", stage: "", plan: {}, created_at: "", updated_at: "" },
+      { id: "site-2", name: "Northside Bike Works", brief: "", stage: "", plan: {}, created_at: "", updated_at: "" },
+    ] as never);
+    const r = requestWithSite();
+    function H() {
+      const [req, setReq] = useState(r);
+      const [p, setP] = useState<WorkflowPlan | null>(null);
+      return (
+        <WorkflowBuilder
+          request={req}
+          setRequest={setReq}
+          plan={p}
+          setPlan={setP}
+          savedId={null}
+          onSaved={() => {}}
+          onBack={() => {}}
+        />
+      );
+    }
+    render(<H />);
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("What starts it?")).toBeInTheDocument();
+    expect(screen.queryByText(/CRON_SECRET|cron-job.org|POST \/api\/workflows\/cron/)).not.toBeInTheDocument();
+    const picker = await screen.findByLabelText("Site (project) it watches");
+    // The saved site shows by name; the other site is an option.
+    expect(within(picker as HTMLElement).getByText("Summit Plumbing")).toBeInTheDocument();
+    fireEvent.click(picker);
+    expect(await screen.findByText("Northside Bike Works")).toBeInTheDocument();
   });
 });

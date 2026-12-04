@@ -75,14 +75,15 @@ describe("compileRunnableWorkflow", () => {
     }
   });
 
-  it("keeps schedule triggers but demands an interval and the CRON_SECRET note", () => {
+  it("keeps schedule triggers but demands an interval and a plain-language timer note", () => {
     const noInterval = scheduleRequest();
     delete noInterval.trigger.intervalMinutes;
     expect(compileRunnableWorkflow(noInterval).errors.join(" ")).toMatch(/how often it runs/);
     const { workflow, errors, notes } = compileRunnableWorkflow(scheduleRequest());
     expect(errors).toEqual([]);
     expect(workflow!.trigger.config).toEqual({ intervalMinutes: 1440 });
-    expect(notes.join(" ")).toMatch(/CRON_SECRET/);
+    expect(notes.join(" ")).toMatch(/timer set up first/);
+    expect(notes.join(" ")).not.toMatch(/CRON_SECRET|cron-job.org/);
   });
 
   it("rejects a form trigger with no site to watch", () => {

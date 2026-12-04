@@ -26,6 +26,19 @@ export interface ConnectorHealth {
   connected: boolean;
   account?: string;
   message: string;
+  /**
+   * Slack only: whether the owner has a webhook URL saved in Studio,
+   * whatever the connection state is. The panel needs this to tell a
+   * saved webhook (removable here) apart from a Foundable connection
+   * (removable only in Foundable) — the two must never be confused.
+   */
+  webhookSaved?: boolean;
+  /**
+   * Google Workspace only: true when exactly one of Gmail / Calendar
+   * is connected. The badge says "Partially connected" then — one
+   * half connected is not "Connected".
+   */
+  partial?: boolean;
 }
 
 export interface HealthFetchers {
@@ -76,36 +89,50 @@ export async function checkCalendarHealth(fetchers: HealthFetchers): Promise<Con
  * branch below — it never hides a stored webhook that works.
  */
 export async function checkSlackHealth(fetchers: HealthFetchers): Promise<ConnectorHealth> {
+  // Whether a webhook URL is saved is a fact of its own, independent
+  // of which path is connected — read it first so every answer below
+  // can carry it, even when the Foundable probe succeeds.
+  let webhookSaved: boolean | undefined;
+  let stored: Awaited<ReturnType<typeof readSlackWebhook>> = null;
+  let storedReadFailed = false;
+  if (fetchers.db && fetchers.ownerUserId) {
+    try {
+      stored = await readSlackWebhook(fetchers.db, fetchers.ownerUserId);
+      webhookSaved = stored !== null;
+    } catch {
+      storedReadFailed = true;
+    }
+  }
+  const withSaved = (h: ConnectorHealth): ConnectorHealth =>
+    webhookSaved === undefined ? h : { ...h, webhookSaved };
+
   let probeError: Error | null = null;
   try {
     const probed = await probeSlackConnection(fetchers);
     if (probed) {
       const account = [probed.team, probed.user].filter(Boolean).join(" · ") || "Slack";
-      return { connected: true, account, message: `Slack connected (${account}).` };
+      return withSaved({ connected: true, account, message: `Slack connected (${account}).` });
     }
   } catch (error) {
     probeError = error instanceof Error ? error : new Error("unknown error");
   }
   if (fetchers.db && fetchers.ownerUserId) {
-    let stored: Awaited<ReturnType<typeof readSlackWebhook>> = null;
-    try {
-      stored = await readSlackWebhook(fetchers.db, fetchers.ownerUserId);
-    } catch {
-      return notConnected("Slack could not be checked right now (the saved webhook could not be read).");
+    if (storedReadFailed) {
+      return withSaved(notConnected("Slack could not be checked right now (the saved webhook could not be read)."));
     }
     if (!stored) {
       // No webhook to fall back to — the probe failure is the honest
       // answer, not "not connected".
-      if (probeError) return notConnected(`Slack could not be checked right now (${probeError.message}).`);
-      return notConnected("Slack is not connected. Paste an incoming-webhook URL in Studio, or connect Slack in Foundable.");
+      if (probeError) return withSaved(notConnected(`Slack could not be checked right now (${probeError.message}).`));
+      return withSaved(notConnected("Slack is not connected. Paste an incoming-webhook URL in Studio, or connect Slack in Foundable."));
     }
     if (!stored.verifiedAt) {
-      return notConnected("Slack webhook saved but not verified yet — send a test message to verify it.");
+      return withSaved(notConnected("Slack webhook saved but not verified yet — send a test message to verify it."));
     }
-    return { connected: true, account: "Incoming webhook", message: "Slack connected via incoming webhook (verified by a real post)." };
+    return withSaved({ connected: true, account: "Incoming webhook", message: "Slack connected via incoming webhook (verified by a real post)." });
   }
-  if (probeError) return notConnected(`Slack could not be checked right now (${probeError.message}).`);
-  return notConnected("Slack is not connected. Paste an incoming-webhook URL in Studio, or connect Slack in Foundable.");
+  if (probeError) return withSaved(notConnected(`Slack could not be checked right now (${probeError.message}).`));
+  return withSaved(notConnected("Slack is not connected. Paste an incoming-webhook URL in Studio, or connect Slack in Foundable."));
 }
 
 /**

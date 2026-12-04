@@ -112,7 +112,7 @@ export function FinalCta() {
           </h2>
           <Link
             to="/studio"
-            className="glow-hover mt-8 inline-flex items-center justify-center gap-2 rounded-xl bg-accent-gradient px-7 py-3.5 text-base font-semibold text-primary-foreground"
+            className="glow-hover mt-8 inline-flex items-center justify-center gap-2 rounded-xl bg-accent-gradient px-7 py-3.5 text-base font-semibold text-primary-foreground shadow-sm active:scale-[0.97]"
           >
             Start Building for Free <ArrowRight className="h-4 w-4" />
           </Link>

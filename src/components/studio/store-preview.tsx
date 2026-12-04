@@ -129,7 +129,7 @@ export function StoreCartDrawer({ plan, cart, c, l, onCheckout }: {
       <aside className="absolute right-0 top-0 flex h-full w-full max-w-sm flex-col bg-white text-slate-900 shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <h3 className="font-semibold">Your cart ({totals.count})</h3>
-          <button type="button" aria-label="Close cart" onClick={() => cart.setDrawerOpen(false)} className="inline-flex size-9 items-center justify-center rounded-md hover:bg-slate-100">
+          <button type="button" aria-label="Close cart" onClick={() => cart.setDrawerOpen(false)} className="inline-flex size-9 items-center justify-center rounded-md shadow-sm hover:bg-slate-100 active:scale-[0.97]">
             <X className="size-5" aria-hidden />
           </button>
         </div>
@@ -149,10 +149,10 @@ export function StoreCartDrawer({ plan, cart, c, l, onCheckout }: {
                       {line.variantKey && <p className="text-xs text-slate-500">{variantLabel(line.variantKey)}</p>}
                       <Price product={p} c={c} />
                       <div className="mt-2 flex items-center gap-2">
-                        <button type="button" aria-label={`Decrease quantity of ${p.name}`} onClick={() => cart.setQty(line.productId, line.variantKey, line.qty - 1)} className="inline-flex size-7 items-center justify-center rounded border border-slate-300 text-sm font-semibold">−</button>
+                        <button type="button" aria-label={`Decrease quantity of ${p.name}`} onClick={() => cart.setQty(line.productId, line.variantKey, line.qty - 1)} className="inline-flex size-7 items-center justify-center rounded border border-slate-300 text-sm font-semibold shadow-sm active:scale-[0.97]">−</button>
                         <span className="text-sm tabular-nums" aria-live="polite">{line.qty}</span>
-                        <button type="button" aria-label={`Increase quantity of ${p.name}`} onClick={() => cart.setQty(line.productId, line.variantKey, line.qty + 1)} className="inline-flex size-7 items-center justify-center rounded border border-slate-300 text-sm font-semibold">+</button>
-                        <button type="button" onClick={() => cart.remove(line.productId, line.variantKey)} className="ml-auto text-xs font-medium text-slate-500 underline">Remove</button>
+                        <button type="button" aria-label={`Increase quantity of ${p.name}`} onClick={() => cart.setQty(line.productId, line.variantKey, line.qty + 1)} className="inline-flex size-7 items-center justify-center rounded border border-slate-300 text-sm font-semibold shadow-sm active:scale-[0.97]">+</button>
+                        <button type="button" onClick={() => cart.remove(line.productId, line.variantKey)} className="ml-auto text-xs font-medium text-slate-500 underline active:scale-[0.97]">Remove</button>
                       </div>
                     </div>
                     <p className="text-sm font-semibold tabular-nums">{formatMoney(p.priceCents * line.qty)}</p>
@@ -210,7 +210,7 @@ function ProductCard({ product, c, l, onOpen, onAdd }: {
 }) {
   return (
     <li className={`flex flex-col p-4 ${l.card} ${l.radius}`}>
-      <button type="button" onClick={onOpen} className="text-left" aria-label={`View ${product.name}`}>
+      <button type="button" onClick={onOpen} className="text-left active:scale-[0.97]" aria-label={`View ${product.name}`}>
         <ProductPhoto product={product} c={c} l={l} size="card" />
         <p className="mt-3 font-semibold">{product.name}</p>
       </button>
@@ -372,7 +372,7 @@ export function StorePreview({ plan, c, l, palette, featured, cart, view, onView
   if (view.page === "checkout") {
     return (
       <div>
-        <button type="button" onClick={() => onView({ page: "catalog" })} className="text-sm font-medium underline" style={{ color: c.bg }}>← Back to shop</button>
+        <button type="button" onClick={() => onView({ page: "catalog" })} className="text-sm font-medium underline active:scale-[0.97]" style={{ color: c.bg }}>← Back to shop</button>
         <h3 className="mt-3 text-xl font-semibold">Checkout</h3>
         <div className="mt-4">
           <CheckoutForm plan={plan} cart={cart} c={c} l={l} onPlaced={(orderNumber) => onView({ page: "confirmation", orderNumber })} />
@@ -385,7 +385,7 @@ export function StorePreview({ plan, c, l, palette, featured, cart, view, onView
     const p = store.products.find((x) => x.id === view.productId) ?? featuredProduct;
     return (
       <div>
-        <button type="button" onClick={() => onView({ page: "catalog" })} className="text-sm font-medium underline" style={{ color: c.bg }}>← Back to shop</button>
+        <button type="button" onClick={() => onView({ page: "catalog" })} className="text-sm font-medium underline active:scale-[0.97]" style={{ color: c.bg }}>← Back to shop</button>
         <div className="mt-4 grid gap-6 @2xl:grid-cols-2">
           <ProductPhoto product={p} c={c} l={l} size="detail" />
           <div>
@@ -409,9 +409,9 @@ export function StorePreview({ plan, c, l, palette, featured, cart, view, onView
               </label>
             ))}
             <div className="mt-4 flex items-center gap-2">
-              <button type="button" aria-label="Decrease quantity" onClick={() => setQty((n) => Math.max(1, n - 1))} className="inline-flex size-9 items-center justify-center rounded border border-slate-300 text-sm font-semibold">−</button>
+              <button type="button" aria-label="Decrease quantity" onClick={() => setQty((n) => Math.max(1, n - 1))} className="inline-flex size-9 items-center justify-center rounded border border-slate-300 text-sm font-semibold shadow-sm active:scale-[0.97]">−</button>
               <span className="text-sm tabular-nums" aria-live="polite">{qty}</span>
-              <button type="button" aria-label="Increase quantity" onClick={() => setQty((n) => Math.min(99, n + 1))} className="inline-flex size-9 items-center justify-center rounded border border-slate-300 text-sm font-semibold">+</button>
+              <button type="button" aria-label="Increase quantity" onClick={() => setQty((n) => Math.min(99, n + 1))} className="inline-flex size-9 items-center justify-center rounded border border-slate-300 text-sm font-semibold shadow-sm active:scale-[0.97]">+</button>
             </div>
             <button
               type="button"
@@ -456,7 +456,7 @@ export function StorePreview({ plan, c, l, palette, featured, cart, view, onView
               Add to cart — {formatMoney(featuredProduct.priceCents)}
             </button>
             {onShopAll && (
-              <button type="button" onClick={onShopAll} className="ml-3 mt-4 rounded-md border-2 px-4 py-2.5 text-sm font-semibold" style={{ borderColor: c.bg, color: c.bg }}>
+              <button type="button" onClick={onShopAll} className="ml-3 mt-4 rounded-md border-2 px-4 py-2.5 text-sm font-semibold shadow-sm active:scale-[0.97]" style={{ borderColor: c.bg, color: c.bg }}>
                 Shop all products
               </button>
             )}
