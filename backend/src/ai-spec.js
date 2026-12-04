@@ -1,4 +1,4 @@
-// Shared discipline for the AI spec generators (apps, spreadsheets, social
+// Shared discipline for the AI spec generators (apps, social
 // kits, workflows, revisions). Each of those generators used to call the
 // model once, pass max_tokens — a parameter name the chat client does not
 // read (it expects maxTokens), so the intended limit was silently dropped —

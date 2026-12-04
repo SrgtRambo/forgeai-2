@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateAppSpecAI } from "../src/app-ai.js";
-import { generateSpreadsheetSpec } from "../src/spreadsheet-ai.js";
 import { generateSocialKitAI } from "../src/social-kit-ai.js";
 import { generateWorkflowAI } from "../src/workflow-ai.js";
 import { applyRevisionAI } from "../src/revision-ai.js";
@@ -24,15 +23,6 @@ test("app generator passes maxTokens and JSON mode to the chat client", async ()
   assert.equal(calls[0].maxTokens, 4000);
   assert.equal(calls[0].json, true);
   assert.equal(calls[0].max_tokens, undefined);
-});
-
-test("spreadsheet generator retries when the first spec fails validation", async () => {
-  const bad = { sheets: [{ name: "Only" }] };
-  const good = { name: "WB", sheets: [{ name: "Data", columns: [{ header: "A", key: "a" }] }] };
-  const { chat, calls } = mockChat((args, n) => ({ content: JSON.stringify(n === 1 ? bad : good) }));
-  const out = await generateSpreadsheetSpec(chat, "mock", "Biz", "desc");
-  assert.deepEqual(out, good);
-  assert.equal(calls.length, 2);
 });
 
 test("social kit generator returns null when the model only returns prose", async () => {

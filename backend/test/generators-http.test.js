@@ -1,8 +1,10 @@
-// All five generation types, end to end through HTTP: site, app,
-// spreadsheet, social kit, workflow — AI path with a stub model and the
-// deterministic fallback path with no model at all. A generation type is
-// only "up" when its route returns 200 and its artifact is downloadable
-// and real (a parseable xlsx / zip / JSON kit).
+// The generation types, end to end through HTTP: site, app, social kit,
+// workflow — AI path with a stub model and the deterministic fallback path
+// with no model at all. A generation type is only "up" when its route
+// returns 200 and its artifact is downloadable and real (a parseable
+// zip / JSON kit). The old backend spreadsheet generator was removed:
+// workbooks are built in the Studio UI by src/lib/workbook, so
+// POST /api/spreadsheet/generate must 404 (pinned below).
 import test from "node:test";
 import assert from "node:assert/strict";
 import JSZip from "jszip";
@@ -60,9 +62,6 @@ const SITE_SPEC = {
 // The stub model: one JSON reply per generator, picked by the prompt.
 const stubChat = async ({ messages }) => {
   const text = (messages || []).map((m) => m.content || "").join("\n");
-  if (text.includes("Excel workbook")) {
-    return { content: JSON.stringify({ sheets: [{ name: "Inventory", columns: ["Part", "Qty", "Price"], rows: [["Chain", 4, 12]] }] }) };
-  }
   if (text.includes("social media starter kit")) {
     return { content: JSON.stringify({ businessName: "Northside Bike Works", profiles: { instagram: { bio: "We fix bikes." } }, posts: [{ caption: "Ride fixed today.", platform: "instagram" }] }) };
   }
@@ -124,37 +123,16 @@ async function assertOk(res) {
   throw new Error(`Expected 200, got ${res.status}: ${await res.text()}`);
 }
 
-test("spreadsheet: AI path returns a real xlsx you can download", async () => {
-  const store = memoryStorage();
-  setStorageClient(store.client);
-  try {
-    const app = createApp({ config, db: stubDb(), stripe: {}, jobs: { enqueue() {}, size: 0 }, chat: stubChat });
-    await withServer(app, async (base) => {
-      const res = await fetch(`${base}/api/spreadsheet/generate`, json({ businessName: "Northside Bike Works", description: "Bike repair shop." }));
-      await assertOk(res);
-      const body = await res.json();
-      assert.equal(body.sheets[0], "Inventory");
-      const dl = await fetch(`${base}/api/spreadsheet/download/${encodeURIComponent(body.storagePath)}`, { headers: auth });
-      assert.equal(dl.status, 200);
-      const buf = Buffer.from(await dl.arrayBuffer());
-      assert.equal(buf.subarray(0, 2).toString(), "PK"); // zip container = real xlsx
-      assert.ok(buf.length > 500);
-    });
-  } finally { resetStorageClient(); }
-});
-
-test("spreadsheet: no model still generates from the deterministic fallback", async () => {
-  const store = memoryStorage();
-  setStorageClient(store.client);
-  try {
-    const app = createApp({ config, db: stubDb(), stripe: {}, jobs: { enqueue() {}, size: 0 } });
-    await withServer(app, async (base) => {
-      const res = await fetch(`${base}/api/spreadsheet/generate`, json({ businessName: "Northside Bike Works" }));
-      assert.equal(res.status, 200);
-      const body = await res.json();
-      assert.ok(body.sheets.length > 0);
-    });
-  } finally { resetStorageClient(); }
+// The backend spreadsheet generator was removed: workbooks are built in the
+// Studio UI by src/lib/workbook, so neither of its endpoints may come back.
+test("spreadsheet: removed endpoints return 404", async () => {
+  const app = createApp({ config, db: stubDb(), stripe: {}, jobs: { enqueue() {}, size: 0 }, chat: stubChat });
+  await withServer(app, async (base) => {
+    const gen = await fetch(`${base}/api/spreadsheet/generate`, json({ businessName: "Northside Bike Works" }));
+    assert.equal(gen.status, 404);
+    const dl = await fetch(`${base}/api/spreadsheet/download/uid%2Fspreadsheet-1.xlsx`, { headers: auth });
+    assert.equal(dl.status, 404);
+  });
 });
 
 test("social kit: AI path and fallback both return a kit with posts", async () => {

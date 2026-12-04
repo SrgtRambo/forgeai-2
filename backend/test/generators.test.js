@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { createSocialKit } from "../src/social-kit.js";
 import { createWorkflow } from "../src/workflow.js";
 import { createAppSpec } from "../src/app-generator.js";
-import { createDefaultWorkbook, buildWorkbook, workbookToBuffer } from "../src/spreadsheet.js";
 import { getTemplates, getTemplate } from "../src/templates.js";
 import { getProjectTemplates, getProjectTemplate } from "../src/project-templates.js";
 
@@ -29,23 +28,6 @@ test("createAppSpec produces valid app", () => {
   assert.ok(app.files["src/server.js"]);
   assert.ok(app.files["public/index.html"]);
   assert.ok(app.entities.length >= 1);
-});
-
-test("createDefaultWorkbook produces valid workbook spec", () => {
-  const def = createDefaultWorkbook("TestBiz");
-  assert.ok(def.sheets.length >= 3);
-  assert.ok(def.sheets.some((s) => s.name === "Dashboard"));
-  assert.ok(def.sheets.some((s) => s.name === "Data"));
-});
-
-test("buildWorkbook produces valid ExcelJS workbook", async () => {
-  const def = createDefaultWorkbook("TestBiz");
-  const wb = await buildWorkbook(def);
-  assert.ok(wb);
-  const buffer = await workbookToBuffer(wb);
-  assert.ok(buffer.length > 0);
-  assert.equal(buffer[0], 0x50); // ZIP magic
-  assert.equal(buffer[1], 0x4B);
 });
 
 test("getTemplates returns templates", () => {
