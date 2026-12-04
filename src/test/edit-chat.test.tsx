@@ -1,10 +1,10 @@
 // Tests for the Studio edit chat panel (src/components/studio/edit-chat.tsx):
 // send → editDraft → the new plan goes to the parent, the change list is
 // shown, and failures are shown as chat messages. No network: editDraft is mocked.
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EditChat } from "@/components/studio/edit-chat";
+import { EditChat, EDIT_TIMEOUT_MS } from "@/components/studio/edit-chat";
 import { editDraft, type EditDraftResult } from "@/lib/api";
 import { northsidePlan } from "./northside-plan-fixture";
 
@@ -50,7 +50,10 @@ describe("EditChat", () => {
     const { onEditApplied } = renderChat();
     await send("Shorten the hero headline.");
 
-    await waitFor(() => expect(mockedEditDraft).toHaveBeenCalledWith("p1", "Shorten the hero headline.", []));
+    await waitFor(() => expect(mockedEditDraft).toHaveBeenCalledWith(
+      "p1", "Shorten the hero headline.", [],
+      expect.objectContaining({ signal: expect.any(AbortSignal), onProgress: expect.any(Function) }),
+    ));
     expect(onEditApplied).toHaveBeenCalledWith(editedPlan);
     expect(screen.getByText("Shorten the hero headline.")).toBeInTheDocument();
     expect(screen.getByText("Updated the hero section on Home")).toBeInTheDocument();
@@ -69,7 +72,7 @@ describe("EditChat", () => {
     expect(mockedEditDraft).toHaveBeenNthCalledWith(2, "p1", "Shorter still.", [
       { role: "user", content: "Shorten the hero headline." },
       { role: "assistant", content: "Updated the hero section on Home" },
-    ]);
+    ], expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
   it("shows the score warning when the changed draft scores below the usual bar", async () => {
@@ -151,12 +154,69 @@ describe("EditChat", () => {
     expect(mockedEditDraft).toHaveBeenNthCalledWith(2, "p1", "Shorter still.", [
       { role: "user", content: "Shorten the hero headline." },
       { role: "assistant", content: "Updated the hero section on Home" },
-    ]);
+    ], expect.objectContaining({ signal: expect.any(AbortSignal) }));
   });
 
   it("starts a fresh chat for a different project", () => {
     localStorage.setItem("forge-edit-chat:p1", JSON.stringify([{ role: "user", content: "Shorten the hero headline." }]));
     renderChat({ projectId: "p2" });
     expect(screen.queryByText("Shorten the hero headline.")).not.toBeInTheDocument();
+  });
+
+  // R7: the edit used to be a bare spinner with no sign it was alive.
+  it("shows live progress while an edit is in flight", async () => {
+    let resolve!: (v: EditDraftResult) => void;
+    mockedEditDraft.mockImplementation((_p, _m, _h, opts) => {
+      opts?.onProgress?.({ stage: "provider", provider: "openrouter", model: "deepseek/deepseek-v3.2" });
+      return new Promise<EditDraftResult>((r) => { resolve = r; });
+    });
+    renderChat();
+    await send("Shorten the hero headline.");
+
+    await waitFor(() => expect(screen.getByText("Trying OpenRouter…")).toBeInTheDocument());
+    resolve(okResult());
+    await waitFor(() => expect(screen.getByText("Updated the hero section on Home")).toBeInTheDocument());
+  });
+
+  it("shows provider diagnostics under a failed edit", async () => {
+    const err = new Error("That edit could not be applied. Try rewording it.") as Error & { diagnostics?: string };
+    err.diagnostics = "openrouter: http 503; groq: draft failed checks: hero is empty";
+    mockedEditDraft.mockRejectedValue(err);
+    renderChat();
+    await send("Make the hero purple.");
+
+    await waitFor(() => expect(screen.getByText("That edit could not be applied. Try rewording it.")).toBeInTheDocument());
+    expect(screen.getByText("openrouter: http 503; groq: draft failed checks: hero is empty")).toBeInTheDocument();
+  });
+
+  it("shows a plain timeout message when an edit takes too long", async () => {
+    vi.useFakeTimers();
+    try {
+      mockedEditDraft.mockImplementation((_p, _m, _h, opts) => new Promise<EditDraftResult>((_resolve, reject) => {
+        opts?.signal?.addEventListener("abort", () => { reject(opts.signal!.reason as Error); }, { once: true });
+      }));
+      renderChat();
+      await send("Make the hero purple.");
+      await act(async () => { await vi.advanceTimersByTimeAsync(EDIT_TIMEOUT_MS); });
+
+      expect(screen.getByText("That edit timed out after 6 minutes. Please try again.")).toBeInTheDocument();
+      expect(screen.getByText("The request timed out before the server reported why — no provider diagnostics were returned.")).toBeInTheDocument();
+      expect(screen.getByLabelText("Ask for an edit")).not.toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets the user stop a running edit", async () => {
+    mockedEditDraft.mockImplementation((_p, _m, _h, opts) => new Promise<EditDraftResult>((_resolve, reject) => {
+      opts?.signal?.addEventListener("abort", () => { reject(opts.signal!.reason as Error); }, { once: true });
+    }));
+    renderChat();
+    await send("Make the hero purple.");
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Stop edit" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Stop edit" }));
+    await waitFor(() => expect(screen.getByText("Edit cancelled.")).toBeInTheDocument());
+    expect(screen.getByLabelText("Ask for an edit")).not.toBeDisabled();
   });
 });

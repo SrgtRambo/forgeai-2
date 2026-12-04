@@ -10,8 +10,8 @@
 import {
   GENERATION_SEED, GENERATION_TEMPERATURE, LIMITS,
   GenerationCostBudget, extractUsage, recordAuthFailure, regoloTrialFree,
-  resolveConfiguredProviders, resolveCostCapUsd, roundCostUsd,
-  type Provider, type ProviderId,
+  resolveConfiguredProviders, resolveCostCapUsd, roundCostUsd, streamNdjson,
+  type Provider, type ProviderId, type StageEvent,
 } from "./forge-generate.server";
 import { cleanPlan, SECTION_TYPES, type SitePlan } from "./site-plan";
 import { SITE_DESIGN_CHOICES, type SiteDesignPlan } from "./site-design";
@@ -25,6 +25,15 @@ import type { SubmissionsDb } from "./site-submissions.server";
  *  section, and keeps an edit near $0.001 on DeepSeek. */export const EDIT_MAX_OUTPUT_TOKENS = 1500;
 export const EDIT_MESSAGE_MAX = 1000;
 export const EDIT_HISTORY_MAX = 6;
+/** Total wall-clock budget for the whole edit chain — all providers, both
+ *  attempts each (R7). A patch is a small answer and a healthy provider
+ *  answers in seconds, so 5 minutes allows several slow attempts plus
+ *  failover; the old worst case was 8 attempts × 120s = 960s of silent
+ *  spinning. The per-attempt timeout is the smaller of LIMITS.timeoutMs
+ *  and the time left in this budget, so the chain can never overrun it.
+ *  The Studio's own timeout sits above it (see edit-chat.tsx), so the
+ *  server's honest 503 + diagnostics normally arrives first. */
+export const EDIT_TIME_BUDGET_MS = 300_000;
 
 export interface EditDeps {
   env: (name: string) => string | undefined;
@@ -40,6 +49,10 @@ export interface EditDeps {
    *  forge-generate.server). Absent: FORGE_GENERATION_COST_CAP_USD,
    *  then the default. */
   costCapUsd?: number;
+  /** Total wall-clock budget override for the whole edit chain (see
+   *  EDIT_TIME_BUDGET_MS). Tests pass a small value so a dead provider
+   *  can be proven to time out without waiting five minutes. */
+  timeBudgetMs?: number;
 }
 
 export interface EditHistoryMessage { role: "user" | "assistant"; content: string }
@@ -160,7 +173,7 @@ const feedbackFor = (failure: PatchFailure): string =>
         ? `The changed draft scored ${failure.score} out of 100 — below the usual ${BEST_OF_N_ACCEPT_SCORE}. These checks failed: ${failure.failed.join("; ")}. Fix these and return the patch again, as one JSON object.`
         : `The changed draft had these problems. Fix these and return the patch again, as one JSON object:\n${failure.issues.map((i) => `- ${i}`).join("\n")}`;
 
-export function createEditHandler(deps: EditDeps) {
+export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void = () => {}) {
   return async function handleEdit(request: Request): Promise<Response> {
     if (request.method !== "POST") return json(405, { error: "Use POST." });
     const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
@@ -223,15 +236,42 @@ export function createEditHandler(deps: EditDeps) {
     // for this edit, binding before every attempt.
     const budget = new GenerationCostBudget(resolveCostCapUsd(deps.env, deps.costCapUsd), regoloTrialFree(nowMs));
     let costCapHit = false;
+    // The whole chain — every provider, both attempts — must finish inside
+    // the time budget (R7): without it a dead provider can hold the edit
+    // for 8 × 120s while the user stares at a spinner. Elapsed time is
+    // read through deps.now so tests can drive it with a fake clock.
+    const startedAtMs = nowMs;
+    const timeBudgetMs = deps.timeBudgetMs ?? EDIT_TIME_BUDGET_MS;
+    const elapsedMs = () => (deps.now ?? Date.now)() - startedAtMs;
+    let budgetHit = false;
+    // Attempt numbers are global across providers, and retry is true only
+    // for a same-provider correction round — a fallback provider's first
+    // attempt is NOT a retry (same rule as generation).
+    let attemptNo = 0;
 
-    for (const { provider, key } of configured) {
+    for (const [index, { provider, key }] of configured.entries()) {
+      if (budgetHit) break;
       if (request.signal.aborted) return json(499, { error: "Edit cancelled." });
+      if (index > 0) emit({ stage: "fallback", provider: provider.id });
+      emit({ stage: "provider", provider: provider.id, model: provider.model });
       // One retry on the SAME provider when the patch is unusable or the
       // changed draft fails the checks: the failure goes back as a
       // correction message before the chain falls through to the next provider.
       let userMessage = baseMessage;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (request.signal.aborted) return json(499, { error: "Edit cancelled." });
+        // The time budget binds before the attempt is made: once it is
+        // spent, no new attempt starts — the edit fails honestly with the
+        // diagnostics of what was tried, instead of hanging on a dead call.
+        const remainingMs = timeBudgetMs - elapsedMs();
+        if (remainingMs <= 0) {
+          budgetHit = true;
+          diagnostics.push(`edit time budget (${timeBudgetMs / 1000}s) reached — the providers were too slow`);
+          break;
+        }
+        // The attempt gets the smaller of the per-attempt timeout and the
+        // time left in the budget, so the chain can never overrun the budget.
+        const attemptTimeoutMs = Math.min(LIMITS.timeoutMs, remainingMs);
         // The cost ceiling binds before the attempt is made (R6). The
         // projection uses the edit's own 1,500-token cap, not the
         // provider's generation cap.
@@ -241,12 +281,14 @@ export function createEditHandler(deps: EditDeps) {
           diagnostics.push(`${provider.id}: skipped — edit cost $${budget.spentUsd.toFixed(4)} + projected $${budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS).toFixed(4)} would exceed the $${budget.capUsd} per-generation limit`);
           break;
         }
+        attemptNo += 1;
+        emit({ stage: "drafting", attempt: attemptNo, retry: attempt > 0 });
         try {
           const res = await deps.fetch(provider.url, {
             method: "POST",
             headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
             body: JSON.stringify(buildEditBody(provider, EDIT_SYSTEM, userMessage)),
-            signal: AbortSignal.any([request.signal, AbortSignal.timeout(LIMITS.timeoutMs)]),
+            signal: AbortSignal.any([request.signal, AbortSignal.timeout(attemptTimeoutMs)]),
           });
           if (res.status === 429) {
             logEditAttempt({ provider: provider.id, httpStatus: 429, outcome: "rate_limited" });
@@ -352,7 +394,16 @@ export function createEditHandler(deps: EditDeps) {
           if (request.signal.aborted) return json(499, { error: "Edit cancelled." });
           const timedOut = err instanceof DOMException && err.name === "TimeoutError";
           logEditAttempt({ provider: provider.id, httpStatus: null, outcome: timedOut ? "timeout" : "exception" });
-          diagnostics.push(`${provider.id}: ${timedOut ? "timed out" : "request failed"}`);
+          // A timeout on an attempt that was given less than the full
+          // per-attempt allowance is the time budget, not a slow provider:
+          // say so, and stop the chain instead of trying the next provider
+          // with no time left.
+          if (timedOut && attemptTimeoutMs < LIMITS.timeoutMs) {
+            budgetHit = true;
+            diagnostics.push(`${provider.id}: timed out — edit time budget (${timeBudgetMs / 1000}s) reached`);
+          } else {
+            diagnostics.push(`${provider.id}: ${timedOut ? "timed out" : "request failed"}`);
+          }
           lastCheckIssues = null;
           break;
         }
@@ -366,6 +417,14 @@ export function createEditHandler(deps: EditDeps) {
         error: `That edit could not be applied: ${lastCheckIssues.join(" ")}`,
         diagnostics: diagnostics.join("; "),
         issues: lastCheckIssues,
+      });
+    }
+    // The time budget stopped the run before it could finish (R7): say so
+    // plainly, with what was tried. A fresh edit gets a fresh budget.
+    if (budgetHit) {
+      return json(503, {
+        error: `That edit took too long (over ${timeBudgetMs / 1000} seconds) — the providers were too slow. Try again.`,
+        diagnostics: diagnostics.join("; "),
       });
     }
     // The ceiling stopped the run before it could spend more (R6): say so
@@ -384,9 +443,21 @@ export function createEditHandler(deps: EditDeps) {
   };
 }
 
+/** Streams stage events as NDJSON, ending with {"done":true,...} — the same
+ *  shape as generation (see streamNdjson): a progress line every 20s while
+ *  a provider is thinking, and always a final line, so the Studio never
+ *  hangs on a silent edit. Answers plainly when the edit stops before any
+ *  provider is tried. */
+export async function streamEdit(request: Request, deps: EditDeps): Promise<Response> {
+  return streamNdjson(
+    (emit) => createEditHandler(deps, emit)(request),
+    "That edit could not be applied. Please try again.",
+  );
+}
+
 export async function respond(request: Request): Promise<Response> {
   const { serverBackend } = await import("./backend.server");
-  return createEditHandler({
+  return streamEdit(request, {
     env: (n) => process.env[n],
     fetch: (input, init) => globalThis.fetch(input, init),
     db: serverBackend() as unknown as SubmissionsDb,
@@ -405,5 +476,5 @@ export async function respond(request: Request): Promise<Response> {
       if (error) throw new Error("claim failed");
       return data as "ok" | "user_limit" | "daily_cap";
     },
-  })(request);
+  });
 }

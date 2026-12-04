@@ -888,18 +888,87 @@ export interface EditDraftResult {
   scoreWarning?: string;
 }
 
+// An edit failure that carries the server's per-provider diagnostics, so
+// the Studio can show why each provider failed instead of a bare sentence
+// — the same pattern as generation (website-builder.tsx).
+export class EditDraftError extends Error {
+  diagnostics?: string;
+  constructor(message: string, diagnostics?: string) {
+    super(message);
+    this.name = "EditDraftError";
+    this.diagnostics = diagnostics;
+  }
+}
+
+/** One stage line from the edit stream (same vocabulary as generation). */
+export interface EditProgressEvent {
+  stage: string;
+  provider?: string;
+  model?: string;
+  attempt?: number;
+  retry?: boolean;
+  detail?: string;
+}
+
 export async function editDraft(
   projectId: string,
   message: string,
   history: EditChatMessage[] = [],
+  opts: { signal?: AbortSignal; onProgress?: (e: EditProgressEvent) => void } = {},
 ): Promise<EditDraftResult> {
   const res = await fetch("/api/ai/forge-site-edit", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
     body: JSON.stringify({ projectId, message, history }),
+    ...(opts.signal ? { signal: opts.signal } : {}),
   });
-  const body: unknown = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(inboxError(body, "Could not apply that edit."));
+  // The edit endpoint streams NDJSON (same shape as generation) while a
+  // provider is thinking, and answers plain JSON when it stops before any
+  // provider is tried. Read the stream when it is one; the final line
+  // carries the status and body. An unreadable progress line must not kill
+  // the edit (or surface a raw SyntaxError as the failure): skip it.
+  let body: unknown;
+  let status = res.status;
+  if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    let final: { status: number; body: unknown } | null = null;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl); buf = buf.slice(nl + 1);
+        if (!line.trim()) continue;
+        let e: Record<string, unknown>;
+        try {
+          e = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          console.warn("[ForgeAI] Skipping an unreadable edit progress line.");
+          continue;
+        }
+        if (e.done) { final = { status: e.status as number, body: e.body }; continue; }
+        opts.onProgress?.(e as unknown as EditProgressEvent);
+      }
+    }
+    if (!final) {
+      throw new EditDraftError(
+        "The connection closed before the edit arrived. Please try again.",
+        "The connection closed before the server reported why — no provider diagnostics were returned.",
+      );
+    }
+    status = final.status;
+    body = final.body;
+  } else {
+    body = await res.json().catch(() => ({}));
+  }
+  if (status !== 200) {
+    const b = body as { error?: unknown; diagnostics?: unknown };
+    const diagnostics = typeof b.diagnostics === "string" && b.diagnostics.trim() ? b.diagnostics : undefined;
+    throw new EditDraftError(inboxError(body, "Could not apply that edit."), diagnostics);
+  }
   const out = body as {
     plan?: unknown; changed?: unknown; fixes?: unknown; score?: unknown;
     provider?: unknown; model?: unknown; scoreWarning?: unknown;
@@ -911,7 +980,7 @@ export async function editDraft(
     !score || typeof score.score !== "number" || !Array.isArray(score.checks) ||
     typeof out.provider !== "string" || typeof out.model !== "string"
   ) {
-    throw new Error("The edit came back in a shape the preview cannot show. Please try again.");
+    throw new EditDraftError("The edit came back in a shape the preview cannot show. Please try again.");
   }
   return {
     plan,

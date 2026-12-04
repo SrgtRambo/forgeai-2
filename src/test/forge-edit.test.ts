@@ -4,10 +4,10 @@
 // URL outside the three provider endpoints. Uses the real Northside plan.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  createEditHandler, EDIT_MAX_OUTPUT_TOKENS, type EditDeps,
+  createEditHandler, streamEdit, EDIT_MAX_OUTPUT_TOKENS, type EditDeps,
 } from "../lib/forge-edit.server";
 import {
-  GROQ_URL, OPENAI_URL, OPENROUTER_MODEL, OPENROUTER_URL, REGOLO_MODEL, REGOLO_URL, resetCooldowns,
+  GROQ_URL, OPENAI_URL, OPENROUTER_MODEL, OPENROUTER_URL, REGOLO_MODEL, REGOLO_URL, STREAM_HEARTBEAT_MS, resetCooldowns,
 } from "../lib/forge-generate.server";
 import type { SubmissionsDb } from "../lib/site-submissions.server";
 import { northsidePlan } from "./northside-plan-fixture";
@@ -43,7 +43,7 @@ const req = (auth = "Bearer <redacted>", body: unknown = { projectId: PROJECT_ID
   new Request("http://x/api", { method: "POST", headers: auth ? { authorization: auth } : {}, body: JSON.stringify(body) });
 
 const mk = (
-  post: (u: string, init: RequestInit) => Response,
+  post: (u: string, init: RequestInit) => Response | Promise<Response>,
   over: Partial<EditDeps> = {},
 ) => {
   const seen: Array<{ u: string; init: RequestInit }> = [];
@@ -343,4 +343,118 @@ describe("edit chat provider chain guards (R6)", () => {
     expect(body2.provider).toBe("openrouter");
     expect(seen.map((s) => s.u)).toEqual([REGOLO_URL, OPENROUTER_URL, OPENROUTER_URL]);
   });
+});
+
+describe("edit chat streaming, heartbeat and time budget (R7)", () => {
+  const patch = { op: "edit-copy", pageKey: "home", sectionIndex: 0, fields: { title: "Fixed today, riding tomorrow" } };
+  const linesOf = async (res: Response) => (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+
+  it("streams provider and drafting stages before the successful result", async () => {
+    const { d } = mk(() => patchAnswer(patch));
+    const res = await streamEdit(req(), d);
+    expect(res.headers.get("content-type")).toContain("ndjson");
+    const lines = await linesOf(res);
+    expect(lines.map((l) => l.stage ?? "done")).toEqual(["provider", "drafting", "done"]);
+    expect(lines.at(-1).status).toBe(200);
+    expect(lines.at(-1).body.plan).toBeTruthy();
+    expect(lines.at(-1).body.provider).toBe("openrouter");
+  });
+
+  it("streams a fallback stage when the first provider fails and the next is tried", async () => {
+    const { d } = mk((u) => u === OPENROUTER_URL ? new Response("unavailable", { status: 503 }) : patchAnswer(patch));
+    const res = await streamEdit(req(), d);
+    const lines = await linesOf(res);
+    expect(lines.map((l) => l.stage ?? "done")).toEqual(["provider", "drafting", "fallback", "provider", "drafting", "done"]);
+    expect(lines.at(-1).status).toBe(200);
+    expect(lines.at(-1).body.provider).toBe("groq");
+  });
+
+  it("marks the correction round as a drafting retry, never the fallback's first attempt", async () => {
+    let calls = 0;
+    const { d } = mk(() => {
+      calls += 1;
+      return calls === 1 ? garbageAnswer() : patchAnswer(patch);
+    });
+    const res = await streamEdit(req(), d);
+    const lines = await linesOf(res);
+    expect(lines.filter((l) => l.stage === "drafting")).toEqual([
+      { stage: "drafting", attempt: 1, retry: false },
+      { stage: "drafting", attempt: 2, retry: true },
+    ]);
+    expect(lines.at(-1).status).toBe(200);
+  });
+
+  it("sends a progress heartbeat while a provider is thinking", async () => {
+    // The R7 failure, same shape as generation on 2026-12-01: while a slow
+    // provider thinks, the stream goes silent and a proxy kills it, so the
+    // Studio reports a bare "request failed" with no diagnostics.
+    vi.useFakeTimers();
+    try {
+      let resolveFetch: (r: Response) => void = () => {};
+      const fetchGate = new Promise<Response>((r) => { resolveFetch = r; });
+      const { d } = mk(() => fetchGate);
+      const res = await streamEdit(req(), d);
+      expect(res.headers.get("content-type")).toContain("ndjson");
+      const reader = res.body!.getReader();
+      const dec = new TextDecoder();
+      let text = "";
+      const readSome = async () => {
+        const { value, done } = await reader.read();
+        if (value) text += dec.decode(value, { stream: true });
+        return done;
+      };
+      await readSome();
+      expect(text).toContain('"stage":"provider"');
+      // The provider is still thinking one heartbeat later: a progress
+      // line must have arrived without the edit finishing.
+      await vi.advanceTimersByTimeAsync(STREAM_HEARTBEAT_MS + 5_000);
+      for (let i = 0; i < 5 && !text.includes('"stage":"progress"'); i++) await readSome();
+      expect(text).toContain('"stage":"progress"');
+      // Let the run finish: the stream ends with the done line and the
+      // heartbeat stops (no more progress lines after it).
+      resolveFetch(patchAnswer(patch));
+      let done = false;
+      for (let i = 0; i < 10 && !done; i++) done = await readSome();
+      expect(done).toBe(true);
+      const lines = text.trim().split("\n").map((l) => JSON.parse(l));
+      expect(lines.at(-1).status).toBe(200);
+      expect(lines.filter((l) => l.stage === "progress")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("answers plainly, without a stream, when it stops before any stage", async () => {
+    const { d } = mk(() => patchAnswer(patch));
+    const res = await streamEdit(req(""), d);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("content-type")).not.toContain("ndjson");
+  });
+
+  it("a dead provider attempt times out within the edit budget and fails honestly with diagnostics", async () => {
+    // The R7 failure: a hung provider used to hold the edit for up to
+    // 8 × 120s while the user stared at a spinner. With a 300ms budget
+    // the attempt is cut off at the budget and the edit fails with the
+    // diagnostics of what was tried — and the whole test finishes in
+    // about a second of real time, not sixteen minutes.
+    const hanging = (_u: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => {
+        reject(new DOMException("The operation timed out.", "TimeoutError"));
+      }, { once: true });
+    });
+    const { d, seen } = mk(hanging, { timeBudgetMs: 300 });
+    const started = Date.now();
+    const res = await streamEdit(req(), d);
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(10_000);
+    // Only one attempt was made: the budget ran out on it, so no other
+    // provider was tried with no time left.
+    expect(seen).toHaveLength(1);
+    const lines = await linesOf(res);
+    const last = lines.at(-1);
+    expect(last.status).toBe(503);
+    expect(String(last.body.diagnostics)).toMatch(/timed out/);
+    expect(String(last.body.diagnostics)).toMatch(/time budget/);
+    expect(String(last.body.error)).toMatch(/took too long/);
+  }, 15_000);
 });

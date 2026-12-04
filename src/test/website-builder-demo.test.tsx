@@ -241,7 +241,10 @@ describe("WebsiteBuilder sample answers and demo mode", () => {
     fireEvent.change(screen.getByLabelText("Ask for an edit"), { target: { value: "Shorten the hero headline." } });
     fireEvent.click(screen.getByRole("button", { name: "Send edit request" }));
 
-    await waitFor(() => expect(editDraft).toHaveBeenCalledWith("saved-project", "Shorten the hero headline.", []));
+    await waitFor(() => expect(editDraft).toHaveBeenCalledWith(
+      "saved-project", "Shorten the hero headline.", [],
+      expect.objectContaining({ signal: expect.any(AbortSignal), onProgress: expect.any(Function) }),
+    ));
     expect(setPlan).toHaveBeenCalledWith(edited);
     expect(screen.getByText("Updated the hero section on Home")).toBeInTheDocument();
     // Engrained (2026-12-01): the edit is saved to the stored draft

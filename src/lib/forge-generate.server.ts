@@ -370,7 +370,7 @@ export type StageEvent =
   // Keep-alive only, sent while a provider is thinking: the Studio ignores
   // stages it does not know, so this never shows — it only keeps the
   // NDJSON stream from going silent long enough for a proxy or the
-  // platform to kill it (see streamGenerate).
+  // platform to kill it (see streamNdjson).
   | { stage: "progress"; detail: string };
 
 export interface Deps {
@@ -945,8 +945,16 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   });
 }
 
-/** Streams stage events as lines of JSON, ending with {"done":true,"status":…,"body":…}; answers plainly when it stops before any stage. */
-export async function streamGenerate(request: Request, deps: Deps): Promise<Response> {
+/** Shared NDJSON streaming for the long AI calls (generation + edit chat):
+ *  a progress line every STREAM_HEARTBEAT_MS while a provider is thinking,
+ *  and always a final {done:true,status,body} line — the stream never hangs.
+ *  `run` is the handler, called with an emit that writes stage lines; if it
+ *  returns before emitting any stage, the plain response is returned instead
+ *  (validation errors answer plainly, not streamed). */
+export async function streamNdjson(
+  run: (emit: (e: StageEvent) => void) => Promise<Response>,
+  fallbackError: string,
+): Promise<Response> {
   const enc = new TextEncoder();
   const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
   const writer = writable.getWriter();
@@ -960,22 +968,22 @@ export async function streamGenerate(request: Request, deps: Deps): Promise<Resp
   // Studio ignores stages it does not know, so nothing shows. Cleared
   // the moment the run settles, and on the plain-answer early return.
   const heartbeat = setInterval(() => {
-    void writer.write(enc.encode(JSON.stringify({ stage: "progress", detail: "Still writing the draft…" }) + "\n")).catch(() => {});
+    void writer.write(enc.encode(JSON.stringify({ stage: "progress", detail: "Still working…" }) + "\n")).catch(() => {});
   }, STREAM_HEARTBEAT_MS);
   let started: (() => void) | null = null;
   const firstStage = new Promise<"stage">((r) => { started = () => r("stage"); });
-  const done = handleGenerate(request, deps, (e) => { started?.(); started = null; void writer.write(enc.encode(JSON.stringify(e) + "\n")).catch(() => {}); });
-  // handleGenerate can reject outright (an unexpected server error) as well
-  // as resolve with an error response. Either way the stream must end with a
-  // final line: without it the writer is never closed, the Studio hangs until
-  // its own 300s timeout, and it reports a misleading "timed out" with no
+  const done = run((e) => { started?.(); started = null; void writer.write(enc.encode(JSON.stringify(e) + "\n")).catch(() => {}); });
+  // run can reject outright (an unexpected server error) as well as resolve
+  // with an error response. Either way the stream must end with a final
+  // line: without it the writer is never closed, the Studio hangs until its
+  // own 300s timeout, and it reports a misleading "timed out" with no
   // diagnostics at all. Convert a rejection into a 503 final line here, so
   // the race below can never throw and the stream always ends.
   const settled = done.then(
     (res) => res,
     (err) => {
-      console.error("[ForgeAI] Generation failed before responding:", err);
-      return json(503, { error: "A draft could not be produced. Please try again.", diagnostics: "server error before a draft was produced" });
+      console.error("[ForgeAI] Stream failed before responding:", err);
+      return json(503, { error: fallbackError, diagnostics: "server error before a draft was produced" });
     },
   );
   const first = await Promise.race([firstStage, settled]);
@@ -987,6 +995,14 @@ export async function streamGenerate(request: Request, deps: Deps): Promise<Resp
     await writer.close().catch(() => {});
   });
   return new Response(readable, { status: 200, headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
+}
+
+/** Streams stage events as lines of JSON, ending with {"done":true,"status":…,"body":…}; answers plainly when it stops before any stage. */
+export async function streamGenerate(request: Request, deps: Deps): Promise<Response> {
+  return streamNdjson(
+    (emit) => handleGenerate(request, deps, emit),
+    "A draft could not be produced. Please try again.",
+  );
 }
 
 export async function respond(request: Request): Promise<Response> {

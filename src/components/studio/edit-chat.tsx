@@ -7,7 +7,7 @@
 // approving again. The conversation itself persists with the project in
 // localStorage, so a reload reopens the same chat instead of a blank one.
 import { useEffect, useRef, useState } from "react";
-import { Check, Loader2, Send, Sparkles } from "lucide-react";
+import { Check, Loader2, Send, Sparkles, Square } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,12 +16,29 @@ import type { SitePlan } from "@/lib/site-plan";
 
 const storageKey = (projectId: string) => `forge-edit-chat:${projectId}`;
 const MAX_STORED_MESSAGES = 30;
+// 6 minutes: above the server's 5-minute edit budget (EDIT_TIME_BUDGET_MS),
+// so the server's honest 503 + diagnostics normally arrives first — but
+// far below the old silent hang (up to ~16 minutes with no timeout at
+// all). The Stop button still lets the user bail out sooner.
+export const EDIT_TIMEOUT_MS = 360_000;
+// Shown under the error sentence when an edit fails and the server gave
+// no per-provider reason. Silence here looks exactly like the diagnostics
+// fix never shipped, so say so explicitly instead of showing nothing.
+const NO_DIAGNOSTICS_TIMEOUT = "The request timed out before the server reported why — no provider diagnostics were returned.";
+
+const providerLabel = (provider: string) =>
+  provider === "regolo" ? "Regolo"
+  : provider === "openrouter" ? "OpenRouter"
+  : provider === "openai" ? "OpenAI"
+  : provider === "groq" ? "Groq"
+  : provider;
 
 interface DisplayMessage extends EditChatMessage {
   changed?: string[];
   score?: number;
   scoreWarning?: string;
   error?: string;
+  details?: string;
 }
 
 export function EditChat(props: {
@@ -34,6 +51,11 @@ export function EditChat(props: {
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  // Live progress line while an edit is in flight ("Trying OpenRouter…",
+  // "Still working on the edit…") — the edit used to be a bare spinner
+  // with no sign it was alive. Cleared when the edit settles.
+  const [progress, setProgress] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   // The stored conversation has loaded for this project; the persist
   // effect must not run before that, or it would overwrite the stored
@@ -71,7 +93,7 @@ export function EditChat(props: {
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [messages, sending]);
+  }, [messages, sending, progress]);
 
   const busy = disabled || sending;
   const hint = !projectId
@@ -86,8 +108,22 @@ export function EditChat(props: {
     setMessages((list) => [...list, { role: "user", content: text }]);
     setInput("");
     setSending(true);
+    setProgress("Editing the draft…");
+    const ctl = new AbortController();
+    abortRef.current = ctl;
+    const timeout = window.setTimeout(() => {
+      if (!ctl.signal.aborted) ctl.abort(new DOMException("Edit timed out.", "TimeoutError"));
+    }, EDIT_TIMEOUT_MS);
     try {
-      const result = await editDraft(projectId, text, history.slice(-6));
+      const result = await editDraft(projectId, text, history.slice(-6), {
+        signal: ctl.signal,
+        onProgress: (e) => {
+          if (e.stage === "provider" || e.stage === "fallback") setProgress(`Trying ${providerLabel(e.provider ?? "")}…`);
+          else if (e.stage === "drafting" && e.retry) setProgress(`Trying a corrected patch (attempt ${e.attempt ?? 2})…`);
+          else if (e.stage === "drafting") setProgress("Writing the patch…");
+          else if (e.stage === "progress") setProgress(e.detail ?? "Still working on the edit…");
+        },
+      });
       props.onEditApplied(result.plan);
       setMessages((list) => [...list, {
         role: "assistant",
@@ -97,12 +133,34 @@ export function EditChat(props: {
         scoreWarning: result.scoreWarning,
       }]);
     } catch (e) {
-      setMessages((list) => [...list, {
-        role: "assistant",
-        content: e instanceof Error ? e.message : "Could not apply that edit.",
-        error: e instanceof Error ? e.message : undefined,
-      }]);
+      const timedOut = ctl.signal.reason instanceof DOMException && ctl.signal.reason.name === "TimeoutError";
+      if (ctl.signal.aborted && !timedOut) {
+        setMessages((list) => [...list, { role: "assistant", content: "Edit cancelled." }]);
+      } else if (timedOut) {
+        const timedOutMessage = "That edit timed out after 6 minutes. Please try again.";
+        setMessages((list) => [...list, {
+          role: "assistant",
+          content: timedOutMessage,
+          error: timedOutMessage,
+          details: NO_DIAGNOSTICS_TIMEOUT,
+        }]);
+      } else {
+        const message = e instanceof Error ? e.message : "Could not apply that edit.";
+        // Diagnostics ride on the error itself (see EditDraftError in
+        // api.ts) — read structurally, not by class, so a failure still
+        // shows its reasons even if the error crossed a module boundary.
+        const diagnostics = (e as { diagnostics?: unknown } | null)?.diagnostics;
+        setMessages((list) => [...list, {
+          role: "assistant",
+          content: message,
+          error: message,
+          details: typeof diagnostics === "string" && diagnostics ? diagnostics : undefined,
+        }]);
+      }
     } finally {
+      window.clearTimeout(timeout);
+      abortRef.current = null;
+      setProgress(null);
       setSending(false);
     }
   };
@@ -129,6 +187,9 @@ export function EditChat(props: {
                 ) : (
                   <p>{m.content}</p>
                 )}
+                {m.error && m.details && (
+                  <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">{m.details}</p>
+                )}
                 {m.scoreWarning && (
                   <p className="mt-1.5 text-[11px] leading-relaxed text-amber-700">{m.scoreWarning}</p>
                 )}
@@ -140,7 +201,7 @@ export function EditChat(props: {
           ))}
           {sending && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" aria-hidden /> Editing the draft…
+              <Loader2 className="size-3.5 animate-spin" aria-hidden /> {progress ?? "Editing the draft…"}
             </div>
           )}
         </div>
@@ -165,6 +226,17 @@ export function EditChat(props: {
         <Button type="submit" size="sm" variant="forge" disabled={busy || !projectId || !input.trim()} aria-label="Send edit request">
           <Send aria-hidden />
         </Button>
+        {sending && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => abortRef.current?.abort()}
+            aria-label="Stop edit"
+          >
+            <Square aria-hidden /> Stop
+          </Button>
+        )}
       </form>
     </div>
   );
