@@ -117,6 +117,9 @@ describe("edit chat handler", () => {
     const patch = { op: "edit-copy", pageKey: "home", sectionIndex: 0, fields: { title: "Fixed today, riding tomorrow" } };
     const { d, seen } = mk(() => patchAnswer(patch), {
       env: (n) => ({ REGOLO_API_KEY: "test-regolo-key", GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
+      // Pinned before the trial end (2026-12-31): after it, Regolo is
+      // skipped by the R6 trial guard and this test's expectation breaks.
+      now: () => Date.parse("2026-12-15T12:00:00Z"),
     });
     const r = await createEditHandler(d)(req());
     const body = await r.json();
@@ -288,5 +291,56 @@ describe("edit chat handler", () => {
     const r = await createEditHandler(d)(req());
     expect(r.status).toBe(200);
     expect(writes).toEqual([]);
+  });
+});
+
+describe("edit chat provider chain guards (R6)", () => {
+  const patch = { op: "edit-copy", pageKey: "home", sectionIndex: 0, fields: { title: "Fixed today, riding tomorrow" } };
+  const allKeys = (extra: Record<string, string> = {}): Record<string, string> => ({
+    REGOLO_API_KEY: "test-regolo-key",
+    GROQ_API_KEY: "test-groq-key",
+    OPENROUTER_API_KEY: "test-openrouter-key",
+    OPENAI_API_KEY: "test-openai-key",
+    ...extra,
+  });
+  const beforeTrialEnd = () => Date.parse("2026-12-15T12:00:00Z");
+  const afterTrialEnd = () => Date.parse("2027-01-05T12:00:00Z");
+
+  it("skips Regolo after the trial end date and names the trial end in the diagnostics", async () => {
+    const { d, seen } = mk(() => new Response("unavailable", { status: 503 }), {
+      env: (n) => allKeys()[n],
+      now: afterTrialEnd,
+    });
+    const r = await createEditHandler(d)(req());
+    const body = await r.json();
+    expect(r.status).toBe(503);
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL, OPENAI_URL]);
+    expect(body.diagnostics).toContain("regolo: trial ended 2026-12-31");
+  });
+
+  it("stops an edit before the first attempt when the cost ceiling is below one attempt's projected cost", async () => {
+    const { d, seen } = mk(() => patchAnswer(patch), {
+      env: (n) => ({ OPENROUTER_API_KEY: "test-openrouter-key", FORGE_GENERATION_COST_CAP_USD: "0.001" } as Record<string, string>)[n],
+      now: beforeTrialEnd,
+    });
+    const r = await createEditHandler(d)(req());
+    const body = await r.json();
+    expect(r.status).toBe(503);
+    expect(body.error).toMatch(/more than the \$0.001 limit for one edit/);
+    expect(body.diagnostics).toContain("cost ceiling $0.001 reached");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("skips a provider that 403s, then skips it again on the next edit without calling it", async () => {
+    const { d, seen } = mk((u) => u === REGOLO_URL ? new Response("forbidden", { status: 403 }) : patchAnswer(patch), {
+      env: (n) => allKeys()[n],
+      now: beforeTrialEnd,
+    });
+    const body = await (await createEditHandler(d)(req())).json();
+    expect(body.provider).toBe("openrouter");
+    expect(seen.map((s) => s.u)).toEqual([REGOLO_URL, OPENROUTER_URL]);
+    const body2 = await (await createEditHandler(d)(req())).json();
+    expect(body2.provider).toBe("openrouter");
+    expect(seen.map((s) => s.u)).toEqual([REGOLO_URL, OPENROUTER_URL, OPENROUTER_URL]);
   });
 });

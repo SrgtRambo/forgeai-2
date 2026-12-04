@@ -384,7 +384,7 @@ export function WebsiteBuilder(props: {
             if (e.done) { final = { status: e.status as number, body: e.body as never }; continue; }
             if (e.stage === "provider") {
               const provider = String(e.provider);
-              const label = provider === "regolo" ? "Starting with Regolo (free trial)"
+              const label = provider === "regolo" ? "Starting with Regolo"
                 : provider === "openrouter" ? "Starting with OpenRouter (paid)"
                 : provider === "openai" ? "Trying OpenAI"
                 : "Trying Groq";
@@ -1168,7 +1168,7 @@ export function WebsiteBuilder(props: {
                   {report.fixes.map((f) => <li key={f} className="flex gap-2"><Wand2 className="size-3.5 shrink-0 text-primary" aria-hidden />{f}</li>)}
                 </ul>
                 {report.model && <p className="mt-3 text-[11px] text-muted-foreground">
-                  Written by {report.provider === "regolo" ? "Regolo (free trial)" : report.provider === "openrouter" ? "OpenRouter's paid service" : report.provider === "openai" ? "OpenAI" : "Groq"} ({report.model}).
+                  Written by {report.provider === "regolo" ? "Regolo" : report.provider === "openrouter" ? "OpenRouter's paid service" : report.provider === "openai" ? "OpenAI" : "Groq"} ({report.model}).
                 </p>}
               </div>
             )}

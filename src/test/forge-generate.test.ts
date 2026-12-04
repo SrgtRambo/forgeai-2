@@ -103,6 +103,9 @@ describe("forge generation", () => {
     expect(REGOLO_URL).toBe("https://api.regolo.ai/v1/chat/completions");
     const { d, seen } = mk(undefined, {
       env: (n) => ({ REGOLO_API_KEY: "test-regolo-key", GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
+      // Pinned before the trial end (2026-12-31): after it, Regolo is
+      // skipped by the R6 trial guard and this test's expectation breaks.
+      now: () => Date.parse("2026-12-15T12:00:00Z"),
     });
     const r = await handleGenerate(req(), d);
     const body = await r.json();
@@ -148,6 +151,7 @@ describe("forge generation", () => {
     // have tried OpenRouter right after Regolo.
     const { d, seen } = mk((u) => u === GROQ_URL ? answer() : new Response("unavailable", { status: 503 }), {
       env: (n) => ({ REGOLO_API_KEY: "test-regolo-key", GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
+      now: () => Date.parse("2026-12-15T12:00:00Z"),
     });
     const r = await handleGenerate(req(), d);
     const body = await r.json();
@@ -158,6 +162,7 @@ describe("forge generation", () => {
     // run where every provider fails and the 503 does carry them.
     const { d: d2 } = mk(() => new Response("unavailable", { status: 503 }), {
       env: (n) => ({ REGOLO_API_KEY: "test-regolo-key", GROQ_API_KEY: "test-groq-key", OPENROUTER_API_KEY: "test-openrouter-key", OPENAI_API_KEY: "test-openai-key" } as Record<string, string>)[n],
+      now: () => Date.parse("2026-12-15T12:00:00Z"),
     });
     const r2 = await handleGenerate(req(), d2);
     const body2 = await r2.json();
@@ -508,14 +513,16 @@ describe("forge generation", () => {
     expect(body.diagnostics).toBe("server error before a draft was produced");
   });
   it("still ends the stream with a 503 final line when generation fails after stages started", async () => {
-    // A clock that explodes on its second read: OpenRouter fails with an
+    // A clock that explodes on its third read: OpenRouter fails with an
     // HTTP 503 first (stages emitted), then the Groq iteration's cooldown
     // check throws — the failure the old streamGenerate never recovered
-    // from, leaving the Studio hanging until its own timeout.
+    // from, leaving the Studio hanging until its own timeout. The first
+    // two reads are the trial-guard clock read and OpenRouter's cooldown
+    // check (2026-12-04, R6).
     let reads = 0;
     const { d } = mk(
       () => new Response("unavailable", { status: 503 }),
-      { now: () => { reads += 1; if (reads > 1) throw new Error("clock exploded"); return 1; } },
+      { now: () => { reads += 1; if (reads > 2) throw new Error("clock exploded"); return 1; } },
     );
     const res = await streamGenerate(req(), d);
     expect(res.headers.get("content-type")).toContain("ndjson");
@@ -552,5 +559,149 @@ describe("forge generation", () => {
     expect(kiloModelVerified(listing({ supported_parameters: ["max_tokens"] }))).toBe(false);
     expect(kiloModelVerified(listing({}, "inclusionai/ling-3.2-flash"))).toBe(false);
     expect(kiloModelVerified({})).toBe(false);
+  });
+});
+
+describe("provider chain guards (R6)", () => {
+  const allKeys = (extra: Record<string, string> = {}): Record<string, string> => ({
+    REGOLO_API_KEY: "test-regolo-key",
+    GROQ_API_KEY: "test-groq-key",
+    OPENROUTER_API_KEY: "test-openrouter-key",
+    OPENAI_API_KEY: "test-openai-key",
+    ...extra,
+  });
+  const beforeTrialEnd = () => Date.parse("2026-12-15T12:00:00Z");
+  const afterTrialEnd = () => Date.parse("2027-01-05T12:00:00Z");
+  const usageAnswer = (usage: unknown, p: unknown = plan) => Response.json({
+    choices: [{ message: { content: JSON.stringify(p) } }], usage,
+  });
+
+  it("skips Regolo after the trial end date and names the trial end in the diagnostics", async () => {
+    const { d, seen } = mk(() => new Response("unavailable", { status: 503 }), {
+      env: (n) => allKeys()[n],
+      now: afterTrialEnd,
+    });
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(503);
+    // Regolo is never called; the chain starts at OpenRouter.
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL, OPENAI_URL]);
+    expect(body.diagnostics).toContain("regolo: trial ended 2026-12-31");
+  });
+
+  it("tries Regolo again after the trial end when REGOLO_TRIAL_EXTENDED=1", async () => {
+    const { d, seen } = mk(undefined, {
+      env: (n) => allKeys({ REGOLO_TRIAL_EXTENDED: "1" })[n],
+      now: afterTrialEnd,
+    });
+    const body = await (await handleGenerate(req(), d)).json();
+    expect(body.provider).toBe("regolo");
+    expect(seen.map((s) => s.u)).toEqual([REGOLO_URL]);
+  });
+
+  it("costs a re-enabled Regolo at the highest rate after the trial end, so the ceiling still binds", async () => {
+    // Re-enabled Regolo projects $0.01075 (highest-rate costing for an
+    // unknown pay-as-you-go price); the $0.008 cap blocks it, while
+    // OpenRouter projects $0.0069 and runs.
+    const { d, seen } = mk(undefined, {
+      env: (n) => allKeys({ REGOLO_TRIAL_EXTENDED: "1", FORGE_GENERATION_COST_CAP_USD: "0.008" })[n],
+      now: afterTrialEnd,
+    });
+    const body = await (await handleGenerate(req(), d)).json();
+    expect(body.provider).toBe("openrouter");
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL]);
+  });
+
+  it("skips a provider that 403s, then skips it again on the next generation without calling it", async () => {
+    const { d, seen } = mk((u) => u === REGOLO_URL ? new Response("forbidden", { status: 403 }) : answer(), {
+      env: (n) => allKeys()[n],
+      now: beforeTrialEnd,
+    });
+    const body = await (await handleGenerate(req(), d)).json();
+    expect(body.provider).toBe("openrouter");
+    expect(seen.map((s) => s.u)).toEqual([REGOLO_URL, OPENROUTER_URL]);
+    // The 403 was observed in this environment, so the next generation
+    // skips Regolo entirely — no wasted first attempt, no failure step.
+    const body2 = await (await handleGenerate(req(), d)).json();
+    expect(body2.provider).toBe("openrouter");
+    expect(seen.map((s) => s.u)).toEqual([REGOLO_URL, OPENROUTER_URL, OPENROUTER_URL]);
+  });
+
+  it("does not skip a provider after a 503 — only auth failures stick", async () => {
+    const { d, seen } = mk((u) => u === REGOLO_URL ? new Response("unavailable", { status: 503 }) : answer(), {
+      env: (n) => allKeys()[n],
+      now: beforeTrialEnd,
+    });
+    await handleGenerate(req(), d);
+    await handleGenerate(req(), d);
+    expect(seen.map((s) => s.u)).toEqual([REGOLO_URL, OPENROUTER_URL, REGOLO_URL, OPENROUTER_URL]);
+  });
+
+  it("stops before the first attempt when the cost ceiling is below one attempt's projected cost", async () => {
+    const { d, seen } = mk(undefined, {
+      env: (n) => ({ OPENROUTER_API_KEY: "test-openrouter-key", FORGE_GENERATION_COST_CAP_USD: "0.001" } as Record<string, string>)[n],
+      now: beforeTrialEnd,
+    });
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(503);
+    expect(body.error).toMatch(/more than the \$0.001 limit for one generation/);
+    expect(body.diagnostics).toContain("cost ceiling $0.001 reached");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("stops a same-provider retry when the spent cost plus the next attempt would exceed the ceiling", async () => {
+    const missing = { ...plan, pages: plan.pages.filter((p) => p.key !== "contact") };
+    const { d, seen } = mk((u) => {
+      if (u === OPENROUTER_URL) return usageAnswer({ prompt_tokens: 3000, completion_tokens: 6000 }, missing);
+      return new Response("unavailable", { status: 503 });
+    }, {
+      env: (n) => ({ OPENROUTER_API_KEY: "test-openrouter-key", GROQ_API_KEY: "test-groq-key", FORGE_GENERATION_COST_CAP_USD: "0.01" } as Record<string, string>)[n],
+      now: beforeTrialEnd,
+    });
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(503);
+    expect(body.error).toMatch(/more than the \$0.01 limit for one generation/);
+    // OpenRouter ran once (3000 prompt + 6000 completion tokens at the
+    // DeepSeek estimate = $0.0069); the retry would cost another $0.0069,
+    // so it never ran. Groq is free, so it was tried and failed on its
+    // own 503.
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL, GROQ_URL]);
+    expect(body.diagnostics).toContain("cost ceiling $0.01 reached");
+    expect(body.cost).toEqual({ estimatedUsd: 0.0069, capUsd: 0.01 });
+  });
+
+  it("logs the estimated cost of each attempt and reports the generation cost on success", async () => {
+    const lines: unknown[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => { lines.push(args[0]); });
+    try {
+      const { d } = mk(() => usageAnswer({ prompt_tokens: 2000, completion_tokens: 2000 }), {
+        now: beforeTrialEnd,
+      });
+      const r = await handleGenerate(req(), d);
+      const body = await r.json();
+      expect(r.status).toBe(200);
+      // 2000 prompt × $0.30 + 2000 completion × $1.00 per 1M tokens.
+      expect(body.cost.capUsd).toBe(0.05);
+      expect(body.cost.estimatedUsd).toBeCloseTo(0.0026, 6);
+      const attempts = lines.map((l) => { try { return JSON.parse(String(l)); } catch { return null; } }).filter((o) => o?.event === "forge-generate-attempt");
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0].estimatedCostUsd).toBeCloseTo(0.0026, 6);
+      expect(JSON.stringify(attempts[0])).not.toContain("test-openrouter-key");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("keeps the normal path unchanged: under the ceiling, before the trial end, a working provider succeeds on the first attempt", async () => {
+    const { d, seen } = mk(undefined, { now: beforeTrialEnd });
+    const r = await handleGenerate(req(), d);
+    const body = await r.json();
+    expect(r.status).toBe(200);
+    expect(body.provider).toBe("openrouter");
+    expect(seen.map((s) => s.u)).toEqual([OPENROUTER_URL]);
+    expect(body.cost.capUsd).toBe(0.05);
+    expect(body.cost.estimatedUsd).toBe(0);
   });
 });

@@ -9,7 +9,9 @@
 // Follows the same shape as src/lib/forge-generate.server.ts.
 import {
   GENERATION_SEED, GENERATION_TEMPERATURE, LIMITS,
-  PROVIDERS, type Provider, type ProviderId,
+  GenerationCostBudget, extractUsage, recordAuthFailure, regoloTrialFree,
+  resolveConfiguredProviders, resolveCostCapUsd, roundCostUsd,
+  type Provider, type ProviderId,
 } from "./forge-generate.server";
 import { cleanPlan, SECTION_TYPES, type SitePlan } from "./site-plan";
 import { SITE_DESIGN_CHOICES, type SiteDesignPlan } from "./site-design";
@@ -20,8 +22,7 @@ import type { WebsiteRequest } from "./website-request";
 import type { SubmissionsDb } from "./site-submissions.server";
 
 /** One patch is a small answer: 1,500 output tokens is plenty for a single
- *  section, and keeps an edit near $0.001 on DeepSeek. */
-export const EDIT_MAX_OUTPUT_TOKENS = 1500;
+ *  section, and keeps an edit near $0.001 on DeepSeek. */export const EDIT_MAX_OUTPUT_TOKENS = 1500;
 export const EDIT_MESSAGE_MAX = 1000;
 export const EDIT_HISTORY_MAX = 6;
 
@@ -35,6 +36,10 @@ export interface EditDeps {
   claim: (userId: string) => Promise<"ok" | "user_limit" | "daily_cap">;
   db: SubmissionsDb;
   now?: () => number;
+  /** Per-edit dollar ceiling override (see resolveCostCapUsd in
+   *  forge-generate.server). Absent: FORGE_GENERATION_COST_CAP_USD,
+   *  then the default. */
+  costCapUsd?: number;
 }
 
 export interface EditHistoryMessage { role: "user" | "assistant"; content: string }
@@ -84,7 +89,7 @@ function buildEditBody(p: Provider, systemPrompt: string, userMessage: string) {
 
 /** One structured log line per edit attempt. Never logs keys, drafts, or
  *  the person's message — only counts and the outcome. */
-function logEditAttempt(log: { provider: ProviderId; httpStatus: number | null; outcome: string; detail?: string }) {
+function logEditAttempt(log: { provider: ProviderId; httpStatus: number | null; outcome: string; detail?: string; estimatedCostUsd?: number }) {
   console.log(JSON.stringify({ event: "forge-edit-attempt", ...log }));
 }
 
@@ -195,12 +200,12 @@ export function createEditHandler(deps: EditDeps) {
     const req = plan.request;
     if (!req) return json(400, { error: "That draft has no saved requirements, so an edit cannot be checked against them. Generate a fresh draft and try again." });
 
-    const configured = PROVIDERS.flatMap((provider) => {
-      const key = deps.env(provider.env)?.trim();
-      return provider.model && key ? [{ provider, key }] : [];
-    });
+    // Same chain guards as generation (R6): trial end, auth-failure skip,
+    // and a plain-language reason for every provider left out.
+    const nowMs = (deps.now ?? Date.now)();
+    const { configured, skipped } = resolveConfiguredProviders(deps.env, nowMs);
     if (!configured.length) {
-      return json(503, { error: "No edit provider is configured.", diagnostics: PROVIDERS.map((p) => `${p.id}: ${deps.env(p.env)?.trim() ? "key configured" : "no key configured"}`).join("; ") });
+      return json(503, { error: "No edit provider is configured.", diagnostics: skipped.join("; ") });
     }
 
     const claim = await deps.claim(userId).catch(() => null);
@@ -209,8 +214,15 @@ export function createEditHandler(deps: EditDeps) {
     if (claim === "daily_cap") return json(429, { error: "The studio has reached today's generation limit. Please try again tomorrow." }, { "Retry-After": "3600" });
 
     const baseMessage = buildUserMessage(req, plan, message, history);
-    const diagnostics: string[] = [];
+    // Seeded with the providers that could not even be tried, so a failed
+    // edit names them too — a skipped Regolo (trial ended, auth failed)
+    // must not vanish from the diagnostics.
+    const diagnostics: string[] = [...skipped];
     let lastCheckIssues: string[] | null = null;
+    // The per-edit spend budget (R6): same ceiling as generation, fresh
+    // for this edit, binding before every attempt.
+    const budget = new GenerationCostBudget(resolveCostCapUsd(deps.env, deps.costCapUsd), regoloTrialFree(nowMs));
+    let costCapHit = false;
 
     for (const { provider, key } of configured) {
       if (request.signal.aborted) return json(499, { error: "Edit cancelled." });
@@ -220,6 +232,15 @@ export function createEditHandler(deps: EditDeps) {
       let userMessage = baseMessage;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         if (request.signal.aborted) return json(499, { error: "Edit cancelled." });
+        // The cost ceiling binds before the attempt is made (R6). The
+        // projection uses the edit's own 1,500-token cap, not the
+        // provider's generation cap.
+        if (budget.wouldExceed(provider, EDIT_MAX_OUTPUT_TOKENS)) {
+          costCapHit = true;
+          logEditAttempt({ provider: provider.id, httpStatus: null, outcome: "cost_cap" });
+          diagnostics.push(`${provider.id}: skipped — edit cost $${budget.spentUsd.toFixed(4)} + projected $${budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS).toFixed(4)} would exceed the $${budget.capUsd} per-generation limit`);
+          break;
+        }
         try {
           const res = await deps.fetch(provider.url, {
             method: "POST",
@@ -234,18 +255,32 @@ export function createEditHandler(deps: EditDeps) {
             break;
           }
           if (!res.ok) {
-            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "http_error" });
-            diagnostics.push(`${provider.id}: http ${res.status}`);
+            // 401/402/403 means this account cannot use this provider
+            // until its key is fixed — record it so the next edit skips
+            // the provider instead of paying a wasted attempt (R6).
+            if (res.status === 401 || res.status === 402 || res.status === 403) {
+              recordAuthFailure(provider.id, nowMs);
+              logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "http_error" });
+              diagnostics.push(`${provider.id}: http ${res.status} (auth failed — skipped for the next hour)`);
+            } else {
+              logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "http_error" });
+              diagnostics.push(`${provider.id}: http ${res.status}`);
+            }
             lastCheckIssues = null;
             break;
           }
           const data = (await res.json()) as {
             choices?: Array<{ finish_reason?: string | null; message?: { content?: unknown } }>;
+            usage?: unknown;
           };
           const choice = data.choices?.[0];
           const finishReason = choice?.finish_reason ?? null;
+          // The attempt ran, so its reported usage counts against the
+          // edit's spend budget — including truncated and unparsable
+          // answers, which still consumed tokens.
+          const editCost = budget.addActual(provider, extractUsage(data.usage));
           if (finishReason === "length") {
-            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "truncated" });
+            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "truncated", estimatedCostUsd: editCost });
             diagnostics.push(`${provider.id}: truncated (finish_reason=length, cap ${EDIT_MAX_OUTPUT_TOKENS} tokens)`);
             lastCheckIssues = null;
             break;
@@ -254,7 +289,7 @@ export function createEditHandler(deps: EditDeps) {
           const text = typeof content === "string" ? content : "";
           const extracted = extractPatch(text);
           if ("failure" in extracted) {
-            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "parse_failed" });
+            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "parse_failed", estimatedCostUsd: editCost });
             if (attempt === 0) {
               userMessage = `${baseMessage}\n\n${feedbackFor(extracted.failure)}`;
               continue;
@@ -265,7 +300,7 @@ export function createEditHandler(deps: EditDeps) {
           }
           const merged = applyPlanEdit(plan, extracted.op);
           if (!merged || !isEditInScope(extracted.op, plan, merged)) {
-            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "guard_failed" });
+            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "guard_failed", estimatedCostUsd: editCost });
             if (attempt === 0) {
               userMessage = `${baseMessage}\n\n${feedbackFor({ kind: "guard" })}`;
               continue;
@@ -277,7 +312,7 @@ export function createEditHandler(deps: EditDeps) {
           const checked = checkPlan(merged, req);
           if (checked.issues.length) {
             lastCheckIssues = checked.issues;
-            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "check_failed", detail: checked.issues.join("; ") });
+            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "check_failed", detail: checked.issues.join("; "), estimatedCostUsd: editCost });
             if (attempt === 0) {
               userMessage = `${baseMessage}\n\n${feedbackFor({ kind: "checks", issues: checked.issues })}`;
               continue;
@@ -295,12 +330,12 @@ export function createEditHandler(deps: EditDeps) {
           // and saving clears the approval, so it never deploys unseen.
           if (quality.score < BEST_OF_N_ACCEPT_SCORE && attempt === 0) {
             const failed = failedCheckLabels(quality);
-            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "score_low", detail: failed.join("; ") });
+            logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "score_low", detail: failed.join("; "), estimatedCostUsd: editCost });
             userMessage = `${baseMessage}\n\n${feedbackFor({ kind: "score", score: quality.score, failed })}`;
             continue;
           }
           const changed = summarizeChanges(plan, checked.plan);
-          logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "ok" });
+          logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "ok", estimatedCostUsd: editCost });
           return json(200, {
             plan: checked.plan,
             changed: changed.length ? changed : ["No change — the draft already matches that request."],
@@ -308,6 +343,7 @@ export function createEditHandler(deps: EditDeps) {
             score: { score: quality.score, checks: quality.checks },
             provider: provider.id,
             model: provider.model,
+            cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
             ...(quality.score < BEST_OF_N_ACCEPT_SCORE
               ? { scoreWarning: `The changed draft scores ${quality.score} out of 100 — below the usual ${BEST_OF_N_ACCEPT_SCORE}. Failed checks: ${failedCheckLabels(quality).join("; ")}. Save it only if the change looks right in the preview.` }
               : {}),
@@ -330,6 +366,15 @@ export function createEditHandler(deps: EditDeps) {
         error: `That edit could not be applied: ${lastCheckIssues.join(" ")}`,
         diagnostics: diagnostics.join("; "),
         issues: lastCheckIssues,
+      });
+    }
+    // The ceiling stopped the run before it could spend more (R6): say so
+    // plainly, with the spend so far. A fresh edit gets a fresh budget.
+    if (costCapHit) {
+      return json(503, {
+        error: `That edit stopped: it would cost more than the $${budget.capUsd} limit for one edit ($${budget.spentUsd.toFixed(4)} spent so far). Try again — a fresh edit gets a fresh budget.`,
+        diagnostics: [...diagnostics, `cost ceiling $${budget.capUsd} reached ($${budget.spentUsd.toFixed(4)} spent)`].filter(Boolean).join("; "),
+        cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
       });
     }
     return json(503, {

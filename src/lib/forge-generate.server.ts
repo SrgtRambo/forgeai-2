@@ -4,6 +4,13 @@
 // which wrote the good Nov 29 Northside draft — then DeepSeek v3.2 on
 // OpenRouter (~$0.005/generation at the 6,000-token cap), then Groq's free
 // 120B model, and the owner's OpenAI key (gpt-5-mini) is the last resort.
+// Two guards keep the chain honest (2026-12-04, R6): the trial end is
+// enforced in code (REGOLO_TRIAL_END below — Regolo is skipped after it
+// unless REGOLO_TRIAL_EXTENDED=1), and every generation runs under a
+// per-generation dollar ceiling (GENERATION_COST_CAP_USD) that actually
+// stops the run instead of just logging. A provider that answers
+// 401/402/403 is skipped for an hour after the failure is observed in
+// this environment, instead of being retried on every generation.
 import { parsePlan, SECTION_TYPES, ACCENTS, type PlanSection, type SitePlan } from "./site-plan";
 import { checkPlan, photoRequirementIssue } from "./site-validate";
 import {
@@ -47,12 +54,15 @@ export const OPENAI_MODEL = "gpt-5-mini";
 // provider, which is safe (it is last in order) but means OpenAI never runs.
 export const PROVIDERS: Provider[] = [
   // Trial provider, FIRST while it lasts: free 30 days from 2026-12-01
-  // (ends ~2026-12-31), 1M tokens/day, no card. Same gpt-oss-120b model
+  // (ends 2026-12-31), 1M tokens/day, no card. Same gpt-oss-120b model
   // Groq runs, so its output shape for this prompt is already proven.
-  // After the trial it moves to pay-as-you-go with no auto-charge:
-  // demote or remove this entry when the trial ends. Until the owner
-  // adds REGOLO_API_KEY to Foundable Secrets this entry is skipped like
-  // any unconfigured provider and the chain behaves exactly as before.
+  // After the trial it moves to pay-as-you-go with no auto-charge: the
+  // trial-end guard below (REGOLO_TRIAL_END) skips this entry once the
+  // date passes, unless the owner re-enables it with
+  // REGOLO_TRIAL_EXTENDED=1 in Foundable Secrets — never by pasting a
+  // key, and never automatically. Until the owner adds REGOLO_API_KEY
+  // to Foundable Secrets this entry is skipped like any unconfigured
+  // provider and the chain behaves exactly as before.
   // 5000-token cap (was 4000): a store draft carries 4-8 products with
   // prices and variants on top of the site plan, and 4000 truncated it.
   { id: "regolo", env: "REGOLO_API_KEY", url: REGOLO_URL, model: REGOLO_MODEL, maxOutputTokens: 5000 },
@@ -60,6 +70,188 @@ export const PROVIDERS: Provider[] = [
   { id: "groq", env: "GROQ_API_KEY", url: GROQ_URL, model: GROQ_MODEL, maxOutputTokens: 5000 },
   { id: "openai", env: "OPENAI_API_KEY", url: OPENAI_URL, model: OPENAI_MODEL, maxOutputTokens: 6000 },
 ];
+
+// ── R6: trial-end guard, per-generation cost ceiling, auth-failure skip ──
+
+/** Last day of the Regolo free trial (30 days from 2026-12-01). Change
+ *  this date — not the provider list — if the trial is extended by
+ *  Regolo. The guard reads it through regoloTrialActive, so tests pin
+ *  the clock instead of the calendar. */
+export const REGOLO_TRIAL_END = "2026-12-31";
+const REGOLO_TRIAL_END_MS = Date.parse(`${REGOLO_TRIAL_END}T23:59:59.999Z`);
+/** Env flag that re-enables Regolo after the trial end. Set to exactly
+ *  "1" in Foundable Secrets by the owner, who thereby accepts Regolo's
+ *  pay-as-you-go billing. It is a config flag, not a key — nothing here
+ *  ever reads, logs, or stores a key value. */
+export const REGOLO_TRIAL_EXTENDED_ENV = "REGOLO_TRIAL_EXTENDED";
+
+/** True while Regolo may still serve: during the trial, or any time the
+ *  owner has explicitly re-enabled it after the trial end. */
+export function regoloTrialActive(nowMs: number, env: (name: string) => string | undefined): boolean {
+  if (env(REGOLO_TRIAL_EXTENDED_ENV)?.trim() === "1") return true;
+  return regoloTrialFree(nowMs);
+}
+
+/** True only while the trial itself is still running — the date, not the
+ *  re-enable flag. The cost ceiling uses this, not regoloTrialActive: a
+ *  re-enabled Regolo is pay-as-you-go, so it must not be costed as free. */
+export function regoloTrialFree(nowMs: number): boolean {
+  return nowMs <= REGOLO_TRIAL_END_MS;
+}
+
+/** Default maximum spend for one generation (or one edit) in USD.
+ *  A normal generation costs ~$0.002–0.006 on DeepSeek or $0 on the
+ *  free providers; $0.05 is ~10x a typical paid generation, so it never
+ *  bites a healthy run but stops a runaway one. The owner's $5 OpenRouter
+ *  credit buys at least 100 generations at this ceiling. Configurable
+ *  per deployment with FORGE_GENERATION_COST_CAP_USD (see
+ *  resolveCostCapUsd), or per call through Deps.costCapUsd. */
+export const GENERATION_COST_CAP_USD = 0.05;
+export const COST_CAP_ENV = "FORGE_GENERATION_COST_CAP_USD";
+
+/** The cap in force: an explicit per-call override wins, then the env
+ *  var, then the default. A missing, unparseable, or negative value falls
+ *  back to the default; 0 is a real value (free providers only). */
+export function resolveCostCapUsd(
+  env: (name: string) => string | undefined,
+  override?: number,
+): number {
+  if (typeof override === "number" && Number.isFinite(override) && override >= 0) return override;
+  const raw = env(COST_CAP_ENV)?.trim();
+  const parsed = raw ? Number(raw) : NaN;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : GENERATION_COST_CAP_USD;
+}
+
+/** Conservative USD per 1M tokens (input / output) per provider. These
+ *  are estimates from public pricing, not live quotes — the ceiling is a
+ *  guardrail, not a bill — so update them if a provider reprices.
+ *  Regolo and Groq are $0 on their free tiers; OpenRouter's DeepSeek
+ *  v3.2 estimate matches the "~$0.005/generation" the chain was built
+ *  around; OpenAI's gpt-5-mini is its public $0.25 in / $2.00 out. */
+export const PROVIDER_PRICING: Record<ProviderId, { input: number; output: number }> = {
+  regolo: { input: 0, output: 0 },
+  openrouter: { input: 0.3, output: 1.0 },
+  groq: { input: 0, output: 0 },
+  openai: { input: 0.25, output: 2.0 },
+};
+
+/** Rates for one attempt. Regolo after the trial end (re-enabled by the
+ *  owner) has no known pay-as-you-go price, so it is costed at the
+ *  highest rate in the chain — the ceiling stays conservative instead of
+ *  pretending an unknown price is free. */
+export function pricingFor(id: ProviderId, regoloFree: boolean): { input: number; output: number } {
+  if (id === "regolo" && !regoloFree) return PROVIDER_PRICING.openai;
+  return PROVIDER_PRICING[id];
+}
+
+/** Prompt tokens for one attempt, for the worst-case projection. The
+ *  system prompt + schema + brief run ~2,500 tokens; 3,000 is the
+ *  conservative round number, so the projection overestimates slightly
+ *  rather than underestimating. */
+export const ESTIMATED_PROMPT_TOKENS = 3000;
+
+/** Estimated USD for one completed attempt from the provider's reported
+ *  usage, or null when the provider reported no usable usage. Completion
+ *  tokens already include reasoning tokens on every provider in the
+ *  chain, so reasoning is not added twice. */
+export function estimateAttemptCost(
+  id: ProviderId,
+  usage: { prompt: number | null; completion: number | null; reasoning: number | null },
+  regoloFree: boolean,
+): number | null {
+  if (usage.prompt == null && usage.completion == null) return null;
+  const p = pricingFor(id, regoloFree);
+  return ((usage.prompt ?? 0) * p.input + (usage.completion ?? 0) * p.output) / 1_000_000;
+}
+
+/** Worst-case USD for one more attempt on this provider: the full output
+ *  cap plus the prompt estimate. Free providers project $0. The edit
+ *  chat passes its own 1,500-token cap instead of the provider's
+ *  generation cap. */
+export function projectedAttemptCost(provider: Provider, regoloFree: boolean, maxOutputTokens: number = provider.maxOutputTokens): number {
+  const p = pricingFor(provider.id, regoloFree);
+  return (ESTIMATED_PROMPT_TOKENS * p.input + maxOutputTokens * p.output) / 1_000_000;
+}
+
+/** Money to four decimals for logs and API bodies. */
+export function roundCostUsd(usd: number): number {
+  return Math.round(usd * 10000) / 10000;
+}
+
+/** The per-generation spend budget. One instance per generation (or per
+ *  edit): created fresh at the start of the run, spent as attempts
+ *  complete, and consulted before every further attempt. The ceiling
+ *  binds — wouldExceed stops the run — it never just logs. */
+export class GenerationCostBudget {
+  readonly capUsd: number;
+  readonly regoloFree: boolean;
+  spentUsd = 0;
+  constructor(capUsd: number, regoloFree: boolean) {
+    this.capUsd = capUsd;
+    this.regoloFree = regoloFree;
+  }
+  projectedCostUsd(provider: Provider, maxOutputTokens: number = provider.maxOutputTokens): number {
+    return projectedAttemptCost(provider, this.regoloFree, maxOutputTokens);
+  }
+  /** True only when this attempt would ADD cost past the cap. A free
+   *  provider never trips it, even when the spent total is already at
+   *  the cap — a $0 attempt cannot make the spend worse. */
+  wouldExceed(provider: Provider, maxOutputTokens: number = provider.maxOutputTokens): boolean {
+    const projected = this.projectedCostUsd(provider, maxOutputTokens);
+    return projected > 0 && this.spentUsd + projected > this.capUsd;
+  }
+  /** Record a completed attempt's cost from the provider's reported
+   *  usage. Returns the cost added (0 when the provider reported no
+   *  usage). Failed HTTP calls report no usage and cost nothing. */
+  addActual(provider: Provider, usage: { prompt: number | null; completion: number | null; reasoning: number | null }): number {
+    const cost = estimateAttemptCost(provider.id, usage, this.regoloFree) ?? 0;
+    this.spentUsd += cost;
+    return cost;
+  }
+}
+
+// A provider that answers 401/402/403 cannot serve this account until
+// someone fixes its key — retrying it on every generation wastes an
+// attempt and shows a failure step in the Studio. Skip it for an hour
+// after the failure is observed in this environment (per-isolate, like
+// the 429 cooldowns; a fresh isolate starts clean). A 5xx is NOT sticky:
+// a provider that is merely down is tried again next time.
+const authFailedUntil = new Map<string, number>();
+export const AUTH_FAILURE_SKIP_MS = 60 * 60 * 1000;
+export function recordAuthFailure(providerId: ProviderId, nowMs: number): void {
+  authFailedUntil.set(providerId, nowMs + AUTH_FAILURE_SKIP_MS);
+}
+export function authFailureSkipped(providerId: ProviderId, nowMs: number): boolean {
+  return (authFailedUntil.get(providerId) ?? 0) > nowMs;
+}
+
+/** The providers this run may try, in chain order, plus a plain-language
+ *  reason for every provider left out — the Studio shows these reasons
+ *  under a failed generation instead of a bare "unavailable". A provider
+ *  is left out when its key is missing, when the Regolo trial has ended
+ *  without re-enablement, or when it 401/402/403'd recently in this
+ *  environment. */
+export function resolveConfiguredProviders(
+  env: (name: string) => string | undefined,
+  nowMs: number,
+): { configured: Array<{ provider: Provider; key: string }>; skipped: string[] } {
+  const configured: Array<{ provider: Provider; key: string }> = [];
+  const skipped: string[] = [];
+  for (const provider of PROVIDERS) {
+    const key = env(provider.env)?.trim();
+    if (!provider.model || !key) { skipped.push(`${provider.id}: no key configured`); continue; }
+    if (provider.id === "regolo" && !regoloTrialActive(nowMs, env)) {
+      skipped.push(`${provider.id}: trial ended ${REGOLO_TRIAL_END} — set ${REGOLO_TRIAL_EXTENDED_ENV}=1 to re-enable`);
+      continue;
+    }
+    if (authFailureSkipped(provider.id, nowMs)) {
+      skipped.push(`${provider.id}: skipped (auth failed recently — not retried until its key is fixed)`);
+      continue;
+    }
+    configured.push({ provider, key });
+  }
+  return { configured, skipped };
+}
 // Retained for existing tests and callers; Kilo is no longer part of Studio generation.
 export const KILO_URL = "https://ai-gateway.kilo.ai/api/v1/chat/completions";
 export const KILO_MODELS_URL = "https://ai-gateway.kilo.ai/api/v1/models";
@@ -189,6 +381,9 @@ export interface Deps {
   /** Atomic claim before billable attempts. */
   claim: (userId: string) => Promise<"ok" | "user_limit" | "daily_cap">;
   now?: () => number;
+  /** Per-generation dollar ceiling override (see resolveCostCapUsd).
+   *  Absent: FORGE_GENERATION_COST_CAP_USD, then the default. */
+  costCapUsd?: number;
   /** Photo lookup for gallery items (Openverse). Absent: every gallery item gets site-specific art. */
   photos?: () => PhotoFinder;
 }
@@ -371,7 +566,7 @@ export async function attachImages(
 
 // Per-isolate 429 cooldowns prevent repeat requests to a provider before its wait expires.
 const coolUntil = new Map<string, number>();
-export const resetCooldowns = () => { coolUntil.clear(); };
+export const resetCooldowns = () => { coolUntil.clear(); authFailedUntil.clear(); };
 
 export function retryAfterSeconds(header: string | null, now: number): number {
   if (!header) return 60;
@@ -434,18 +629,21 @@ export interface AttemptLog {
   httpStatus: number | null;
   finishReason: string | null;
   usage: { prompt: number | null; completion: number | null; reasoning: number | null };
+  /** Estimated USD for this attempt from the provider's reported usage, or
+   *  null when the provider reported no usage (or the attempt never ran). */
+  estimatedCostUsd: number | null;
   parseOk: boolean | null;
   checkIssues: string[] | null;
   /** Rubric score (0–100) of the draft this attempt produced, or null when no draft was scored. */
   qualityScore: number | null;
-  outcome: "ok" | "http_error" | "rate_limited" | "truncated" | "parse_failed" | "check_failed" | "exception" | "timeout";
+  outcome: "ok" | "http_error" | "rate_limited" | "truncated" | "parse_failed" | "check_failed" | "exception" | "timeout" | "cost_cap";
 }
 
 function logAttempt(log: AttemptLog) {
   console.log(JSON.stringify({ event: "forge-generate-attempt", ...log }));
 }
 
-function extractUsage(usage: unknown): AttemptLog["usage"] {
+export function extractUsage(usage: unknown): AttemptLog["usage"] {
   const u = (usage ?? {}) as {
     prompt_tokens?: unknown; completion_tokens?: unknown; reasoning_tokens?: unknown;
     completion_tokens_details?: { reasoning_tokens?: unknown };
@@ -482,14 +680,16 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   const clash = findContradictions(req);
   if (clash.length) return json(400, { error: `The request both includes and avoids: ${clash.join(", ")}. Remove it from one side and try again.`, diagnostics: `contradictory request: ${clash.join(", ")}` });
 
-  const configured = PROVIDERS.flatMap((provider) => {
-    const key = deps.env(provider.env)?.trim();
-    return provider.model && key ? [{ provider, key }] : [];
-  });
+  // The trial guard, the auth-failure skip, and the missing-key reasons
+  // all live in resolveConfiguredProviders (R6) — the chain order is
+  // unchanged, but a provider that cannot serve is left out with a
+  // reason instead of being retried on every generation.
+  const nowMs = now();
+  const { configured, skipped } = resolveConfiguredProviders(deps.env, nowMs);
   // The Studio shows this body's diagnostics under the error sentence, so a
   // failure before any provider runs still says which keys are missing
   // instead of failing silently with a bare sentence.
-  if (!configured.length) return json(503, { error: "No generation provider is configured.", diagnostics: PROVIDERS.map((p) => `${p.id}: ${deps.env(p.env)?.trim() ? "key configured" : "no key configured"}`).join("; ") });
+  if (!configured.length) return json(503, { error: "No generation provider is configured.", diagnostics: skipped.join("; ") });
 
   const claim = await deps.claim(userId).catch(() => null);
   if (claim === null) return json(503, { error: "Generation is unavailable right now. Try again shortly.", diagnostics: "usage-limit check failed before any provider was tried" });
@@ -512,7 +712,10 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   let attempt = 0;
   // One short line per provider outcome, returned with the 503 so a failed
   // generation says *why* each provider failed instead of "unavailable".
-  const diagnostics: string[] = [];
+  // Seeded with the providers that could not even be tried, so a failed
+  // generation names them too — a skipped Regolo (trial ended, auth
+  // failed) must not vanish from the diagnostics.
+  const diagnostics: string[] = [...skipped];
   // Best-of-N: every draft that passes the checks is scored against the
   // rubric and the best is kept, instead of accepting the first draft
   // that merely passes the negative checks. Bounded: at most
@@ -529,6 +732,11 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   const candidates: Candidate[] = [];
   let candidateCount = 0;
   let best: Candidate | null = null;
+  // The per-generation spend budget (R6): fresh for this run, consulted
+  // before every attempt, and binding — when it says stop, the run
+  // stops. Free providers project $0, so the ceiling never blocks them.
+  const budget = new GenerationCostBudget(resolveCostCapUsd(deps.env, deps.costCapUsd), regoloTrialFree(nowMs));
+  let costCapHit = false;
   const successBody = (winner: Candidate) => ({
     plan: { ...winner.plan, warnings: [] },
     provider: winner.provider,
@@ -538,6 +746,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     warnings: [],
     quality: { score: winner.score.score, checks: winner.score.checks },
     candidates: candidates.map((c) => ({ provider: c.provider, attempt: c.attempt, score: c.score.score })),
+    cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
   });
 
   for (const [index, { provider, key }] of configured.entries()) {
@@ -559,6 +768,15 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
     for (;;) {
       if (request.signal.aborted) return json(499, { error: "Generation cancelled." });
       if (candidateCount >= BEST_OF_N_MAX_CANDIDATES) break;
+      // The cost ceiling binds before the attempt is made: a paid attempt
+      // whose worst-case cost would push the generation over the cap never
+      // runs. A free provider's projection is $0, so it is never blocked.
+      if (budget.wouldExceed(provider)) {
+        costCapHit = true;
+        logAttempt({ provider: provider.id, httpStatus: null, finishReason: null, usage: { prompt: null, completion: null, reasoning: null }, estimatedCostUsd: null, parseOk: null, checkIssues: null, qualityScore: null, outcome: "cost_cap" });
+        diagnostics.push(`${provider.id}: skipped — generation cost $${budget.spentUsd.toFixed(4)} + projected $${budget.projectedCostUsd(provider).toFixed(4)} would exceed the $${budget.capUsd} per-generation limit`);
+        break;
+      }
       attempt += 1;
       emit({ stage: "drafting", attempt, retry: retried });
       try {
@@ -580,13 +798,23 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
             provider.id,
             now() + retryAfterSeconds(res.headers.get("retry-after"), now()) * 1000,
           );
-          logAttempt({ provider: provider.id, httpStatus: 429, finishReason: null, usage, parseOk: null, checkIssues: null, qualityScore: null, outcome: "rate_limited" });
+          logAttempt({ provider: provider.id, httpStatus: 429, finishReason: null, usage, estimatedCostUsd: null, parseOk: null, checkIssues: null, qualityScore: null, outcome: "rate_limited" });
           diagnostics.push(`${provider.id}: http 429 (rate-limited)`);
           break;
         }
         if (!res.ok) {
-          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason: null, usage, parseOk: null, checkIssues: null, qualityScore: null, outcome: "http_error" });
-          diagnostics.push(`${provider.id}: http ${res.status}`);
+          // 401/402/403 means this account cannot use this provider until
+          // its key is fixed — record it so the next generation skips the
+          // provider instead of paying a wasted attempt for it (R6). A
+          // 5xx is transient and is retried next time, not remembered.
+          if (res.status === 401 || res.status === 402 || res.status === 403) {
+            recordAuthFailure(provider.id, now());
+            logAttempt({ provider: provider.id, httpStatus: res.status, finishReason: null, usage, estimatedCostUsd: null, parseOk: null, checkIssues: null, qualityScore: null, outcome: "http_error" });
+            diagnostics.push(`${provider.id}: http ${res.status} (auth failed — skipped for the next hour)`);
+          } else {
+            logAttempt({ provider: provider.id, httpStatus: res.status, finishReason: null, usage, estimatedCostUsd: null, parseOk: null, checkIssues: null, qualityScore: null, outcome: "http_error" });
+            diagnostics.push(`${provider.id}: http ${res.status}`);
+          }
           break;
         }
 
@@ -597,11 +825,15 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
         const choice = data.choices?.[0];
         const finishReason = choice?.finish_reason ?? null;
         const loggedUsage = extractUsage(data.usage);
+        // The attempt ran, so its reported usage counts against the
+        // generation's spend budget — including truncated and unparsable
+        // drafts, which still consumed tokens.
+        const attemptCost = budget.addActual(provider, loggedUsage);
         // finish_reason "length" is its own outcome, not a silent fall-through:
         // the draft was cut off mid-JSON by the output cap, so no retry can
         // save it — the next provider starts fresh.
         if (finishReason === "length") {
-          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: false, checkIssues: null, qualityScore: null, outcome: "truncated" });
+          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, estimatedCostUsd: attemptCost, parseOk: false, checkIssues: null, qualityScore: null, outcome: "truncated" });
           diagnostics.push(`${provider.id}: truncated (finish_reason=length, cap ${provider.maxOutputTokens} tokens)`);
           break;
         }
@@ -609,7 +841,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
         const raw = typeof content === "string" ? parsePlan(content, req) : null;
         emit({ stage: "checking", attempt });
         if (!raw) {
-          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: false, checkIssues: null, qualityScore: null, outcome: "parse_failed" });
+          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, estimatedCostUsd: attemptCost, parseOk: false, checkIssues: null, qualityScore: null, outcome: "parse_failed" });
           diagnostics.push(`${provider.id}: unparsable draft`);
           break;
         }
@@ -640,7 +872,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
           if (photoIssue) return json(422, { error: photoIssue, diagnostics: `photo lookup: no usable licensed photo (openverse/commons); ${finder ? finder.lastStatus() : "no finder"}; ${diagnostics.join("; ")}`.trim() });
         }
         if (checked.issues.length) {
-          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: true, checkIssues: checked.issues, qualityScore: quality.score, outcome: "check_failed" });
+          logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, estimatedCostUsd: attemptCost, parseOk: true, checkIssues: checked.issues, qualityScore: quality.score, outcome: "check_failed" });
           if (!retried && candidateCount < BEST_OF_N_MAX_CANDIDATES) {
             retried = true;
             userMessage = `${message}\n\nThe previous draft had these problems. Fix these and return the full draft again, as one JSON object matching the schema exactly:\n${checked.issues.map((i) => `- ${i}`).join("\n")}`;
@@ -650,7 +882,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
           break;
         }
 
-        logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, parseOk: true, checkIssues: [], qualityScore: quality.score, outcome: "ok" });
+        logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, estimatedCostUsd: attemptCost, parseOk: true, checkIssues: [], qualityScore: quality.score, outcome: "ok" });
         const candidate: Candidate = { provider: provider.id, attempt, score: quality, plan: checked.plan, fixes: checked.fixes, passed: checked.passed };
         candidates.push(candidate);
         if (!best || quality.score > best.score.score) best = candidate;
@@ -668,6 +900,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
         logAttempt({
           provider: provider.id, httpStatus: null, finishReason: null,
           usage: { prompt: null, completion: null, reasoning: null },
+          estimatedCostUsd: null,
           parseOk: null, checkIssues: null, qualityScore: null, outcome: timedOut ? "timeout" : "exception",
         });
         diagnostics.push(`${provider.id}: ${timedOut ? "timed out" : "request failed"}`);
@@ -682,19 +915,33 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // the checks it failed, so the owner can see why and retry with a
   // fuller brief — a 62 or 72 must never reach the preview as if it
   // were a good draft.
+  const costNote = costCapHit ? `cost ceiling $${budget.capUsd} reached ($${budget.spentUsd.toFixed(4)} spent)` : "";
   if (best) {
     const failed = failedCheckLabels(best.score);
     return json(503, {
       error: `The best draft scored ${best.score.score} out of 100 — below our usual ${BEST_OF_N_ACCEPT_SCORE}. ${failed.length ? `It failed: ${failed.join("; ")}` : ""} Try again with more detail in the brief.`,
-      diagnostics: [...diagnostics, `best draft ${best.score.score}/100 (provider ${best.provider}, attempt ${best.attempt})`, `failed checks: ${best.score.checks.filter((c) => !c.passed).map((c) => c.id).join(", ")}`, candidateCount >= BEST_OF_N_MAX_CANDIDATES ? `candidate budget (${BEST_OF_N_MAX_CANDIDATES}) reached` : ""].filter(Boolean).join("; "),
+      diagnostics: [...diagnostics, `best draft ${best.score.score}/100 (provider ${best.provider}, attempt ${best.attempt})`, `failed checks: ${best.score.checks.filter((c) => !c.passed).map((c) => c.id).join(", ")}`, candidateCount >= BEST_OF_N_MAX_CANDIDATES ? `candidate budget (${BEST_OF_N_MAX_CANDIDATES}) reached` : "", costNote].filter(Boolean).join("; "),
       quality: { score: best.score.score, checks: best.score.checks },
       candidates: candidates.map((c) => ({ provider: c.provider, attempt: c.attempt, score: c.score.score })),
+      cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
+    });
+  }
+
+  // The ceiling stopped the run before it could spend more (R6): say so
+  // plainly, with the spend so far, instead of the generic "no provider"
+  // sentence. A fresh generation gets a fresh budget.
+  if (costCapHit) {
+    return json(503, {
+      error: `Generation stopped: it would cost more than the $${budget.capUsd} limit for one generation ($${budget.spentUsd.toFixed(4)} spent so far). Try again — a fresh generation gets a fresh budget.`,
+      diagnostics: [...diagnostics, costNote].filter(Boolean).join("; "),
+      cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
     });
   }
 
   return json(503, {
     error: "No provider produced a usable draft. Please try again shortly.",
     diagnostics: [...diagnostics, candidateCount >= BEST_OF_N_MAX_CANDIDATES ? `candidate budget (${BEST_OF_N_MAX_CANDIDATES}) reached` : ""].filter(Boolean).join("; "),
+    cost: { estimatedUsd: roundCostUsd(budget.spentUsd), capUsd: budget.capUsd },
   });
 }
 
