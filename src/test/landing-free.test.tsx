@@ -9,7 +9,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { Faq, FinalCta, FreePlan } from "@/components/landing/landing-bottom";
-import { Features } from "@/components/landing/landing-top";
+import { Examples, Features } from "@/components/landing/landing-top";
 import { LIMITS } from "@/lib/forge-generate.server";
 import { FREE_DRAFTS_PER_HOUR } from "@/lib/landing-facts";
 
@@ -45,6 +45,10 @@ const BANNED = [
   "less than a lunch",
   "Recommended",
   "free tier",
+  // R28: the plumbing mock carried a fake 5-star quote, and the
+  // "View example" buttons led to the Studio, not an example.
+  "Fixed our leak in an hour",
+  "View example",
 ];
 
 describe("Landing honesty (R11/R12)", () => {
@@ -91,5 +95,26 @@ describe("Landing honesty (R11/R12)", () => {
     render(<FinalCta />);
     expect(screen.getByText(/No credit card required/)).toBeInTheDocument();
     expect(screen.getByText(/Free, up to 20 drafts an hour/)).toBeInTheDocument();
+  });
+
+  it("the examples offer to build one like them, not to view a fake example (R28)", () => {
+    render(<Examples />);
+    expect(screen.getAllByText("Build one like this")).toHaveLength(3);
+    expect(screen.queryByText("View example")).toBeNull();
+    expect(document.body.textContent).not.toContain("Fixed our leak in an hour");
+  });
+
+  it("the landing uses the app font, never Inter (R29)", () => {
+    const css = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
+    expect(css).not.toContain("font-inter");
+    expect(css).not.toContain('"Inter"');
+    expect(css).toMatch(/\.landing \{[\s\S]*?font-family: var\(--font-sans\);/);
+    // The font link must not load Inter either: nothing in the app
+    // references it anymore, so loading it was dead weight that kept
+    // the banned default one request away.
+    const root = readFileSync(join(process.cwd(), "src/routes/__root.tsx"), "utf8");
+    expect(root).not.toContain("family=Inter");
+    expect(root).toContain("family=DM+Sans");
+    expect(root).toContain("family=Space+Grotesk");
   });
 });

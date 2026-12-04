@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { cleanPlan } from "../lib/site-plan";
 import { checkPlan } from "../lib/site-validate";
-import { emptyRequest, requestToMessage } from "../lib/website-request";
+import { emptyRequest, requestToMessage, sampleStoreRequest } from "../lib/website-request";
+import { buildStoreGoldenPlan } from "./eval/golden";
+import { northsidePlan, northsideRequest } from "./northside-plan-fixture";
 
 // Offline fixture: a fictional wedding photographer who asked for no testimonials.
 const req = { ...emptyRequest(), name: "Linen & Light", industry: "Wedding photography", description: "Quiet, documentary wedding photography for small ceremonies.",
@@ -96,5 +98,71 @@ describe("deterministic checks on a real draft", () => {
     })!;
     const checked = checkPlan(demoPlan, demoRequest);
     expect(checked.plan.sections.flatMap((section) => section.items).some((item) => item.price)).toBe(false);
+  });
+});
+
+describe("R25/R26 — emptied items and customer quotes", () => {
+  it("drops an item whose text was entirely an invented claim (R25)", () => {
+    // Live case: the Northside "E-bike service" item's whole text is
+    // "checked by a certified mechanic" — a claim nowhere in the facts,
+    // so cleaning empties it and the item used to ship as a title over
+    // an empty paragraph.
+    const out = checkPlan(northsidePlan(), northsideRequest());
+    const titles = out.plan.pages
+      .flatMap((p) => p.sections)
+      .flatMap((s) => s.items.map((i) => i.title));
+    expect(titles).not.toContain("E-bike service");
+    expect(titles).toContain("Standard tune-up");
+    expect(titles).toContain("Puncture repair");
+    expect(out.fixes.join(" ")).toMatch(/Removed 1 item whose text was entirely invented/);
+  });
+
+  it("keeps items carried by an image query even with no text (R25)", () => {
+    // Gallery items carry only an imageQuery: they are photos, not
+    // emptied items, and must survive the drop.
+    const out = checkPlan(northsidePlan(), northsideRequest());
+    const gallery = out.plan.pages
+      .flatMap((p) => p.sections)
+      .filter((s) => s.type === "gallery" || s.type === "portfolio");
+    expect(gallery.flatMap((s) => s.items).length).toBeGreaterThan(0);
+  });
+
+  it("removes customer quotes from product copy and page copy but keeps them in testimonials (R26)", () => {
+    const req = sampleStoreRequest();
+    const plan = buildStoreGoldenPlan(req);
+    // Inject the quote sentences the way a model draft would carry them.
+    plan.store!.products[0]!.description +=
+      " June P. says hers arrived packed like treasure and is thriving.";
+    plan.pages
+      .find((p) => p.key === "about")!
+      .sections.find((s) => s.type === "about")!.body +=
+      " Sam R. says they told him exactly how much light his flat gets before he bought.";
+    const out = checkPlan(plan, req);
+    expect(out.plan.store!.products[0]!.description).toBe("Big split leaves.");
+    const aboutBody = out.plan.pages
+      .find((p) => p.key === "about")!
+      .sections.find((s) => s.type === "about")!.body;
+    expect(aboutBody).not.toContain("Sam R.");
+    expect(aboutBody).toContain("Every plant is checked before it leaves the shop");
+    // The testimonials section is the one legitimate path for quotes.
+    const testi = out.plan.pages
+      .flatMap((p) => p.sections)
+      .find((s) => s.type === "testimonials")!;
+    expect(testi.items.map((i) => i.text).join(" ")).toMatch(/packed like treasure|exactly how much light|survived my holidays/);
+    expect(out.fixes.join(" ")).toMatch(/customer quote/);
+  });
+
+  it("drops a quoted span with a dash attribution outside testimonials (R26)", () => {
+    const req = sampleStoreRequest();
+    const plan = buildStoreGoldenPlan(req);
+    plan.pages
+      .find((p) => p.key === "home")!
+      .sections.find((s) => s.type === "hero")!.body +=
+      ' "Packed like treasure and thriving." — June P.';
+    const out = checkPlan(plan, req);
+    const heroBody = out.plan.pages
+      .find((p) => p.key === "home")!
+      .sections.find((s) => s.type === "hero")!.body;
+    expect(heroBody).not.toContain("June P.");
   });
 });

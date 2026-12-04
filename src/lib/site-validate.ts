@@ -22,6 +22,14 @@ const PHONE = /\+?\d[\d\s().-]{7,}\d/g;
 const URL_RE = /\b(https?:\/\/|www\.)\S+/gi;
 const MONEY = /([$€£¥]\s?\d[\d,.]*|\d[\d,.]*\s?(mxn|usd|eur|gbp|pesos|dollars|euros)\b)/gi;
 
+// A sentence that attributes words to a named customer — "June P. says …",
+// "Sam R. told us …", or a quoted span followed by a dash and a name.
+// Customer quotes belong in the testimonials section only (which is
+// itself gated on the brief supplying real quotes); anywhere else they
+// are invented social proof, even when paraphrased from a real quote
+// (R26). Shared with the gate in quality-score.ts.
+export const QUOTE_ATTRIBUTION = /\b[A-Z][a-z]+ [A-Z]\.\s+(says|said|told|shared|reports?|raved?)\b|["“][^"”]{3,}["”]\s*[—–-]\s*[A-Z][a-z]+/;
+
 const REQUIRES_PHOTOS = /\b(real|actual|genuine) (photos?|photography|photographs)\b|\bphotos? required\b/i;
 const digits = (s: string) => s.replace(/\D/g, "");
 
@@ -108,7 +116,10 @@ export function containsPhrase(haystackLower: string, phraseLower: string): bool
 
 /** Drops each sentence of a text that fails a test; keeps the rest word for word. */
 function dropSentences(text: string, bad: (sentence: string) => boolean): string {
-  const parts = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+  // Only split where a sentence really ends: the period in an initial
+  // ("June P. says …") is not a sentence end, and splitting there hides
+  // the attribution from the per-sentence checks (R26).
+  const parts = text.split(/(?<=[.!?])\s+(?=[A-Z"“])/).filter(Boolean);
   return parts.filter((p) => !bad(p)).join(" ").trim();
 }
 
@@ -168,20 +179,24 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
     MONEY.lastIndex = 0;
     const claim = CLAIMS.exec(s);
     const c = !!claim && !containsPhrase(sourceLower, claim[0].toLowerCase());
-    return { e: !!e, p: !!p, u, money, c, filler: FILLER.test(s) };
+    return { e: !!e, p: !!p, u, money, c, filler: FILLER.test(s), q: QUOTE_ATTRIBUTION.test(s) };
   };
-  const counts = { contact: 0, price: 0, claim: 0, filler: 0, testimonials: 0, hours: 0, avoided: 0 };
+  const counts = { contact: 0, price: 0, claim: 0, filler: 0, testimonials: 0, hours: 0, avoided: 0, quotes: 0, emptied: 0 };
   const avoidPhrases = req.mustAvoid.split(/[,;\n]/).map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 3 && s.split(/\s+/).length <= 4);
 
-  const cleanText = (t: string) => dropSentences(t, (s) => {
+  // Customer quotes are cleaned out of all copy except testimonials
+  // items: the testimonials section is the only place quotes render, and
+  // it is itself gated on the brief supplying real ones (R26).
+  const cleanText = (t: string, allowQuotes = false) => dropSentences(t, (s) => {
     const f = invented(s);
     if (f.e || f.p || f.u) counts.contact++;
     if (f.money) counts.price++;
     if (f.c) counts.claim++;
     if (f.filler) counts.filler++;
+    if (f.q && !allowQuotes) counts.quotes++;
     const avoided = avoidPhrases.some((a) => s.toLowerCase().includes(a));
     if (avoided) counts.avoided++;
-    return f.e || f.p || f.u || f.money || f.c || f.filler || avoided;
+    return f.e || f.p || f.u || f.money || f.c || f.filler || (f.q && !allowQuotes) || avoided;
   });
 
   const pages = input.pages.map((page) => ({
@@ -192,10 +207,19 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
       const items = s.items.map((i) => {
         let price = i.price;
         if (price && (noPrices || (!req.demoMode && (isInventedPrice(price, contacts) || moneyValue(price) === null)))) { price = null; counts.price++; }
-        return { title: cleanText(i.title), text: cleanText(i.text), price, imageQuery: i.imageQuery ?? null, image: i.image ?? null };
+        const hadText = i.text.trim().length > 0;
+        const text = cleanText(i.text, s.type === "testimonials");
+        // Cleaning stripped the item's whole text (it was an invented
+        // claim, filler, or a customer quote): the item has no substance
+        // left. Drop it rather than shipping a title over an empty
+        // paragraph — unless an image, a price, or an image query still
+        // carries it (R25).
+        const emptied = hadText && !text && !i.image && !i.imageQuery && !price;
+        if (emptied) counts.emptied++;
+        return { title: cleanText(i.title, s.type === "testimonials"), text, price, imageQuery: i.imageQuery ?? null, image: i.image ?? null, _emptied: emptied };
         // Same rule as cleanSections in site-plan.ts: an item that carries
         // only an imageQuery is a gallery photo, not an empty item.
-      }).filter((i) => i.title || i.text || i.imageQuery);
+      }).filter((i) => (i.title || i.text || i.imageQuery) && !i._emptied).map(({ _emptied, ...i }) => i);
       return [{ ...s, title: cleanText(s.title) || s.title.replace(URL_RE, "").replace(EMAIL, ""), body: cleanText(s.body), items, cta: s.cta && invented(s.cta).e ? null : s.cta }];
     }).filter((s) => s.title || s.body || s.items.length),
   })).filter((p) => p.sections.length > 0);
@@ -222,6 +246,8 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   if (counts.claim) fixes.push(`Removed ${counts.claim} unsupported claim${counts.claim > 1 ? "s" : ""} (awards, guarantees, years)`);
   else passed.push("No invented awards, guarantees or numbers");
   if (counts.filler) fixes.push(`Cut ${counts.filler} generic filler sentence${counts.filler > 1 ? "s" : ""}`);
+  if (counts.quotes) fixes.push(`Removed ${counts.quotes} customer quote${counts.quotes > 1 ? "s" : ""} from page and product copy — customer quotes only appear in testimonials, from the quotes you gave`);
+  if (counts.emptied) fixes.push(`Removed ${counts.emptied} item${counts.emptied > 1 ? "s" : ""} whose text was entirely invented, filler, or a quote`);
   if (counts.avoided) fixes.push(`Removed ${counts.avoided} sentence${counts.avoided > 1 ? "s" : ""} mentioning what you asked to avoid`);
   if (counts.testimonials) fixes.push(quotesGiven ? "Removed testimonials, as you asked" : "Left out testimonials: no real quotes were given");
   if (counts.hours) fixes.push("Removed opening hours: none were given");

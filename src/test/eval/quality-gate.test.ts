@@ -299,6 +299,37 @@ describe("generation quality gate", () => {
     expect(score.checks.find((c) => c.id === "no-invented")!.passed).toBe(true);
   });
 
+  it("northside: a customer quote outside testimonials fails no-invented (R26)", () => {
+    // Quotes only travel via the testimonials section, which is gated
+    // on the brief supplying real ones. A "June P. says …" sentence in
+    // page copy is invented social proof even when the brief's facts
+    // contain a similar quote — paraphrases cannot be reliably matched.
+    const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
+    const plan = cleanPlan({
+      ...northsidePlan(),
+      pages: northsidePlan().pages.map((p) => ({
+        ...p,
+        sections: p.sections.map((s) => (s.type === "about"
+          ? { ...s, body: `${s.body} Priya K. says they fixed her commuter in an afternoon.` }
+          : s)),
+      })),
+    })!;
+    const score = scoreDraft(plan, brief.request);
+    expect(failedIds(score)).toContain("no-invented");
+    expect(score.checks.find((c) => c.id === "no-invented")!.detail).toContain("customer quote");
+    expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("northside: the supplied quotes inside testimonials pass no-invented (R26)", () => {
+    const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
+    // The gate scores the checked plan, as the real pipeline does —
+    // the raw draft also carries an invented "certified" claim, which
+    // checkPlan strips before the gate ever sees it.
+    const checked = checkPlan(northsidePlan(), brief.request);
+    const score = scoreDraft(checked.plan, brief.request);
+    expect(score.checks.find((c) => c.id === "no-invented")!.passed).toBe(true);
+  });
+
   it("northside: marketing-fluff copy fails copy-quality", () => {
     const brief = EVAL_BRIEFS.find((b) => b.id === "northside")!;
     const plan = cleanPlan({
@@ -581,5 +612,25 @@ describe("generation quality gate", () => {
     expect(failedIds(score)).toContain("built-store");
     expect(score.checks.find((c) => c.id === "built-store")!.detail).toMatch(/checkout/i);
     expect(score.score).toBeLessThan(QUALITY_MINIMUM);
+  });
+
+  it("store: checkout needs no marketing CTA band — its action is the order form (R24)", async () => {
+    // Removing the duplicate CTA band from checkout (R24) must not
+    // trip built-pages-complete: the confirmation block's own
+    // "Continue shopping" is the page's way out.
+    const req = sampleStoreRequest();
+    const plan = buildStoreGoldenPlan(req);
+    const checked = checkPlan(plan, req);
+    const { spec, images } = planToSpec(checked.plan, PROJECT_ID);
+    const { files } = await buildSite(
+      spec,
+      images.map((img) => ({ ...img, source: "url", _buffer: FAKE_JPEG })),
+      { siteKey: PROJECT_ID },
+    );
+    expect(String(files["checkout.html"]).match(/Continue shopping/g)?.length).toBe(1);
+    const combined = scoreCandidate(checked.plan, req, files);
+    expect(combined.checks.find((c) => c.id === "built-pages-complete")!.passed).toBe(true);
+    expect(failedIds(combined)).toEqual([]);
+    expect(combined.score).toBeGreaterThanOrEqual(QUALITY_MINIMUM);
   });
 });

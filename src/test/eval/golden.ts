@@ -176,8 +176,8 @@ export function buildStoreGoldenPlan(req: WebsiteRequest): SitePlan {
         { id: "pots-care", label: "Pots & care", description: "Pots, watering cans and plant food." },
       ],
       products: [
-        product("Monstera deliciosa", "$28", "monstera deliciosa plant in pot", "indoor-plants", "Big split leaves. June P. says hers arrived packed like treasure and is thriving.", { badge: "Bestseller", featured: true, variants: [{ name: "Pot", options: ["Ceramic", "Terracotta"] }] }),
-        product("Snake plant", "$22", "snake plant in pot", "indoor-plants", "Nearly unkillable. Ana M. says hers survived her holidays."),
+        product("Monstera deliciosa", "$28", "monstera deliciosa plant in pot", "indoor-plants", "Big split leaves.", { badge: "Bestseller", featured: true, variants: [{ name: "Pot", options: ["Ceramic", "Terracotta"] }] }),
+        product("Snake plant", "$22", "snake plant in pot", "indoor-plants", "Nearly unkillable."),
         product("Pothos", "$16", "pothos trailing plant in pot", "indoor-plants", "Trails nicely from a shelf or a hanging pot."),
         product("Fiddle-leaf fig", "$48", "fiddle leaf fig tree in pot", "indoor-plants", "A tall statement plant for a bright corner."),
         product("Calathea", "$26", "calathea plant with patterned leaves", "indoor-plants", "Patterned leaves, happiest out of direct sun."),
@@ -192,7 +192,7 @@ export function buildStoreGoldenPlan(req: WebsiteRequest): SitePlan {
         key: "home", label: "Home",
         sections: [
           sec("hero", "Plants that survive Lyons windowsills", "Indoor plants, pots and plant care supplies, sold online for local pickup in Lyons.", [], { cta: "Shop plants", imageQuery: "plant shop interior with plants", image: storePhoto("5312345680", "plant shop interior with plants") }),
-          sec("about", "A small plant shop in Lyons", "Fern & Field sells indoor plants, pots and plant care supplies for people in Lyons and Boulder County who want plants that survive. Every plant is checked before it leaves the shop, and the shop tells you exactly how much light your flat gets before you buy — June P. says her monstera arrived packed like treasure and is thriving."),
+          sec("about", "A small plant shop in Lyons", "Fern & Field sells indoor plants, pots and plant care supplies for people in Lyons and Boulder County who want plants that survive. Every plant is checked before it leaves the shop, and the shop tells you exactly how much light your flat gets before you buy."),
           sec("shop", "Shop plants", "Indoor plants, pots and care, ready for pickup in Lyons.", []),
           sec("testimonials", "What plant people say", "", [
             item("June P.", "My monstera arrived packed like treasure and is thriving."),
@@ -209,7 +209,7 @@ export function buildStoreGoldenPlan(req: WebsiteRequest): SitePlan {
       {
         key: "about", label: "About",
         sections: [
-          sec("about", "A small plant shop in Lyons", "Fern & Field sells indoor plants, pots and plant care supplies for people in Lyons and Boulder County who want plants that survive. Every plant is checked before it leaves the shop, and the shop tells you exactly how much light your flat gets before you buy. Sam R. says they told him exactly how much light his flat gets before he bought; Ana M. says her snake plant survived her holidays."),
+          sec("about", "A small plant shop in Lyons", "Fern & Field sells indoor plants, pots and plant care supplies for people in Lyons and Boulder County who want plants that survive. Every plant is checked before it leaves the shop, and the shop tells you exactly how much light your flat gets before you buy."),
           sec("portfolio", "In the shop", "", [{ ...item("Monstera corner", "Monsteras, pothos and calatheas in the shop window."), imageQuery: "plant shop window with monstera", image: storePhoto("5312345685", "plant shop window with monstera") }]),
           sec("gallery", "Around the shop", "Plants in the shop window, ready to go home.", [
             { ...item("Monstera corner", "Monsteras in the shop window.", ), imageQuery: "monstera deliciosa plant in pot", image: storePhoto("5312345686", "monstera deliciosa plant in pot") },

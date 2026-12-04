@@ -114,6 +114,7 @@ const software = {
       field: "Quoted price",
       aggregation: "sum",
       format: "currency",
+      filter: { field: "Status", value: "Quoted" },
     },
   ],
   sampleRecords: {
@@ -339,6 +340,30 @@ const dashboards = {
 describe("validProduct", () => {
   it("accepts a complete software blueprint", () => {
     expect(validProduct("software", software)).toBe(true);
+  });
+
+  it("rejects a metric whose label names a status subset but carries no matching filter (R32)", () => {
+    // "Quoted value" summing every job is a lie by omission: the label
+    // promises the Quoted subset, so the filter must say so too.
+    const thin = structuredClone(software);
+    delete (thin.dashboardMetrics[1] as Record<string, unknown>).filter;
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("rejects a metric whose label names a status subset but filters a different value (R32)", () => {
+    const thin = structuredClone(software);
+    (thin.dashboardMetrics[1] as Record<string, unknown>).filter = {
+      field: "Status",
+      value: "Done",
+    };
+    expect(validProduct("software", thin)).toBe(false);
+  });
+
+  it("accepts a full-scope label that uses no status word, without a filter (R32)", () => {
+    const wide = structuredClone(software);
+    (wide.dashboardMetrics[1] as Record<string, unknown>).label = "Total price across all jobs";
+    delete (wide.dashboardMetrics[1] as Record<string, unknown>).filter;
+    expect(validProduct("software", wide)).toBe(true);
   });
 
   it("rejects software with fewer than two entities", () => {

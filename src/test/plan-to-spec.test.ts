@@ -9,6 +9,8 @@ import { auditBuiltFiles } from "../../backend/src/site/cta-targets.js";
 import { buildSite } from "../../backend/src/site/build.js";
 import { cleanPlan } from "../lib/site-plan";
 import { collectPlanImages, planToSpec } from "../lib/plan-to-spec";
+import { sampleStoreRequest } from "../lib/website-request";
+import { buildStoreGoldenPlan } from "./eval/golden";
 import { northsidePlan } from "./northside-plan-fixture";
 
 const PROJECT_ID = "00000000-0000-4000-8000-000000000001";
@@ -305,6 +307,50 @@ describe("planToSpec — Northside Bike Works plan", () => {
     expect(JSON.stringify(spec)).not.toContain("sk_test_");
     const { spec: off } = planToSpec(plan, PROJECT_ID);
     expect((off.meta as Record<string, unknown>).paymentsConfigured).toBeUndefined();
+  });
+});
+
+describe("planToSpec — store plan (R24/R27)", () => {
+  async function buildStore() {
+    const { spec, images } = planToSpec(buildStoreGoldenPlan(sampleStoreRequest()), PROJECT_ID);
+    const { files } = await buildSite(
+      spec,
+      images.map((img) => ({ ...img, source: "url", _buffer: FAKE_JPEG })),
+      { siteKey: PROJECT_ID },
+    );
+    return { spec, files };
+  }
+
+  it("checkout has exactly one Continue shopping — the confirmation block's own (R24)", async () => {
+    // The checkout page used to synthesize a second identical button in
+    // a CTA band stacked below the confirmation block.
+    const { files } = await buildStore();
+    const checkout = String(files["checkout.html"]);
+    expect(checkout.match(/Continue shopping/g)?.length).toBe(1);
+    expect(checkout).not.toContain("Need something else?");
+    expect(checkout).toContain('href="shop.html">Continue shopping</a>');
+  });
+
+  it("store pages use the compact title hero, not the tall centered hero (R27)", async () => {
+    // Shop, collection, product, and checkout pages have no hero image;
+    // the centered variant left a large empty band above the catalog.
+    const { spec, files } = await buildStore();
+    const pages = spec.pages as Array<{ slug: string; sections: Array<{ type: string; variant?: string }> }>;
+    // The title variant must be a real catalog variant, or production
+    // spec validation rejects every store site.
+    expect(validateSpec(spec).ok).toBe(true);
+    for (const slug of ["shop", "checkout"]) {
+      const page = pages.find((p) => p.slug === slug)!;
+      expect(page.sections.find((s) => s.type === "hero")?.variant).toBe("title");
+      const html = String(files[`${slug}.html`]);
+      // Motion classes prepend the hero classes, so match the variant
+      // token, not the whole class attribute.
+      expect(html).toContain("hero title");
+      expect(html).not.toContain("hero centered");
+    }
+    const productSlug = Object.keys(files).find((k) => k.startsWith("product-"))!;
+    expect(productSlug).toBeTruthy();
+    expect(String(files[productSlug])).toContain("hero title");
   });
 });
 

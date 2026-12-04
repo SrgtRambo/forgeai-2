@@ -265,8 +265,9 @@ function PlumbingMock() {
           <div className="h-3 w-2/3 rounded bg-ex-plumb/70" />
           <div className="mt-1 h-1.5 w-full rounded bg-ex-plumb/20" />
           <div className="h-1.5 w-4/5 rounded bg-ex-plumb/20" />
-          <div className="mt-auto rounded-md border border-ex-plumb/30 p-1.5 text-[8px] italic text-ex-plumb">
-            “Fixed our leak in an hour.” ★★★★★
+          <div className="mt-auto flex flex-col gap-1.5 rounded-md border border-ex-plumb/30 p-1.5">
+            <div className="h-1.5 w-4/5 rounded bg-ex-plumb/20" />
+            <div className="h-1.5 w-3/5 rounded bg-ex-plumb/20" />
           </div>
         </div>
         <div className="flex flex-col gap-1.5 rounded-lg bg-ex-plumb/10 p-2">
@@ -342,7 +343,7 @@ export function Examples() {
                   to="/studio"
                   className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm font-medium text-foreground shadow-sm transition-colors hover:border-primary-glow/60 hover:text-primary-glow active:scale-[0.97]"
                 >
-                  View example <ArrowRight className="h-3.5 w-3.5" />
+                  Build one like this <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
             </article>

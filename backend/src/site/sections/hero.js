@@ -63,6 +63,30 @@ export const variants = {
       .hero.centered .hero-image img { width:100%; height:auto; display:block; border-radius:var(--radius); }
     `,
   },
+  // Compact title hero for catalog pages (shop, collection, product,
+  // checkout): a small centered heading and one line of body, not a
+  // full-height hero. The centered variant left a tall empty band over
+  // the catalog because those pages have no hero image (R27).
+  title: {
+    render(ctx) {
+      const { content, density, radius: rad } = ctx;
+      const heading = esc(content.heading || "Shop");
+      const body = esc(content.body || "");
+      return `
+        <section class="hero title" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="hero-heading">
+          <h1 id="hero-heading">${heading}</h1>
+          ${body ? `<p class="hero-body">${body}</p>` : ""}
+          ${ctaRow(ctx, true)}
+        </section>
+      `;
+    },
+    css: `
+      .hero.title { padding:calc(var(--space-unit) * 2.5) 0 calc(var(--space-unit) * 1.5); text-align:center; color:var(--ink); background:var(--bg); }
+      .hero.title > * { max-width:880px; margin:0 auto; padding:0 var(--space-unit); }
+      .hero.title h1 { font-family:var(--font-display); margin:0 0 calc(var(--space-unit) * 0.75); font-size:clamp(2rem,4vw,3.2rem); line-height:1.08; color:var(--ink); }
+      .hero.title .hero-body { margin:0 auto; max-width:56ch; }
+    `,
+  },
   "split-image": {
     render(ctx) {
       const { content, palette, density, radius: rad, motion } = ctx;

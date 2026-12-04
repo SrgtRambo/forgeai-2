@@ -151,9 +151,14 @@ describe("edit chat handler", () => {
     expect(body.changed).toEqual(["Updated the hero section on Home", "Updated the services section on Home"]);
     // The fixture's e-bike item says "certified mechanic" — a claim the
     // facts do not support, so checkPlan cuts that sentence on every edit.
-    // A real saved draft already passed the checks at generation time, so
-    // this repair only shows up for this hand-written fixture.
-    expect(body.fixes).toEqual(["Removed 1 unsupported claim (awards, guarantees, years)"]);
+    // Cutting it empties the item's whole text, so the item itself is
+    // dropped too (R25). A real saved draft already passed the checks at
+    // generation time, so this repair only shows up for this hand-written
+    // fixture.
+    expect(body.fixes).toEqual([
+      "Removed 1 unsupported claim (awards, guarantees, years)",
+      "Removed 1 item whose text was entirely invented, filler, or a quote",
+    ]);
     expect(typeof body.score.score).toBe("number");
     expect(body.score.score).toBeGreaterThanOrEqual(90);
     expect(body.scoreWarning).toBeUndefined();

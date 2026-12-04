@@ -132,7 +132,7 @@ const bakery: EvalBrief = {
     heroCta: "See today's bake",
     heroQuery: "bakery counter with fresh bread",
     aboutTitle: "A neighbourhood bakery",
-    aboutBody: "Crumb & Craft bakes in small batches, with flour from Colorado mills and a starter kept going for six years. The oven opens at seven, Tuesday to Sunday, and everything is baked that morning — sourdough, pastries and celebration cakes — so when the day's batch is gone it is gone until tomorrow. The sourdough is the real thing, crusty outside and soft inside, as Ruth B. says.",
+    aboutBody: "Crumb & Craft bakes in small batches, with flour from Colorado mills and a starter kept going for six years. The oven opens at seven, Tuesday to Sunday, and everything is baked that morning — sourdough, pastries and celebration cakes — so when the day's batch is gone it is gone until tomorrow. The sourdough is the real thing, crusty outside and soft inside.",
     servicesTitle: "From the oven",
     servicesBody: "Baked each morning, while the day's batch lasts.",
     services: [
@@ -248,7 +248,7 @@ const plumber: EvalBrief = {
     ctaBody: "Call or send a message and we will book a visit.",
     ctaLabel: "Request a visit",
     contactTitle: "Tell us what needs fixing",
-    contactBody: "Email help@clearflow.example or call (303) 555-0163 — or send a message below. Tell us what is wrong and where, and a plumber will visit, explain the fix, and confirm the quote before any work starts. Leaks get a same-day visit, and emergency call-outs run any time — open Monday to Friday, 8:00 to 17:00. Omar F. says his boiler has run fine since the service — polite, tidy, and tested before we leave.",
+    contactBody: "Email help@clearflow.example or call (303) 555-0163 — or send a message below. Tell us what is wrong and where, and a plumber will visit, explain the fix, and confirm the quote before any work starts. Leaks get a same-day visit, and emergency call-outs run any time — open Monday to Friday, 8:00 to 17:00. For an emergency, call (303) 555-0163 any time — call-outs run around the clock, and a plumber will talk through what to do until they arrive.",
   } as GoldenContent),
 };
 
@@ -349,7 +349,7 @@ const restaurant: EvalBrief = {
     heroCta: "Book a table",
     heroQuery: "restaurant table with candles",
     aboutTitle: "A small room, a hot oven",
-    aboutBody: "The Copper Table seats forty, cooks over wood, and changes the menu with the season. A small neighbourhood restaurant in Lyons — roast chicken from the wood oven, mushroom pasta, chocolate tart — in a quiet room with kind staff. Dana R. says the roast chicken alone is worth the drive; Ana and Ben come every Friday, and the tart never misses.",
+    aboutBody: "The Copper Table seats forty, cooks over wood, and changes the menu with the season. A small neighbourhood restaurant in Lyons — roast chicken from the wood oven, mushroom pasta, chocolate tart — in a quiet room with kind staff. Ana and Ben come every Friday, and the tart never misses.",
     servicesTitle: "Beyond dinner",
     servicesBody: "The room and the kitchen, for more than a table for two.",
     services: [
@@ -387,13 +387,13 @@ const restaurant: EvalBrief = {
     faq: [
       { title: "Do I need to book?", text: "Booking holds a table; walk-ins are welcome when there is room, and the room seats forty." },
       { title: "Do you cater for allergies?", text: "Tell us when you book and the kitchen will plan around it." },
-      { title: "What is the house dish?", text: "The roast chicken, from the wood oven — worth the drive, as Dana R. says." },
+      { title: "What is the house dish?", text: "The roast chicken, from the wood oven — worth the drive." },
     ],
     ctaTitle: "Hungry tonight?",
     ctaBody: "Book a table for this evening.",
     ctaLabel: "Book a table",
     contactTitle: "Book a table or ask a question",
-    contactBody: "Email tables@coppertable.example or call (303) 555-0175 — or send a message below. Tell us the day, time and party size, and whether the kitchen should plan around an allergy — the menu changes with the season, so ask what is new. Open Wednesday to Sunday, 17:00 to 22:00.",
+    contactBody: "Email tables@coppertable.example or call (303) 555-0175 — or send a message below. Tell us the day, time and party size, and whether the kitchen should plan around an allergy — the menu changes with the season, so ask what is new. The menu lists roast chicken, mushroom pasta and chocolate tart. Open Wednesday to Sunday, 17:00 to 22:00.",
     menu: {
       title: "Dinner menu",
       body: "Cooked to order, from the wood oven, and changed with the season. Roast chicken $19, mushroom pasta $16, chocolate tart $9 — the house dishes, every evening.",

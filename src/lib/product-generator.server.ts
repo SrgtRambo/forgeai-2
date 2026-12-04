@@ -13,7 +13,7 @@ const RULES: Record<Kind, string> = {
 - relationships: one {from, field, to, kind} entry per relation field, kind "belongsTo".
 - workflows (2-3): each {name, description, entity, statusField, stages, actions?, steps?}. entity is an existing entity; statusField is a select field on that entity; stages is an ordered list of {name, allowedNext: [stage names]} that covers EVERY option of the status field — allowedNext lists only stage names from the same workflow. actions are real buttons in the app: {label, type: "moveAll", entity, statusField, from, to} moves every record from one stage to another, or {label, type: "create", entity, preset: {field: value}} opens the add form for that entity pre-filled. steps (optional) are short guidance text shown on the workflow screen.
 - screens (3-5): each {name, purpose, components: [at least 1]}. The first screen MUST be "Overview" (live counts and totals). Then one screen per entity, named after the entity in plural (e.g. "Jobs" for the Job entity). Then one screen per workflow, named exactly after the workflow. components name the live pieces in that view (e.g. "Search", "Filters", "Sortable table", "Add/edit form", "Pipeline board", "Metric cards").
-- dashboardMetrics (2-4): each {label, entity, aggregation, field?, filter?, format?}. aggregation is count, sum, or average. sum and average need field (a number or currency field on that entity). filter is {field, value} to count only matching records. format is number or currency.
+- dashboardMetrics (2-4): each {label, entity, aggregation, field?, filter?, format?}. aggregation is count, sum, or average. sum and average need field (a number or currency field on that entity). filter is {field, value} to count only matching records. format is number or currency. If the label names a subset — a status value like Quoted or Open, or a kind of record — the metric MUST carry a filter matching that subset (e.g. label "Quoted value" needs filter {field: "Status", value: "Quoted"}); otherwise the label must state the full scope without using a status word (e.g. "Total price across all jobs").
 - sampleRecords: an object keyed by entity name, at least 2 realistic fictional records per entity. Record keys must match the entity's field names exactly. For relation fields, use the label (name/title) of a record from the linked entity.
 - acceptanceCriteria (5-8 testable items, e.g. "Add a job and see it in the list", "Move a job from Quoted to Scheduled").
 Keep scope realistic. Do not claim integrations, authentication, permissions, cloud persistence, or security controls unless explicitly specified as requirements to be built; label them as implementation requirements, not existing features.`,
@@ -150,6 +150,17 @@ function validSoftware(product: Record<string, unknown>): boolean {
       const filter = m.filter;
       if (typeof filter.field !== "string" || !fields.some((f) => f.name === filter.field))
         return false;
+    }
+    // A label that names a subset must carry a filter for that subset —
+    // "Quoted value" summing every job is a lie by omission (R32).
+    const labelWords = String(m.label).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    for (const f of fields) {
+      if (f.type !== "select" || !Array.isArray(f.options)) continue;
+      for (const opt of f.options) {
+        const optWords = String(opt).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+        if (!optWords.length || !optWords.every((w) => labelWords.includes(w))) continue;
+        if (!(m.filter && m.filter.field === f.name && String(m.filter.value) === String(opt))) return false;
+      }
     }
   }
 

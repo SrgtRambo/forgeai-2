@@ -12,7 +12,7 @@ import { auditBuiltFiles } from "../../backend/src/site/cta-targets.js";
 import { pickMotionEffects } from "./motion";
 import { photoTitleMatchesStrict } from "./site-images";
 import {
-  containsPhrase, isInventedEmail, isInventedPhone, isInventedPrice, sourceContacts,
+  containsPhrase, isInventedEmail, isInventedPhone, isInventedPrice, QUOTE_ATTRIBUTION, sourceContacts,
 } from "./site-validate";
 import { countMismatch } from "./site-validate";
 import { COLOR_OPTIONS, PAGE_OPTIONS, personText, refusesPrices, type WebsiteRequest } from "./website-request";
@@ -330,6 +330,24 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest, opts?: { recentF
     if (claim && !containsPhrase(sourceLower, claim[0].toLowerCase())) invented.push(`claim "${claim[0]}"`);
     CLAIMS.lastIndex = 0;
   }
+  // Customer quotes belong in the testimonials section only (R26): a
+  // quote attribution anywhere else in the copy is invented social
+  // proof, even when paraphrased from a supplied quote. Testimonials
+  // items are the one legitimate path, so they are skipped here.
+  const quoteTexts: string[] = [plan.tagline, plan.seo.title, plan.seo.description];
+  for (const s of all) {
+    if (s.type === "testimonials") continue;
+    quoteTexts.push(s.title, s.body, s.cta ?? "");
+    for (const i of s.items) quoteTexts.push(i.title, i.text, i.price ?? "");
+  }
+  if (plan.store) {
+    quoteTexts.push(plan.store.announcement ?? "", plan.store.shippingNote, plan.store.returnsNote);
+    for (const p of plan.store.products) quoteTexts.push(p.name, p.description);
+    for (const c of plan.store.collections) quoteTexts.push(c.label, c.description ?? "");
+  }
+  for (const text of quoteTexts) {
+    if (QUOTE_ATTRIBUTION.test(text)) invented.push("customer quote");
+  }
   checks.push({
     id: "no-invented", label: "No invented contact details, prices or claims", weight: 15,
     passed: invented.length === 0,
@@ -518,14 +536,22 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     const classes = [...html.matchAll(/<section[^>]*class="([^"]*)"/g)].map((m) => m[1]!);
     const contentSections = classes.filter((c) => !c.includes("nav-section") && !c.includes("forge-account"));
     const hasCta = contentSections.some((c) => c.split(/\s+/).includes("cta"));
-    if (contentSections.length < 3 || !hasCta) {
-      thinBuilt.push(`${path}: ${contentSections.length} section(s)${hasCta ? "" : ", no call-to-action"}`);
+    // The checkout page carries no marketing CTA band on purpose: its
+    // own confirmation block ends with "Continue shopping", and a
+    // second identical button stacked below it read as a bug (R24).
+    // Its call to action is the order form itself, and with the band
+    // gone it has two counted sections (hero + form — the footer is a
+    // <footer>, not a <section>), so the floor is 2 there, not 3.
+    const isCheckout = path === "checkout.html";
+    const minSections = isCheckout ? 2 : 3;
+    if (contentSections.length < minSections || (!isCheckout && !hasCta)) {
+      thinBuilt.push(`${path}: ${contentSections.length} section(s)${hasCta || isCheckout ? "" : ", no call-to-action"}`);
     }
   }
   checks.push({
     id: "built-pages-complete", label: "Every built page is full — at least 3 sections and a call-to-action band", weight: 5,
     passed: thinBuilt.length === 0,
-    detail: thinBuilt.length ? thinBuilt.slice(0, 3).join("; ") : "every built page has 3+ sections and a call-to-action band",
+    detail: thinBuilt.length ? thinBuilt.slice(0, 3).join("; ") : "every built page is full (checkout: hero + form, no marketing band)",
   });
 
   // No empty lists (R8): a section whose items were all dropped must

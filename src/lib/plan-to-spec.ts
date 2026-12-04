@@ -415,10 +415,16 @@ function mapSection(section: PlanSection, ctx: MapCtx): Section | null {
       if (section.cta) content.primaryCtaLabel = section.cta;
       // The direction's hero shape wins when there is a photo for it;
       // without a photo every hero is centered (a full-bleed hero
-      // with no photo is an empty dark slab).
+      // with no photo is an empty dark slab) — except on the shop page,
+      // where the hero is just a title over the catalog: the tall
+      // centered hero leaves a large empty band there, so the shop
+      // page gets the compact title hero instead (R27).
       const variant = imageId
         ? direction?.hero ?? (plan.design.layout === "editorial" ? "editorial" : "split-image")
-        : "centered";
+        : ctx.pageKey === "shop"
+          ? "title"
+          : "centered";
+      if (variant === "title") content.hideCtas = true;
       return { type: "hero", variant, content };
     }
     case "about": {
@@ -894,10 +900,13 @@ export function planToSpec(
     if (!hasHero) {
       // A synthetic hero names the page and nothing else: no CTAs
       // (buildPage hides them via hideCtas), so the real content is
-      // not pushed below the fold by two full-width buttons.
+      // not pushed below the fold by two full-width buttons. On the
+      // shop page it is the compact title hero, not the tall centered
+      // one: the centered variant left a large empty band above the
+      // catalog (R27).
       push({
         type: "hero",
-        variant: "centered",
+        variant: page.key === "shop" ? "title" : "centered",
         content: {
           heading: heroHeading(page.label, plan.businessName),
           body: page.key === "home" ? plan.tagline : "",
@@ -1026,7 +1035,10 @@ export function planToSpec(
     const ctaSection = { type: "cta", variant: "band", content: { heading: "Get started", body: plan.tagline, buttonLabel: "Shop now" } };
     const storeHero = (heading: string, body: string): Section => ({
       type: "hero",
-      variant: "centered",
+      // Catalog pages get the compact title hero, not the tall centered
+      // one: they have no hero image, and the centered variant left a
+      // large empty band above the catalog (R27).
+      variant: "title",
       // Product and collection names are the heading; a long one is
       // truncated to 9 words (the validator's hero cap) instead of
       // falling back to the business name, which would be wrong here.
@@ -1126,11 +1138,9 @@ export function planToSpec(
             returnsNote: store.returnsNote,
           },
         },
-        {
-          type: "cta",
-          variant: "band",
-          content: { heading: "Need something else?", body: "Browse the full catalog.", buttonLabel: "Continue shopping" },
-        },
+        // No CTA band here: the checkout's own confirmation block already
+        // ends with "Continue shopping", and the nav links to the shop —
+        // a second identical button stacked below it read as a bug (R24).
         footerSection,
       ],
     });

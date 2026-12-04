@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { JSDOM } from "jsdom";
 import { downloadProduct, productMarkdown, softwareAppHtml } from "../lib/product-artifacts";
 
 // The starter-kit export is the plain-text version of a generated product.
@@ -126,6 +127,7 @@ const crmProduct = {
       field: "Quoted price",
       aggregation: "sum",
       format: "currency",
+      filter: { field: "Status", value: "Quoted" },
     },
   ],
   sampleRecords: {
@@ -162,6 +164,20 @@ function embeddedSpec(html: string): Record<string, unknown> {
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
   return JSON.parse(html.slice(start, end)) as Record<string, unknown>;
+}
+
+// Run the downloaded app for real, the way store-built.test.ts runs the
+// built store: the inline script executes in a jsdom window so search,
+// refresh, and workflow rendering can be exercised, not just asserted
+// as source strings.
+function loadApp(html: string) {
+  const dom = new JSDOM(html, { url: "http://localhost/", runScripts: "outside-only" });
+  const { window } = dom;
+  window.scrollTo = () => {};
+  const script = html.match(/<script>([\s\S]*)<\/script>/)?.[1];
+  expect(script).toBeTruthy();
+  window.eval(script!);
+  return { window, document: window.document };
 }
 
 describe("softwareAppHtml", () => {
@@ -302,5 +318,55 @@ describe("softwareAppHtml", () => {
     // relLabel's fallback is a plain label, never the internal id.
     expect(html).toContain("return 'Deleted record'");
     expect(html).not.toContain("return String(value)");
+  });
+
+  it("loads the same fonts the Studio preview uses (R31)", () => {
+    // The app CSS names DM Sans and Playfair Display but the standalone
+    // file loaded neither, so the download fell back to system fonts
+    // while the preview showed the real ones.
+    const html = softwareAppHtml(crmProduct);
+    expect(html).toContain("fonts.googleapis.com/css2?family=DM+Sans");
+    expect(html).toContain("family=Playfair+Display");
+  });
+
+  it("keeps date and currency cells on one line (R33)", () => {
+    const html = softwareAppHtml(crmProduct);
+    expect(html).toContain("td.nowrap{white-space:nowrap}");
+    const app = loadApp(html);
+    (app.document.querySelector('[data-view="entity:Job"]') as HTMLElement).click();
+    const row = app.document.querySelector("#rows-Job tr")!;
+    const cells = [...row.querySelectorAll("td")];
+    // Field order: Title, Customer, Status, Quoted price, Due date, …
+    expect(cells[3]!.classList.contains("nowrap")).toBe(true);
+    expect(cells[4]!.classList.contains("nowrap")).toBe(true);
+    expect(cells[0]!.classList.contains("nowrap")).toBe(false);
+  });
+
+  it("search with no matches shows the empty message, and clearing it hides it (R30)", () => {
+    // refreshList used to rewrite only the tbody, so a no-match search
+    // left a blank table with no explanation.
+    const app = loadApp(softwareAppHtml(crmProduct));
+    (app.document.querySelector('[data-view="entity:Job"]') as HTMLElement).click();
+    const search = app.document.querySelector('input[data-search="Job"]') as HTMLInputElement;
+    const empty = () => app.document.getElementById("empty-Job") as HTMLElement;
+    expect(empty().hidden).toBe(true);
+    search.value = "zzz-no-such-job";
+    search.dispatchEvent(new app.window.Event("input", { bubbles: true }));
+    expect(app.document.getElementById("count-Job")!.textContent).toBe("0 shown");
+    expect(empty().hidden).toBe(false);
+    expect(empty().textContent).toContain("No records match");
+    search.value = "";
+    search.dispatchEvent(new app.window.Event("input", { bubbles: true }));
+    expect(app.document.getElementById("count-Job")!.textContent).toBe("2 shown");
+    expect(empty().hidden).toBe(true);
+  });
+
+  it("workflow steps are numbered once, by the list (R33)", () => {
+    const app = loadApp(softwareAppHtml(crmProduct));
+    (app.document.querySelector('[data-view="workflow:Job pipeline"]') as HTMLElement).click();
+    const steps = [...app.document.querySelectorAll("ol.steps li")].map((li) =>
+      (li as HTMLElement).textContent!.trim(),
+    );
+    expect(steps).toEqual(["Send the quote", "Book the visit"]);
   });
 });
