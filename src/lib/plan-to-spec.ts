@@ -435,14 +435,27 @@ function mapSection(section: PlanSection, ctx: MapCtx): Section | null {
       };
     }
     case "services": {
+      const textItems = section.items.filter((i) => i.title || i.text);
+      if (textItems.length === 0) {
+        // Same empty-shell rule as portfolio (R8): a services section
+        // with no items renders as a bare heading over an empty list.
+        // Keep the copy as a feature section, or drop it.
+        if (body.trim()) {
+          return {
+            type: "feature",
+            variant: "stacked",
+            content: { heading: title || "Our services", body },
+          };
+        }
+        return null;
+      }
       return {
         type: "services",
         variant: pickVariant("services", pref("services", "numbered-list"), ctx.recent),
         content: {
           heading: title || "Our services",
           body: body + anchorLine(body, section.items),
-          items: section.items
-            .filter((i) => i.title || i.text)
+          items: textItems
             .map((i) => ({
               title: i.title,
               body: i.price ? `${i.text} — ${i.price}` : i.text,
@@ -480,19 +493,33 @@ function mapSection(section: PlanSection, ctx: MapCtx): Section | null {
           },
         };
       }
-      // No photos attached: keep the work as a list rather than an
-      // empty gallery.
-      return {
-        type: "services",
-        variant: pickVariant("services", pref("services", "numbered-list"), ctx.recent),
-        content: {
-          heading: title || "Our work",
-          body,
-          items: section.items
-            .filter((i) => i.title || i.text)
-            .map((i) => ({ title: i.title, body: i.text })),
-        },
-      };
+      // No photos attached (R8): the items were dropped upstream when
+      // their photo lookup failed, so a services list built from the
+      // empty items renders as a bare heading over an empty <ol> — the
+      // "Recent builds" section shipped exactly that and the gate
+      // scored it 100. Keep the copy instead: when items with text
+      // survive, they stay a list; otherwise the body becomes a
+      // feature section, and a section with neither is dropped.
+      const textItems = section.items.filter((i) => i.title || i.text);
+      if (textItems.length > 0) {
+        return {
+          type: "services",
+          variant: pickVariant("services", pref("services", "numbered-list"), ctx.recent),
+          content: {
+            heading: title || "Our work",
+            body,
+            items: textItems.map((i) => ({ title: i.title, body: i.text })),
+          },
+        };
+      }
+      if (body.trim()) {
+        return {
+          type: "feature",
+          variant: "stacked",
+          content: { heading: title || "Our work", body },
+        };
+      }
+      return null;
     }
     case "process": {
       return {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { commonsLicense, commonsQueryVariants, searchCommons } from "../lib/commons.server";
-import { photoFinder, resetOpenverseCache } from "../lib/openverse.server";
+import { photoFinder, resetOpenverseCache, resetRecentPhotos } from "../lib/openverse.server";
 
 describe("commonsQueryVariants", () => {
   it("simplifies a natural-language bakery query to item pair, anchor pair, anchor", () => {
@@ -131,7 +131,7 @@ describe("searchCommons", () => {
 
 describe("commons fallback in the finder", () => {
   it("falls back to Commons when Openverse rate-limits, and credits it", async () => {
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
       if (u.includes("commons.wikimedia.org")) return Response.json(commonsResponse([commonsPage()]));
@@ -149,7 +149,7 @@ describe("commons fallback in the finder", () => {
     // skipped straight to the first word — whose one usable photo the
     // hero had already taken. The middle rung ("Bicycle repair") is
     // where the repair-station photos live.
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
       if (u.includes("commons.wikimedia.org")) {
@@ -166,7 +166,7 @@ describe("commons fallback in the finder", () => {
     expect(photo?.title).toBe("Bicycle repair shop");
   });
   it("reports Commons in lastStatus when both sources fail", async () => {
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
       if (u.includes("commons.wikimedia.org")) return Response.json({ query: { pages: {} } });
@@ -184,7 +184,7 @@ describe("commons fallback in the finder", () => {
     // sourdough loaf on a wooden board"), which matches nothing on
     // Commons. The simplified item pair ("sourdough loaf") is where
     // the photos live.
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const tried: string[] = [];
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
@@ -212,7 +212,7 @@ describe("finder lookup budget", () => {
     // slots on its own, and the gallery still deserves a lookup after
     // them (at 8 the store's portfolio item starved and the section
     // shipped as an empty shell — live 2026-12-03).
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     let n = 0;
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) {
@@ -241,7 +241,7 @@ describe("finder validates against the plan's query, not the search string", () 
     // ("fiddle leaf fig tree in pot") and failed the draft, so the
     // finder and the gate disagreed and the wrong photo shipped on an
     // 89-point draft. The finder must judge by the plan's query.
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) {
         return Response.json({ results: [{ title: "Wildflower, florist and plant shop in Ouseburn", url: "https://x.test/shop.jpg", thumbnail: "https://x.test/shop-t.jpg", creator: "Ann", license: "by", license_version: "2.0", foreign_landing_url: "https://x.test/page" }] });
@@ -252,7 +252,7 @@ describe("finder validates against the plan's query, not the search string", () 
     const finder = photoFinder(f);
     // Without the validation query the qualified search string accepts it.
     expect(await finder.find("Plant shop fiddle leaf fig tree in pot")).not.toBeNull();
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const finder2 = photoFinder(f);
     // Judged by the plan's query, the same photo is off-topic: no photo.
     expect(await finder2.find("Plant shop fiddle leaf fig tree in pot", "fiddle leaf fig tree in pot")).toBeNull();
@@ -268,7 +268,7 @@ describe("finder shortens toward the subject, not the industry", () => {
     // returned null, the product kept its fake fixture photo, and the
     // built site shipped a placeholder file for it. The ladder must
     // try the subject's own prefixes instead.
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) {
         const q = new URL(u).searchParams.get("q") ?? "";

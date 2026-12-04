@@ -18,9 +18,10 @@ import {
 } from "./quality-score";
 import { type PhotoImage, type PlanImage } from "./site-images";
 import type { PhotoFinder } from "./openverse.server";
+import { HERO_MIN_LUMINANCE } from "./openverse.server";
 import { cleanRequest, findContradictions, requestFromBrief, requestToMessage } from "./website-request";
 import { SITE_DESIGN_SCHEMA } from "./site-design";
-import { pickDirection, randomVariationSeed, type VisualDirection } from "./variety";
+import { isDistinctFromRecent, pickDirection, planFingerprint, randomVariationSeed, recentFingerprints, recordRecentFingerprint, type VisualDirection } from "./variety";
 import { inferBusinessType } from "./plan-to-spec";
 
 export const LIMITS = { perUser: 20, perUserWindowMinutes: 60, dailyCap: 500, timeoutMs: 120000, briefMax: 1700, nameMax: 100 };
@@ -431,8 +432,23 @@ export async function attachImages(
   // string as the subject let a flower-shop photo pass as a
   // "fiddle leaf fig" (it names "plant shop", not the plant) — live
   // 2026-12-03.
-  const findPhoto = async (query: string, validateQuery?: string): Promise<PhotoImage | null> =>
-    finder ? await finder.find(query, validateQuery).catch(() => null) : null;
+  const seed = plan.variation?.seed ?? 0;
+  let slot = 0;
+  const findPhoto = async (
+    query: string,
+    validateQuery?: string,
+    opts?: { minLuminance?: number },
+  ): Promise<PhotoImage | null> =>
+    // R9: every slot rotates the candidate pool by the generation seed
+    // plus a per-slot counter — the finder cache is isolate-wide and
+    // always returned the same first photo, so two generations of the
+    // same business type shipped byte-identical images. Rotation costs
+    // no extra API calls: the pool is cached, only the start changes.
+    finder
+      ? await finder
+          .find(query, validateQuery, { rotateBy: seed + slot++, minLuminance: opts?.minLuminance })
+          .catch(() => null)
+      : null;
   const qualifyQuery = (query: string): string => {
     const anchor = req.industry.trim().split(/\s+/)[0] ?? "";
     if (!anchor) return query;
@@ -446,9 +462,8 @@ export async function attachImages(
 
   // 0. Store products first, when the site sells: the shop is the site,
   //    so its photos get the lookup budget before the gallery does. The
-  //    hero then reuses the featured product's photo instead of spending
-  //    a lookup of its own — one business, one hero photo, and the shop
-  //    photo is the hero photo.
+  //    hero gets its own in-context lookup below (R10) and falls back
+  //    to the featured product's photo when that finds nothing bright.
   let featuredPhoto: PhotoImage | null = null;
   if (plan.store) {
     for (const product of plan.store.products) {
@@ -456,6 +471,9 @@ export async function attachImages(
       const photo = await findPhoto(
         product.imageQuery ? qualifyQuery(product.imageQuery) : `${req.industry} ${product.name}`,
         rawQuery,
+        // R10: a product photo is the shop window — a dark close-up
+        // must not lead it. Unmeasurable photos pass (fail open).
+        { minLuminance: HERO_MIN_LUMINANCE },
       );
       if (photo) {
         product.image = photo;
@@ -481,10 +499,28 @@ export async function attachImages(
       if (s.type !== "hero") continue;
       s.image = null;
       if (heroPhoto) { s.image = heroPhoto; continue; }
-      // A store hero reuses the featured product's photo: no lookup,
-      // and the hero shows what the shop actually sells.
-      if (featuredPhoto) { s.image = featuredPhoto; heroPhoto = featuredPhoto; continue; }
-      const photo = await findPhoto(s.imageQuery ? qualifyQuery(s.imageQuery) : req.industry, s.imageQuery ?? req.industry);
+      // R10: a store hero gets its own in-context lookup with the
+      // brightness floor — reusing the featured product's photo put a
+      // dark monochrome monstera close-up (43/255) on the home page.
+      // The featured photo is still the fallback when the scene lookup
+      // finds nothing bright enough. A non-store hero gets the same
+      // floor: a dark hero photo fails the site's first impression.
+      if (plan.store && featuredPhoto) {
+        const scene = await findPhoto(
+          s.imageQuery ? qualifyQuery(s.imageQuery) : req.industry,
+          s.imageQuery ?? req.industry,
+          { minLuminance: HERO_MIN_LUMINANCE },
+        );
+        const photo = scene ?? featuredPhoto;
+        s.image = photo;
+        heroPhoto = photo;
+        continue;
+      }
+      const photo = await findPhoto(
+        s.imageQuery ? qualifyQuery(s.imageQuery) : req.industry,
+        s.imageQuery ?? req.industry,
+        { minLuminance: HERO_MIN_LUMINANCE },
+      );
       if (photo) { s.image = photo; heroPhoto = photo; }
     }
   }
@@ -708,7 +744,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // so the model writes copy that fits it, and in the plan so the
   // converter, the preview and the gate all agree on the look.
   const variationSeed = randomVariationSeed();
-  const direction = pickDirection(variationSeed, inferBusinessType({ sections: [], request: req } as unknown as SitePlan), req.style);
+  let direction = pickDirection(variationSeed, inferBusinessType({ sections: [], request: req } as unknown as SitePlan), req.style);
   let attempt = 0;
   // One short line per provider outcome, returned with the 503 so a failed
   // generation says *why* each provider failed instead of "unavailable".
@@ -858,10 +894,32 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
           variation: { seed: variationSeed, directionId: direction.id, preset: direction.preset, hero: direction.hero },
           warnings: [],
         };
+        // Cross-generation variety (R9): when this draft's fingerprint
+        // is a near-clone of a recent generation by the same user,
+        // re-roll the visual direction before attaching photos — a twin
+        // gets a new look, not a new model call and no extra photo
+        // lookups. Bounded at two re-rolls: if every direction is
+        // recent, the best available ships (its photos still rotate by
+        // seed) and the gate names the collision instead of blocking
+        // the user outright. `direction` is a let so the next attempt's
+        // prompt carries the re-rolled direction too.
         let withImages = styled;
-        try { withImages = await attachImages(styled, req, finder); } catch { withImages = await attachImages(styled, req, null); }
+        let rerolls = 0;
+        while (rerolls < 2 && userId && !isDistinctFromRecent(planFingerprint(withImages), userId)) {
+          const newSeed = randomVariationSeed();
+          const newDirection = pickDirection(newSeed, inferBusinessType({ sections: [], request: req } as unknown as SitePlan), req.style);
+          direction = newDirection;
+          withImages = {
+            ...withImages,
+            design: { ...withImages.design, layout: newDirection.layout },
+            composition: newDirection.composition,
+            variation: { seed: newSeed, directionId: newDirection.id, preset: newDirection.preset, hero: newDirection.hero },
+          };
+          rerolls++;
+        }
+        try { withImages = await attachImages(withImages, req, finder); } catch { withImages = await attachImages(withImages, req, null); }
         const checked = checkPlan(withImages, req);
-        const quality = scoreDraft(checked.plan, req);
+        const quality = scoreDraft(checked.plan, req, userId ? { recentFingerprints: recentFingerprints(userId) } : undefined);
         if (!checked.issues.length) {
           const photoIssue = photoRequirementIssue(checked.plan, req);
           // The model cannot supply photos, so this fails closed without a retry.
@@ -889,6 +947,10 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
         if (quality.score >= BEST_OF_N_ACCEPT_SCORE) {
           if (checked.fixes.length) emit({ stage: "fixed", fixes: checked.fixes });
           emit({ stage: "passed", checks: checked.passed });
+          // Cross-generation memory (R9): this draft is what the user
+          // sees, so its fingerprint is what future generations must
+          // be distinct from.
+          if (userId) recordRecentFingerprint(userId, planFingerprint(candidate.plan));
           return json(200, successBody(candidate));
         }
         diagnostics.push(`${provider.id}: draft passed checks (quality ${quality.score})`);

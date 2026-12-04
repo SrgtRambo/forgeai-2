@@ -137,6 +137,20 @@ export function planFingerprint(plan: SitePlan): SiteFingerprint {
     style: plan.style,
     sections: sections.map((s) => s.type).join(","),
   };
+  // The section variants are chosen from the direction, so they are
+  // derived here rather than stored on the plan. Market and calm share
+  // a hero and a composition, but their variants differ (grid vs
+  // masonry, carousel vs quote-large) — without these parts the
+  // fingerprint called those two directions twins.
+  const dir = plan.variation
+    ? VISUAL_DIRECTIONS.find((d) => d.id === plan.variation!.directionId)
+    : undefined;
+  if (dir) {
+    parts.services = dir.servicesVariant;
+    parts.gallery = dir.galleryVariant;
+    parts.testimonials = dir.testimonialsVariant;
+    parts.process = dir.processVariant;
+  }
   return { key: Object.values(parts).join("|"), parts };
 }
 
@@ -146,4 +160,30 @@ export function planFingerprint(plan: SitePlan): SiteFingerprint {
 export function fingerprintsDistinct(a: SiteFingerprint, b: SiteFingerprint): { distinct: boolean; differing: string[] } {
   const differing = Object.keys(a.parts).filter((k) => a.parts[k] !== b.parts[k]);
   return { distinct: differing.length >= 3, differing };
+}
+
+/** Cross-generation memory (R9): the fingerprints of the drafts this
+ *  isolate has shipped, per user, newest first, capped at 20. The
+ *  scorer has no other memory of recent generations, so without this a
+ *  twin of yesterday's site scores the same as a fresh one. In-memory
+ *  only — the same limitation as the 429 cooldowns in
+ *  forge-generate.server.ts — so a restart forgets it; that only ever
+ *  weakens the check, it never blocks a generation. */
+const RECENT_LIMIT = 20;
+const recentByUser = new Map<string, SiteFingerprint[]>();
+export function recordRecentFingerprint(userId: string, fp: SiteFingerprint): void {
+  const list = recentByUser.get(userId) ?? [];
+  list.unshift(fp);
+  recentByUser.set(userId, list.slice(0, RECENT_LIMIT));
+}
+export function recentFingerprints(userId: string): SiteFingerprint[] {
+  return [...(recentByUser.get(userId) ?? [])];
+}
+export function resetRecentFingerprints(): void {
+  recentByUser.clear();
+}
+/** True when the fingerprint is distinct from every recent generation
+ *  by this user — the re-roll loop and the gate both use this shape. */
+export function isDistinctFromRecent(fp: SiteFingerprint, userId: string): boolean {
+  return recentFingerprints(userId).every((r) => fingerprintsDistinct(fp, r).distinct);
 }

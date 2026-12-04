@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findContradictions, reconcile } from "../lib/website-request";
-import { toPhoto, photoFinder, resetOpenverseCache, openverseCacheKey } from "../lib/openverse.server";
+import { toPhoto, photoFinder, resetOpenverseCache, resetRecentPhotos, openverseCacheKey } from "../lib/openverse.server";
 import { attachImages } from "../lib/forge-generate.server";
 import { countMismatch, photoRequirementIssue } from "../lib/site-validate";
 import { cleanImage } from "../lib/site-images";
@@ -69,7 +69,7 @@ describe("openverse", () => {
     expect(openverseCacheKey("bicycle repair")).toMatch(/^5:/);
   });
   it("is bounded, cached and checks that images load", async () => {
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     let searches = 0;
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) { searches++; return Response.json({ results: [raw] }); }
@@ -82,14 +82,14 @@ describe("openverse", () => {
     // taken — the cached "bicycle repair" query itself is never re-searched.
     expect(searches).toBe(2);
     const broken = photoFinder((async (u: string) => u.includes("api.openverse.org") ? Response.json({ results: [{ ...raw, thumbnail: "https://x.test/t2.jpg" }] }) : new Response("no", { status: 404 })) as unknown as typeof fetch);
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     expect(await broken.find("bicycle wheel")).toBeNull();
   });
   it("sends a User-Agent when checking a thumbnail loads", async () => {
     // Openverse's thumbnail endpoint 403s a bare Range GET (verified
     // live 2026-11-29) — without the header every candidate is rejected
     // and generation fails closed with no photos at all.
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const f = (async (u: string, init?: unknown) => {
       if (u.includes("api.openverse.org")) return Response.json({ results: [raw] });
       const ua = (init as { headers?: Record<string, string> } | undefined)?.headers?.["user-agent"];
@@ -106,7 +106,7 @@ describe("openverse", () => {
     // 429ing generations. The token is fetched once per isolate and
     // cached; searches carry it, thumbnail loads do not (they go to
     // the image hosts, not the API).
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     process.env.OPENVERSE_CLIENT_ID = "id-1";
     process.env.OPENVERSE_CLIENT_SECRET = "secret-1";
     let tokenFetches = 0;
@@ -132,11 +132,11 @@ describe("openverse", () => {
     } finally {
       delete process.env.OPENVERSE_CLIENT_ID;
       delete process.env.OPENVERSE_CLIENT_SECRET;
-      resetOpenverseCache();
+      resetOpenverseCache(); resetRecentPhotos();
     }
   });
   it("falls back to anonymous search when the token fetch fails", async () => {
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     process.env.OPENVERSE_CLIENT_ID = "id-1";
     process.env.OPENVERSE_CLIENT_SECRET = "secret-1";
     const searchAuths: Array<string | undefined> = [];
@@ -155,11 +155,11 @@ describe("openverse", () => {
     } finally {
       delete process.env.OPENVERSE_CLIENT_ID;
       delete process.env.OPENVERSE_CLIENT_SECRET;
-      resetOpenverseCache();
+      resetOpenverseCache(); resetRecentPhotos();
     }
   });
   it("falls back to a shorter prefix when every candidate of the longer query fails to load", async () => {
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const good = { ...raw, url: "https://x.test/good.jpg", thumbnail: "https://x.test/t-good.jpg" };
     const bad = { ...raw, url: "https://x.test/bad.jpg", thumbnail: "https://x.test/t-bad.jpg" };
     let searches = 0;
@@ -178,7 +178,7 @@ describe("openverse", () => {
     expect(searches).toBe(2);
   });
   it("a failed API call does not kill the slot", async () => {
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     let searches = 0;
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) {
@@ -199,7 +199,7 @@ describe("openverse", () => {
     expect(finder.used()).toBe(1);
   });
   it("shortens an over-specific query that returns nothing, within one lookup slot", async () => {
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     let searches = 0;
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) {
@@ -218,7 +218,7 @@ describe("openverse", () => {
     // A shared serverless egress can exhaust Openverse's anonymous quota:
     // the live retry (2026-11-29) still failed with the UA fix in place,
     // so a transient 429 must not kill the slot outright.
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     let searches = 0;
     const f = (async (u: string) => {
       if (u.includes("api.openverse.org")) {
@@ -234,7 +234,7 @@ describe("openverse", () => {
     expect(finder.lastStatus()).toContain("ok");
   });
   it("records the failure mode in lastStatus when every attempt fails", async () => {
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const rateLimited = photoFinder((async (u: string) => {
       if (u.includes("api.openverse.org")) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
       if (u.includes("commons.wikimedia.org")) return Response.json({ query: { pages: {} } });
@@ -244,7 +244,7 @@ describe("openverse", () => {
     // Openverse 429s every prefix, then the Commons fallback finds
     // nothing either — the status names the last failure, Commons.
     expect(rateLimited.lastStatus()).toMatch(/lookups 1\/10; commons: 0 usable results/);
-    resetOpenverseCache();
+    resetOpenverseCache(); resetRecentPhotos();
     const empty = photoFinder((async (u: string) => {
       if (u.includes("api.openverse.org")) return Response.json({ results: [] });
       return new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } });

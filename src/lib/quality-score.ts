@@ -16,6 +16,7 @@ import {
 } from "./site-validate";
 import { countMismatch } from "./site-validate";
 import { COLOR_OPTIONS, PAGE_OPTIONS, personText, refusesPrices, type WebsiteRequest } from "./website-request";
+import { fingerprintsDistinct, planFingerprint, type SiteFingerprint } from "./variety";
 import type { PlanSection, SitePlan } from "./site-plan";
 
 /** A draft at or above this score is good enough to ship without sampling another provider. */
@@ -129,7 +130,7 @@ function featureSupported(feature: string, req: WebsiteRequest): boolean {
 }
 
 /** Score a candidate draft against the brief. Pure: no network, no model. */
-export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
+export function scoreDraft(plan: SitePlan, req: WebsiteRequest, opts?: { recentFingerprints?: SiteFingerprint[] }): QualityScore {
   const checks: QualityCheck[] = [];
   const all = plan.sections;
   const source = personText(req);
@@ -251,6 +252,26 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest): QualityScore {
       ? `${distinctTypes.size} distinct section types, direction "${plan.variation!.directionId}" (seed ${plan.variation!.seed})`
       : `${distinctTypes.size} distinct section types, no visual direction recorded`,
   });
+
+  // Cross-generation variety (R9): a draft that is a near-clone of a
+  // recent generation by the same user is not variety, however good it
+  // looks alone. Only applies when the caller passes recent
+  // fingerprints — the eval harness and old drafts have no memory, so
+  // they are unaffected. The generator re-rolls the direction before
+  // scoring, so this is the backstop: a collision that survives the
+  // re-roll still costs 10 points and is named in Studio, instead of
+  // scoring 100 as a twin.
+  if (opts?.recentFingerprints?.length) {
+    const fp = planFingerprint(plan);
+    const collision = opts.recentFingerprints.find((r) => !fingerprintsDistinct(fp, r).distinct);
+    checks.push({
+      id: "cross-generation-variety", label: "The site is not a near-clone of a recent generation", weight: 10,
+      passed: !collision,
+      detail: collision
+        ? `near-clone of a recent generation (direction "${collision.parts.direction}", preset "${collision.parts.preset}") — re-roll the direction or vary the brief`
+        : `distinct from ${opts.recentFingerprints.length} recent generation(s)`,
+    });
+  }
 
   // Completeness: every supportable requested feature became a section.
   const missingFeatures = req.features.filter((f) => {
@@ -505,6 +526,28 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     id: "built-pages-complete", label: "Every built page is full — at least 3 sections and a call-to-action band", weight: 5,
     passed: thinBuilt.length === 0,
     detail: thinBuilt.length ? thinBuilt.slice(0, 3).join("; ") : "every built page has 3+ sections and a call-to-action band",
+  });
+
+  // No empty lists (R8): a section whose items were all dropped must
+  // never ship as a bare heading over an empty <ol>/<ul> — the
+  // "Recent builds" section did exactly that and the gate scored it
+  // 100. The converter is fixed to render the copy as a feature
+  // section instead, so this is the backstop: any empty list in the
+  // built HTML fails here and names the page.
+  const emptyLists: string[] = [];
+  for (const [path, content] of htmlFiles) {
+    const html = String(content);
+    for (const m of html.matchAll(/<(ol|ul)([^>]*)>([\s\S]*?)<\/\1>/g)) {
+      if (!/<li[\s>]/.test(m[3]!)) {
+        const cls = /class="([^"]*)"/.exec(m[2]!)?.[1];
+        emptyLists.push(`${path}: empty <${m[1]}${cls ? ` class="${cls}"` : ""}>`);
+      }
+    }
+  }
+  checks.push({
+    id: "built-no-empty-lists", label: "No built page ships an empty list — a section with no items renders its copy, not a bare heading", weight: 10,
+    passed: emptyLists.length === 0,
+    detail: emptyLists.length ? emptyLists.slice(0, 3).join("; ") : "every list in the built HTML has items",
   });
 
   // Full-bleed photo interlude (2026-12-01, pinned 2026-12-02): the home
@@ -783,8 +826,8 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
 }
 
 /** One combined score for a draft, with the built output when available. */
-export function scoreCandidate(plan: SitePlan, req: WebsiteRequest, builtFiles?: Record<string, unknown>): QualityScore {
-  const draft = scoreDraft(plan, req);
+export function scoreCandidate(plan: SitePlan, req: WebsiteRequest, builtFiles?: Record<string, unknown>, opts?: { recentFingerprints?: SiteFingerprint[] }): QualityScore {
+  const draft = scoreDraft(plan, req, opts);
   if (!builtFiles) return draft;
   const built = scoreBuilt(builtFiles, plan);
   return combine([...draft.checks, ...built.checks]);

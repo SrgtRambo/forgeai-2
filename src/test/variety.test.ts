@@ -106,7 +106,10 @@ describe("fingerprints", () => {
     const b = planFingerprint(withVariation("calm", "paper-editorial", "editorial"));
     const result = fingerprintsDistinct(a, b);
     expect(result.distinct).toBe(false);
-    expect(result.differing).toEqual(["direction"]);
+    // The direction carries its services variant with it (editorial
+    // numbers its list, calm alternates rows), so a bare direction
+    // change is two differing parts — still under the three-part bar.
+    expect(result.differing).toEqual(["direction", "services"]);
   });
 
   it("gives the same brief two recognisably different sites from two seeds", () => {

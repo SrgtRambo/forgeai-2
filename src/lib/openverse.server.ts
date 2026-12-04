@@ -27,6 +27,13 @@
 // generation.
 import { ALLOWED_LICENSES, cleanImage, photoTitleMatchesStrict, type PhotoImage } from "./site-images";
 import { commonsQueryVariants, searchCommons } from "./commons.server";
+import { meanLuminance } from "./photo-luminance.server";
+
+/** Below this mean luminance a photo is too dark to lead a store or a
+ *  hero (R10): the plant-shop hero was a dark monochrome monstera
+ *  close-up at 43/255. Bright candidates in the same pools measure
+ *  80-177; 60 sits in the gap. */
+export const HERO_MIN_LUMINANCE = 60;
 
 export const OPENVERSE_URL = "https://api.openverse.org/v1/images/";
 const OPENVERSE_TOKEN_URL = "https://api.openverse.org/v1/auth_tokens/token/";
@@ -64,6 +71,28 @@ let lastCall = 0;
 let tokenCache: { token: string; expiresAt: number } | null = null;
 let tokenInflight: Promise<string | null> | null = null;
 export const resetOpenverseCache = () => { cache.clear(); lastCall = 0; tokenCache = null; tokenInflight = null; };
+
+/** Photos recent generations shipped, newest first (R9): rotation
+ *  varies the pick only when a pool holds more than one usable photo —
+ *  a query whose pool has exactly one photo ("rebuilt commuter
+ *  bicycle" had one, a Commons fallback) hands both twins the same
+ *  file no matter the rotation. So a photo a recent generation used is
+ *  skipped outright, and the finder falls through to the next rung
+ *  (a broader query with a bigger pool) instead of re-shipping it.
+ *  Isolate-wide, like the cache — two different users' sites should
+ *  not be twins either. Bounded at 200 (about 20 generations); older
+ *  photos become available again. In-memory only, so a restart
+ *  forgets it — that only ever weakens the check. */
+const RECENT_PHOTO_LIMIT = 200;
+const recentPhotos = new Map<string, 1>();
+function recordRecentPhoto(url: string): void {
+  recentPhotos.delete(url);
+  recentPhotos.set(url, 1);
+  if (recentPhotos.size > RECENT_PHOTO_LIMIT) {
+    recentPhotos.delete(recentPhotos.keys().next().value!);
+  }
+}
+export const resetRecentPhotos = () => { recentPhotos.clear(); };
 
 /** A bearer token for the registered Openverse key, or null for
  *  anonymous access. One in-flight fetch is shared; the token is
@@ -138,10 +167,61 @@ export async function imageLoads(url: string, f: Fetch): Promise<boolean> {
   } catch { return false; }
 }
 
+/** A thumbnail fetch that also measures brightness (R10). With no floor
+ *  this is just the load check above. With a floor, the whole thumbnail
+ *  is downloaded (size-capped) and its mean luminance measured with the
+ *  dependency-free estimator — a candidate below the floor is too dark
+ *  to lead a hero or a store, so it is skipped, not shipped. A photo
+ *  whose brightness cannot be measured (progressive JPEG, an exotic
+ *  format, a truncated file) is accepted: the check fails open, so a
+ *  parse failure can never block a generation that has no other
+ *  problem. Returns `{ loads, tooDark }`. */
+export async function checkPhotoBrightness(
+  url: string,
+  f: Fetch,
+  minLuminance?: number,
+): Promise<{ loads: boolean; tooDark: boolean }> {
+  if (minLuminance === undefined) {
+    return { loads: await imageLoads(url, f), tooDark: false };
+  }
+  try {
+    const res = await f(url, {
+      method: "GET",
+      headers: { "user-agent": "ForgeAI-Studio/1.0" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok || !/^image\//i.test(res.headers.get("content-type") ?? "")) {
+      void res.body?.cancel().catch(() => {});
+      return { loads: false, tooDark: false };
+    }
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.length > 2 * 1024 * 1024) return { loads: false, tooDark: false };
+    const luminance = meanLuminance(buf);
+    return { loads: true, tooDark: luminance !== null && luminance < minLuminance };
+  } catch {
+    return { loads: false, tooDark: false };
+  }
+}
+
+/** Rotate a candidate pool by `n` positions (R9): the finder cache is
+ *  isolate-wide and keyed by query, and it always returned the pool in
+ *  the same order — so two generations of the same business type picked
+ *  the same first photo and shipped byte-identical images. Rotating by
+ *  the generation seed (plus the slot) makes each generation start at a
+ *  different photo in the same pool, with no extra API calls. */
+export function rotatePool<T>(pool: T[], rotateBy: number): T[] {
+  if (pool.length <= 1) return pool;
+  const rot = ((rotateBy % pool.length) + pool.length) % pool.length;
+  return [...pool.slice(rot), ...pool.slice(0, rot)];
+}
+
 export interface PhotoFinder {
   /** Search `query`; only return a photo whose title names
-   *  `validateQuery` (default: the query itself) — see find() below. */
-  find: (query: string, validateQuery?: string) => Promise<PhotoImage | null>;
+   *  `validateQuery` (default: the query itself) — see find() below.
+   *  `opts.rotateBy` starts the candidate pool at a different photo
+   *  per generation (R9); `opts.minLuminance` rejects photos darker
+   *  than the floor (R10). */
+  find: (query: string, validateQuery?: string, opts?: { rotateBy?: number; minLuminance?: number }) => Promise<PhotoImage | null>;
   used: () => number;
   /** `lookups used/total; <last failure>` — the 422 diagnostics carry this. */
   lastStatus: () => string;
@@ -219,8 +299,12 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
      *  often qualified ("Plant shop fiddle leaf fig…") or shortened to
      *  a rung ("winter") to get results at all — the validation query is
      *  the subject the plan actually asked for, and it is what the
-     *  quality gate checks, so the finder must judge by it too. */
-    async find(query, validateQuery?: string) {
+     *  quality gate checks, so the finder must judge by it too.
+     *  `opts.rotateBy` rotates the candidate pool per generation (R9:
+     *  twins shared byte-identical photos because the pool order never
+     *  changed); `opts.minLuminance` rejects photos darker than the
+     *  floor (R10: a dark close-up must not lead a hero or a store). */
+    async find(query, validateQuery?: string, opts?: { rotateBy?: number; minLuminance?: number }) {
       const q = query.replace(/[^\p{L}\p{N}\s-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80);
       if (!q) return null;
       // The subject as written in the plan, before any industry
@@ -251,6 +335,11 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
       const vwords = vq.split(" ");
       const attempts = [...new Set([q, vq, vwords.slice(0, 2).join(" "), vwords[0]!])].filter(Boolean);
       let charged = false;
+      // Candidates rejected by the brightness floor across all rungs:
+      // the Commons fallback overwrites `status`, so without this the
+      // 422 diagnostics would lose the real cause ("the photos exist,
+      // they are just dark") behind "commons: 0 usable results".
+      let darkTotal = 0;
       for (const attempt of attempts) {
         let hit = cache.get(openverseCacheKey(attempt));
         if (!hit || Date.now() - hit.at > CACHE_TTL_MS) {
@@ -289,8 +378,16 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
           continue;
         }
         let tried = 0;
-        for (const p of hit.photos) {
-          if (taken.has(p.url)) continue;
+        let dark = 0;
+        // Rotate the cached pool per generation (R9): the same query
+        // always returned the same first photo, so twins shipped
+        // byte-identical images. The rotation is per slot, so two slots
+        // in one generation also start at different photos.
+        const pool = opts?.rotateBy !== undefined ? rotatePool(hit.photos, opts.rotateBy) : hit.photos;
+        for (const p of pool) {
+          // R9: a photo a recent generation shipped is skipped outright
+          // — rotation alone cannot vary a one-photo pool.
+          if (taken.has(p.url) || recentPhotos.has(p.url)) continue;
           // The rung is only a search device: the photo must name the
           // ORIGINAL query, not the shortened rung it was found under.
           // A rooftop photo passes "winter" but is not a photo of a
@@ -300,11 +397,17 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
           // (live 2026-12-03: Copenhagen rooftop for a winter bike).
           if (!photoTitleMatchesStrict(p.title ?? "", p.tags ?? [], vq)) continue;
           tried += 1;
-          if (await imageLoads(p.thumbUrl, f)) { taken.add(p.url); status = "ok"; return p; }
+          const check = await checkPhotoBrightness(p.thumbUrl, f, opts?.minLuminance);
+          if (!check.loads) continue;
+          if (check.tooDark) { dark += 1; continue; }
+          taken.add(p.url); recordRecentPhoto(p.url); status = "ok"; return p;
         }
         // Every candidate failed to load (or was already taken): the
         // shorter prefix is a different pool, so try it.
-        status = `all ${tried} candidate(s) failed to load for '${attempt}'`;
+        status = dark > 0
+          ? `all ${tried} candidate(s) failed to load or were below the brightness floor for '${attempt}'`
+          : `all ${tried} candidate(s) failed to load for '${attempt}'`;
+        darkTotal += dark;
         continue;
       }
       // Openverse failed every prefix for this slot — usually a 429 on
@@ -332,16 +435,23 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
           continue;
         }
         let found: PhotoImage | null = null;
-        for (const p of candidates) {
-          if (taken.has(p.url)) continue;
+        // Same rotation as the Openverse path (R9): a Commons pool
+        // searched twice in one generation must not return the same
+        // first photo both times.
+        const commonsPool = opts?.rotateBy !== undefined ? rotatePool(candidates, opts.rotateBy) : candidates;
+        for (const p of commonsPool) {
+          // Same recent-photo skip as the Openverse path (R9).
+          if (taken.has(p.url) || recentPhotos.has(p.url)) continue;
           // Same rule as the Openverse path: the photo must name the
           // original query, not the Commons variant it was found under.
           if (!photoTitleMatchesStrict(p.title ?? "", p.tags ?? [], vq)) continue;
-          if (await imageLoads(p.thumbUrl, f)) { found = p; break; }
+          const check = await checkPhotoBrightness(p.thumbUrl, f, opts?.minLuminance);
+          if (check.loads && !check.tooDark) { found = p; break; }
         }
-        if (found) { taken.add(found.url); status = "ok (commons)"; return found; }
+        if (found) { taken.add(found.url); recordRecentPhoto(found.url); status = "ok (commons)"; return found; }
         status = `commons: candidates failed to load for '${attempt}'`;
       }
+      if (darkTotal > 0) status += `; ${darkTotal} candidate(s) below the brightness floor`;
       return null;
     },
   };
