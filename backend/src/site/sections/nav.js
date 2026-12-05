@@ -96,12 +96,27 @@ export const variants = {
       .cart-open:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
       @media (max-width: 768px) {
         .nav-section { padding:calc(var(--space-unit) * 1) 0; }
-        .nav-menu { display:none; position:absolute; top:100%; left:0; right:0; flex-direction:column; align-items:stretch; gap:0; background:var(--surface); border-bottom:1px solid var(--muted); padding:calc(var(--space-unit) * 0.5) var(--space-unit) var(--space-unit); z-index:60; }
+        /* Full-screen menu (Brand Motion phone-first): the menu is a
+           fixed overlay covering the viewport, not a dropdown under
+           the header. Links are large and centred and arrive one
+           after another under html.motion-ready; reduced motion or
+           no JS shows them at once. The toggle stays visible above
+           the overlay (it morphs to an X) so the menu always closes. */
+        .nav-menu { display:none; position:fixed; inset:0; z-index:60; flex-direction:column; align-items:center; justify-content:center; gap:calc(var(--space-unit) * 0.5); background:var(--surface); padding:calc(var(--space-unit) * 4) var(--space-unit); }
         .nav-section.nav-open .nav-menu { display:flex; }
-        .nav-menu .nav-links { flex-direction:column; align-items:stretch; gap:0; }
-        .nav-menu .nav-links a { padding:calc(var(--space-unit) * 0.75) 0; border-bottom:1px solid color-mix(in srgb, var(--muted) 35%, transparent); }
-        .nav-menu .nav-cta { margin-top:var(--space-unit); text-align:center; white-space:normal; }
+        .nav-section.nav-open .nav-toggle { position:relative; z-index:61; }
+        .nav-menu .nav-links { flex-direction:column; align-items:center; gap:0; }
+        .nav-menu .nav-links a { font-family:var(--font-display); font-size:clamp(1.75rem, 6vw, 2.5rem); font-weight:700; padding:calc(var(--space-unit) * 0.5) 0; border-bottom:0; }
+        .nav-menu .nav-cta { margin-top:calc(var(--space-unit) * 1.5); padding:0.75rem calc(var(--space-unit) * 2); text-align:center; white-space:normal; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a { animation:fx-nav-link-in 500ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1)) both; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(2) { animation-delay:60ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(3) { animation-delay:120ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(4) { animation-delay:180ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(5) { animation-delay:240ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(6) { animation-delay:300ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-cta { animation:fx-nav-link-in 500ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1)) 320ms both; }
       }
+      @keyframes fx-nav-link-in { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:none; } }
     `,
   },
   centered: {
@@ -134,12 +149,27 @@ export const variants = {
       .cart-open { background:transparent; color:var(--ink); border:1px solid var(--muted); padding:0.5rem calc(var(--space-unit) * 1); border-radius:var(--radius); font-family:var(--font-body); font-weight:600; font-size:clamp(0.85rem,1vw + 0.25rem,1rem); cursor:pointer; white-space:nowrap; }
       .cart-open:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
       @media (max-width: 768px) {
-        .nav-menu { display:none; flex-direction:column; align-items:stretch; gap:0; padding:0 var(--space-unit); }
+        /* Full-screen menu (Brand Motion phone-first): same overlay
+           as the split variant — fixed, covering the viewport, links
+           large and centred, arriving one after another under
+           html.motion-ready. The toggle is already absolutely
+           positioned in this variant, so it only needs the z-index
+           to stay above the overlay. */
+        .nav-menu { display:none; position:fixed; inset:0; z-index:60; flex-direction:column; align-items:center; justify-content:center; gap:calc(var(--space-unit) * 0.5); background:var(--surface); padding:calc(var(--space-unit) * 4) var(--space-unit); }
         .nav-section.nav-open .nav-menu { display:flex; }
-        .nav-menu .nav-links { flex-direction:column; align-items:stretch; gap:0; }
-        .nav-menu .nav-links a { padding:calc(var(--space-unit) * 0.75) 0; border-bottom:1px solid color-mix(in srgb, var(--muted) 35%, transparent); }
-        .nav-menu .nav-cta { margin-top:var(--space-unit); text-align:center; white-space:normal; }
+        .nav-section.nav-open .nav-toggle { z-index:61; }
+        .nav-menu .nav-links { flex-direction:column; align-items:center; gap:0; }
+        .nav-menu .nav-links a { font-family:var(--font-display); font-size:clamp(1.75rem, 6vw, 2.5rem); font-weight:700; padding:calc(var(--space-unit) * 0.5) 0; border-bottom:0; }
+        .nav-menu .nav-cta { margin-top:calc(var(--space-unit) * 1.5); padding:0.75rem calc(var(--space-unit) * 2); text-align:center; white-space:normal; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a { animation:fx-nav-link-in 500ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1)) both; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(2) { animation-delay:60ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(3) { animation-delay:120ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(4) { animation-delay:180ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(5) { animation-delay:240ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-links a:nth-child(6) { animation-delay:300ms; }
+        html.motion-ready .nav-section.nav-open .nav-menu .nav-cta { animation:fx-nav-link-in 500ms var(--spring-touch, cubic-bezier(0.22, 1.36, 0.36, 1)) 320ms both; }
       }
+      @keyframes fx-nav-link-in { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:none; } }
     `,
   },
   minimal: {

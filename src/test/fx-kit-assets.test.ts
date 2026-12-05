@@ -31,6 +31,14 @@ describe("effects-kit assets", () => {
     expect(css).toContain("Effects Kit, integrated copy (fx-kit.css)");
     expect(css.length).toBeGreaterThan(1000);
   });
+  it("ships the Lenis smooth-scroll wiring with its reduced-motion guard", () => {
+    // Brand Motion (2026-12-05): smooth scroll is load-bearing — the
+    // kit must actually construct Lenis, wire it to ScrollTrigger,
+    // and skip it entirely under prefers-reduced-motion.
+    expect(FX_KIT_ASSETS.js).toContain("new window.Lenis");
+    expect(FX_KIT_ASSETS.js).toContain("prefers-reduced-motion: reduce");
+    expect(FX_KIT_ASSETS.js).toContain("window.FORGE_EFFECTS");
+  });
   it("keeps motion subtle once the kit is installed", () => {
     // With the kit present, the deploy/ZIP path must not degrade the
     // spec to motion "none" — that degradation is only the safety net
@@ -51,6 +59,11 @@ describe("effects-kit assets", () => {
     expect(css).toContain(".fx-sweep");
     expect(css).toContain(".fx-line-draw");
     expect(css).toContain("@keyframes fx-sweep");
+    // Scene assembly (Brand Motion scroll story, 2026-12-05): the
+    // perspective rule lives in the kit CSS and the scrubbed timeline
+    // in the kit JS.
+    expect(css).toContain(".fx-scene-assemble");
+    expect(FX_KIT_ASSETS.js).toContain("scene-assemble");
     // All of them are scoped under html.motion-ready — never present
     // under prefers-reduced-motion, where the base state is the
     // finished, readable state.
@@ -74,23 +87,27 @@ describe("effects-kit assets", () => {
     expect(css).toContain(".fx-carousel-dot::after");
     expect(css).toContain("inset: -17px 0;");
   });
-  it("ships the pinned interlude ScrollTrigger sequence (2026-12-02)", () => {
+  it("ships the unpinned interlude ScrollTrigger sequence (2026-12-02, unpinned 2026-12-05)", () => {
     // Live 2026-12-02: the interlude "didnt have effect" — photo and
-    // quote faded in together. The pin sequence must be in the kit the
-    // build ships, wired to ScrollTrigger, with the quote arriving
+    // quote faded in together. The reveal sequence must be in the kit
+    // the build ships, wired to ScrollTrigger, with the quote arriving
     // only after the photo: the overlay tween starts at timeline
-    // position 0.6, after the photo's 0.55 rise.
+    // position 0.6, after the photo's 0.55 rise. The sequence used to
+    // pin (ScrollTrigger pin, page stops) — the pin is gone since
+    // 2026-12-05: pin engagement alone cost 0.88 CLS on the northside
+    // regen, so the kit must not contain a pin at all.
     const js = readFileSync("backend/src/site/fx-kit.js", "utf8");
-    expect(js).toContain("interlude-pin");
-    expect(js).toContain('.interlude.fullbleed[data-pin="interlude"]');
-    expect(js).toContain("pin: true");
+    expect(js).toContain("interlude-reveal");
+    expect(js).toContain('.interlude.fullbleed[data-reveal="interlude"]');
+    expect(js).not.toContain("pin: true");
     // The media starts part-risen (yPercent 35, 2026-12-03): at 100
     // the interlude read as an empty dark slab on a phone until the
     // scrub caught up — the photo must already be visible when the
-    // pin starts.
+    // reveal starts.
     expect(js).toContain("yPercent: 35");
     expect(js).toContain("autoAlpha: 0, y: 40");
     expect(js).toMatch(/tl\.to\(overlay, \{ autoAlpha: 1, y: 0, ease: 'power2\.out', duration: 0\.4 \}, 0\.6\)/);
-    expect(FX_KIT_ASSETS.js).toContain("interlude-pin");
+    expect(FX_KIT_ASSETS.js).toContain("interlude-reveal");
+    expect(FX_KIT_ASSETS.js).not.toContain("pin: true");
   });
 });

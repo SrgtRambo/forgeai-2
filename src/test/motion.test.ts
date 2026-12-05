@@ -22,7 +22,7 @@ function testPlan(sections: PlanSection[], style: SiteStyle = "clean"): SitePlan
 
 describe("pickMotionEffects", () => {
   it("always picks kinetic-type and overshoot, and nothing else, for a bare plan", () => {
-    const effects = pickMotionEffects(testPlan([section("hero"), section("about")]));
+    const effects = pickMotionEffects(testPlan([section("hero"), section("services")]));
     expect(effects).toEqual(["kinetic-type", "overshoot"]);
   });
 
@@ -89,6 +89,15 @@ describe("pickMotionEffects", () => {
       }),
     ]);
     expect(pickMotionEffects(three)).toContain("stagger");
+  });
+
+  it("adds scene-assemble when an about section exists, and not otherwise", () => {
+    // Brand Motion scroll story (2026-12-05): the about section
+    // becomes a feature section in the converter, and the feature is
+    // the section whose layers assemble as you scroll.
+    expect(pickMotionEffects(testPlan([section("hero")]))).not.toContain("scene-assemble");
+    expect(pickMotionEffects(testPlan([section("hero"), section("about")]))).toContain("scene-assemble");
+    expect(pickMotionEffects(testPlan([section("hero"), section("about", { image: photo })]))).toContain("scene-assemble");
   });
 
   it("returns effects in catalog order and is deterministic", () => {

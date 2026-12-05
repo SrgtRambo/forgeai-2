@@ -1,0 +1,80 @@
+// Unit tests for image dimension probing
+// (backend/src/site/image-size.js, Brand Motion 2026-12-05): the parser
+// reads JPEG/PNG/WebP/GIF dimensions from the bytes buildSite already
+// holds, so every <img> ships width+height and lazy photos stop pushing
+// the page down (measured 0.88 CLS from unreserved gallery photos).
+// Fixtures are hand-built headers — only the bytes the parser reads.
+import { describe, expect, it } from "vitest";
+import { probeImageSize } from "../../backend/src/site/image-size.js";
+
+describe("probeImageSize", () => {
+  it("reads PNG dimensions from the IHDR", () => {
+    const png = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, // signature
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, // length + "IHDR"
+      0x00, 0x00, 0x02, 0x58, 0x00, 0x00, 0x01, 0xe0, // 600 x 480
+      0x08, 0x02, 0x00, 0x00, 0x00,
+    ]);
+    expect(probeImageSize(png)).toEqual({ width: 600, height: 480 });
+  });
+  it("reads GIF dimensions (little-endian)", () => {
+    const gif = Buffer.from("GIF89a" + String.fromCharCode(0x2c, 0x01, 0xf4, 0x01), "binary");
+    expect(probeImageSize(gif)).toEqual({ width: 300, height: 500 });
+  });
+  it("reads JPEG dimensions from the first SOF marker", () => {
+    const jpeg = Buffer.from([
+      0xff, 0xd8, // SOI
+      0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, // APP0 (len 16)
+      0xff, 0xdb, 0x00, 0x06, 0x01, 0x01, 0x01, 0x01, // DQT (len 6, skipped)
+      0xff, 0xc0, 0x00, 0x10, 0x08, 0x01, 0xe0, 0x02, 0x58, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, // SOF0 (len 16): 480 x 600
+    ]);
+    expect(probeImageSize(jpeg)).toEqual({ width: 600, height: 480 });
+  });
+  it("reads WebP lossless dimensions from the VP8L header", () => {
+    // RIFF size WEBP + "VP8L" size 0x2f + packed (w-1 | (h-1)<<14).
+    const w = 600 - 1, h = 480 - 1;
+    const packed = w | (h << 14);
+    const webp = Buffer.from([
+      0x52, 0x49, 0x46, 0x46, 0x1d, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+      0x56, 0x50, 0x38, 0x4c, 0x05, 0x00, 0x00, 0x00, 0x2f,
+      packed & 0xff, (packed >> 8) & 0xff, (packed >> 16) & 0xff, (packed >> 24) & 0xff,
+    ]);
+    expect(probeImageSize(webp)).toEqual({ width: 600, height: 480 });
+  });
+  it("reads WebP lossy dimensions from the VP8 frame header", () => {
+    const webp = Buffer.from([
+      0x52, 0x49, 0x46, 0x46, 0x1d, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+      0x56, 0x50, 0x38, 0x20, 0x0e, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x9d, 0x01, 0x2a, // frame tag + start code
+      0x58, 0x02, 0xe0, 0x01, // 600 x 480 (14-bit LE)
+    ]);
+    expect(probeImageSize(webp)).toEqual({ width: 600, height: 480 });
+  });
+  it("reads WebP extended dimensions from the VP8X canvas size", () => {
+    const webp = Buffer.from([
+      0x52, 0x49, 0x46, 0x46, 0x1d, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+      0x56, 0x50, 0x38, 0x58, 0x0a, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, // flags + reserved
+      0x57, 0x02, 0x00, 0xdf, 0x01, 0x00, // 599+1 x 479+1
+    ]);
+    expect(probeImageSize(webp)).toEqual({ width: 600, height: 480 });
+  });
+  it("returns null for anything it cannot read", () => {
+    expect(probeImageSize(Buffer.from([]))).toBeNull();
+    expect(probeImageSize(Buffer.from("hello world, not an image"))).toBeNull();
+    expect(probeImageSize(null)).toBeNull();
+    expect(probeImageSize("not a buffer")).toBeNull();
+    // Truncated JPEG: SOI only, no SOF.
+    expect(probeImageSize(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]))).toBeNull();
+    // Truncated PNG: signature only.
+    expect(probeImageSize(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBeNull();
+    // Zero dimensions are not dimensions.
+    const zeroPng = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xe0,
+      0x08, 0x02, 0x00, 0x00, 0x00,
+    ]);
+    expect(probeImageSize(zeroPng)).toBeNull();
+  });
+});

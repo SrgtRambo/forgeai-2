@@ -338,6 +338,69 @@ describe("gallery and counts", () => {
     // second hero would cost a fifth lookup.
     expect(seen).toHaveLength(4);
   });
+  it("gives the about section its own photo, before the gallery", async () => {
+    // Brand Motion: the feature section assembles as a scene — the photo
+    // swings in from depth — but only the hero and galleries carried
+    // photos, so no production about section ever had one and the photo
+    // leg never fired. The about lookup runs after the hero and before
+    // the gallery, and the finder never serves the same photo twice, so
+    // the about photo is a different photo from the hero and the tiles.
+    const hero = sec("hero", "Same-day repairs", 0);
+    const about = sec("about", "A neighbourhood bike shop", 0);
+    const gallery = sec("gallery", "Gallery", 2);
+    const plan = { pages: [{ key: "home", label: "Home", sections: [hero, about, gallery] }], sections: [hero, about, gallery] } as unknown as SitePlan;
+    const seen: string[] = [];
+    const tracking = { used: () => seen.length, lastStatus: () => "ok", find: async (q: string) => { seen.push(q); return stubPhoto(`https://x.test/a-${seen.length}.jpg`); } };
+    const out = await attachImages(plan, { industry: "Bicycle repair", name: "N" }, tracking);
+    const outAbout = out.sections.find((s) => s.type === "about")!;
+    expect(outAbout.image?.kind).toBe("photo");
+    // Hero first, about second, gallery after — the gallery never
+    // starves the about photo.
+    expect(seen[1]).toBe("Bicycle repair");
+    expect(seen).toHaveLength(4);
+    const urls = out.sections.flatMap((s) => [s.image?.kind === "photo" ? (s.image as { url: string }).url : null, ...s.items.map((i) => (i.image?.kind === "photo" ? (i.image as { url: string }).url : null))]).filter(Boolean);
+    expect(new Set(urls).size).toBe(urls.length);
+  });
+  it("uses the about section's own imageQuery when the model wrote one", async () => {
+    const about = { ...sec("about", "A neighbourhood bike shop", 0), imageQuery: "bicycle mechanic repairing a wheel in a workshop" };
+    const plan = { pages: [{ key: "home", label: "Home", sections: [about] }], sections: [about] } as unknown as SitePlan;
+    const seen: string[] = [];
+    const tracking = { used: () => seen.length, lastStatus: () => "ok", find: async (q: string) => { seen.push(q); return stubPhoto(`https://x.test/a-${seen.length}.jpg`); } };
+    await attachImages(plan, { industry: "Bicycle repair", name: "N" }, tracking);
+    // The query already names the business ("bicycle"), so it is not
+    // re-qualified with the industry — same rule as the hero.
+    expect(seen).toEqual(["bicycle mechanic repairing a wheel in a workshop"]);
+  });
+  it("leaves the about section photo-less when its lookup fails", async () => {
+    // Fail-open: a failed about lookup must not poison the gallery, and
+    // the text-only assembly still runs on the photo-less section.
+    const about = sec("about", "A neighbourhood bike shop", 0);
+    const gallery = sec("gallery", "Gallery", 1);
+    const plan = { pages: [{ key: "home", label: "Home", sections: [about, gallery] }], sections: [about, gallery] } as unknown as SitePlan;
+    let n = 0;
+    const partial = {
+      used: () => n,
+      lastStatus: () => "ok",
+      find: async () => (++n === 1 ? null : stubPhoto(`https://x.test/p-${n}.jpg`)),
+    };
+    const out = await attachImages(plan, { industry: "Bicycle repair", name: "N" }, partial);
+    expect(out.sections.find((s) => s.type === "about")!.image).toBeFalsy();
+    expect(out.sections.find((s) => s.type === "gallery")!.items).toHaveLength(1);
+  });
+  it("does not search for an about photo when there is no subject to search for", async () => {
+    // A legacy brief carries an empty industry, and an about section
+    // with no imageQuery either: the fetched photo could never pass
+    // the gate's on-topic check (it checks the photo against the query
+    // or the industry, and an empty subject matches nothing), so no
+    // lookup is spent and the section stays photo-less.
+    const about = sec("about", "A neighbourhood bike shop", 0);
+    const plan = { pages: [{ key: "home", label: "Home", sections: [about] }], sections: [about] } as unknown as SitePlan;
+    const seen: string[] = [];
+    const tracking = { used: () => seen.length, lastStatus: () => "ok", find: async (q: string) => { seen.push(q); return stubPhoto(`https://x.test/a-${seen.length}.jpg`); } };
+    const out = await attachImages(plan, { industry: "", name: "N" }, tracking);
+    expect(seen).toHaveLength(0);
+    expect(out.sections.find((s) => s.type === "about")!.image).toBeFalsy();
+  });
   it("qualifies a model-written image query with the industry so the photo search names the business", async () => {
     // A model query like "close-up of gears" must not reach the photo
     // libraries as-is: the Commons fallback's anchor rule would match

@@ -8,7 +8,9 @@
    Included: Lenis smooth scroll, hero parallax, velocity skew (only
    when the site config enables it — expressive motion), header shadow,
    marquee duplication, testimonial autoplay carousel (with pointer
-   drag, rubber-banding past the ends, and a velocity spring).
+   drag, rubber-banding past the ends, and a velocity spring), the
+   pinned interlude, and scene assembly (Brand Motion scroll story:
+   feature sections build in 3D as they scroll through).
 
    Loads after the vendored libs (js/vendor/gsap.min.js,
    js/vendor/ScrollTrigger.min.js, js/vendor/lenis.min.js). Every
@@ -291,18 +293,25 @@
   });
 
   /* ------------------------------------------------------------------ */
-  /* 7. Pinned interlude (interlude-pin): the full-bleed photo moment  */
-  /*    plays as a two-step pinned sequence, not a joint fade. The     */
-  /*    page stops (ScrollTrigger pin) while the photo rises into view  */
-  /*    and settles; only on continued scroll does the quote come up    */
-  /*    over it. Live 2026-12-02: the old fade showed photo and quote  */
-  /*    together, so the moment read as a static banner.               */
-  /*    Reduced motion or no ScrollTrigger: nothing is hidden — the     */
-  /*    photo and quote render in place, fully readable.               */
+  /* 7. Interlude reveal (interlude-reveal): the full-bleed photo      */
+  /*    moment plays as a two-step scrubbed sequence, not a joint fade  */
+  /*    and not a pin. The photo rises into view and settles; only on   */
+  /*    continued scroll does the quote come up over it. Live           */
+  /*    2026-12-02: the old fade showed photo and quote together, so    */
+  /*    the moment read as a static banner. The sequence used to be     */
+  /*    pinned (ScrollTrigger pin, page stops while it plays) — the pin */
+  /*    is gone since 2026-12-05: measured on the northside regen, pin  */
+  /*    engagement alone cost 0.88 CLS on every site with an interlude  */
+  /*    (the pinned section jumps a viewport at the pin start, before   */
+  /*    and after the Brand Motion batch — the pin predates it). The    */
+  /*    page never stops now; the reveal plays across the section's     */
+  /*    pass through the viewport instead. Reduced motion or no         */
+  /*    ScrollTrigger: nothing is hidden — the photo and quote render   */
+  /*    in place, fully readable.                                       */
   /* ------------------------------------------------------------------ */
   safe(function () {
     if (reducedMotion || !hasST) return;
-    var sections = document.querySelectorAll('.interlude.fullbleed[data-pin="interlude"]');
+    var sections = document.querySelectorAll('.interlude.fullbleed[data-reveal="interlude"]');
     if (!sections.length) return;
     sections.forEach(function (section) {
       var media = section.querySelector('.interlude-media');
@@ -311,22 +320,20 @@
       if (!media || !overlay) return;
       /* Starting states are set here, in JS only — the CSS hides
          nothing, so a kit that never runs leaves a readable section.
-         The photo starts 35% below, not 100%: at 100% the pinned
-         section was a full viewport of flat dark green until the
-         scrub caught up (the audit's empty-slab interlude on mobile).
-         At 35% the photo is already mostly there when the page holds,
-         and still visibly rises as you scroll. */
+         The photo starts 35% below, not 100%: at 100% the section
+         was a full viewport of flat dark green until the scrub caught
+         up (the audit's empty-slab interlude on mobile). At 35% the
+         photo is already mostly there when the section enters, and
+         still visibly rises as you scroll. */
       window.gsap.set(media, { yPercent: 35 });
       if (img) window.gsap.set(img, { scale: 1.15 });
       window.gsap.set(overlay, { autoAlpha: 0, y: 40 });
       var tl = window.gsap.timeline({
         scrollTrigger: {
           trigger: section,
-          start: 'top top',
-          end: '+=80%',
-          pin: true,
-          scrub: 0.6,
-          anticipatePin: 1
+          start: 'top bottom',
+          end: 'center center',
+          scrub: 0.6
         }
       });
       /* Step 1 — the photo rises into view and settles (first 55%). */
@@ -335,10 +342,58 @@
       /* Step 2 — only on continued scroll, the quote comes up (last 40%). */
       tl.to(overlay, { autoAlpha: 1, y: 0, ease: 'power2.out', duration: 0.4 }, 0.6);
     });
-    /* Pin positions depend on layout: refresh once everything (above
-       all, the photos) has loaded, so the pin does not land early. */
+    /* Scrub positions depend on layout: refresh once everything (above
+       all, the photos) has loaded, so the reveal does not land early. */
     window.addEventListener('load', function () {
       if (hasST) window.ScrollTrigger.refresh();
+    });
+  });
+
+  /* ------------------------------------------------------------------ */
+  /* 8. Scene assembly (scene-assemble): the Brand Motion scroll      */
+  /*    story at section scale. A feature section's layers — photo,    */
+  /*    heading, body — build in sequence as the section scrolls      */
+  /*    through the viewport, on a scrubbed ScrollTrigger timeline:    */
+  /*    the photo swings in from depth (rotateY + translateZ), the    */
+  /*    heading and body rise after it, and scrolling back reverses    */
+  /*    the build. No pin: the page never stops. Starting states are   */
+  /*    set here, in JS only — the CSS hides nothing, so reduced       */
+  /*    motion or a kit that never runs leaves the finished section.   */
+  /*    On a phone the depth is halved: the assembly still reads at    */
+  /*    390px without throwing the photo across the screen.           */
+  /* ------------------------------------------------------------------ */
+  safe(function () {
+    if (reducedMotion || !hasST) return;
+    var sections = document.querySelectorAll('.fx-scene-assemble');
+    if (!sections.length) return;
+    var isPhone = window.matchMedia('(max-width: 767px)').matches;
+    var depth = isPhone ? -70 : -140;
+    var rot = isPhone ? -6 : -12;
+    var rise = isPhone ? 24 : 48;
+    sections.forEach(function (section) {
+      var img = section.querySelector('.feature-image');
+      var heading = section.querySelector('.feature-text h2');
+      var body = section.querySelector('.feature-text p');
+      var tl = window.gsap.timeline({
+        scrollTrigger: {
+          trigger: section,
+          start: 'top bottom',
+          end: 'center center',
+          scrub: 0.6
+        }
+      });
+      if (img) {
+        window.gsap.set(img, { rotationY: rot, z: depth, y: rise, autoAlpha: 0.55 });
+        tl.to(img, { rotationY: 0, z: 0, y: 0, autoAlpha: 1, ease: 'power2.out', duration: 0.6 }, 0);
+      }
+      if (heading) {
+        window.gsap.set(heading, { y: 24, autoAlpha: 0 });
+        tl.to(heading, { y: 0, autoAlpha: 1, ease: 'power2.out', duration: 0.35 }, img ? 0.35 : 0);
+      }
+      if (body) {
+        window.gsap.set(body, { y: 24, autoAlpha: 0 });
+        tl.to(body, { y: 0, autoAlpha: 1, ease: 'power2.out', duration: 0.35 }, img ? 0.55 : 0.3);
+      }
     });
   });
 

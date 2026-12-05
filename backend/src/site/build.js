@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
 import { rootVariables } from "./design/tokens.js";
 import { contrastRatio } from "./design/palette.js";
 import { SECTION_MODULES } from "./sections/index.js";
+import { buildAgentsNotes } from "./build-notes.js";
+import { probeImageSize } from "./image-size.js";
 import { accountCss, accountHtml } from "./account.js";
 import { isValidFontPairing } from "./design/fonts.js";
 import {
@@ -203,8 +205,12 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
     `<meta name="twitter:title" content="${esc(title)}">`,
     heroImageUrl ? `<meta property="og:image" content="${esc(heroImageUrl)}">` : "",
     `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "Organization", "name": spec.meta.businessName })}</script>`,
-    `<link rel="preconnect" href="https://fonts.googleapis.com">`,
-    `<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>`,
+    // No Google Fonts preconnects: the font stylesheet is never
+    // emitted (buildCss names the pairings but no link loads them,
+    // so the sites render their fallback stacks), and a preconnect
+    // to a host the page never uses is pure overhead — two DNS+TLS
+    // handshakes before first paint for nothing. If font loading is
+    // ever wired up, the preconnects come back with it.
     `<link rel="stylesheet" href="css/site.css">`,
     fxEnabled(spec) ? `<link rel="stylesheet" href="css/fx.css">` : "",
     // Turnstile challenge script, only when a public site key is
@@ -294,6 +300,15 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
       const rendered = variant.render(renderCtx);
       if (!rendered) return "";
       let out = rendered;
+      // The hero image is above the fold by definition: it loads
+      // eager with fetchpriority high so it is the LCP element, not
+      // a lazy image the browser discovers late (Brand Motion perf:
+      // the hero is the first paint, never a deferred one). Only the
+      // first image in the hero is promoted — a multi-scene hero's
+      // later scenes stay lazy.
+      if (section.type === "hero") {
+        out = out.replace('loading="lazy"', 'loading="eager" fetchpriority="high"');
+      }
       const classPrefix = [];
       // Curated motion vocabulary (src/lib/motion.ts): the picked
       // effects land as classes on their sections; fx-kit.css owns
@@ -308,6 +323,11 @@ function buildPage(page, spec, images, baseUrl, siteCtx = {}) {
       if (motionEffects.includes("pop-in") && section.type === "gallery") classPrefix.push("fx-pop-in");
       if (motionEffects.includes("stagger") && section.type === "testimonials") classPrefix.push("fx-stagger");
       if (motionEffects.includes("line-draw") && section.type === "process") classPrefix.push("fx-line-draw");
+      // Scene assembly (Brand Motion scroll story): the feature
+      // section's layers build in 3D as it scrolls through — the
+      // timeline in fx-kit.js owns the motion, this class only
+      // marks the section (and gives it perspective via fx-kit.css).
+      if (motionEffects.includes("scene-assemble") && section.type === "feature") classPrefix.push("fx-scene-assemble");
       if (["brand", "accent", "dark", "surface"].includes(section.tone)) {
         classPrefix.push(`tone-${section.tone}`);
       }
@@ -472,6 +492,9 @@ function buildCss(spec, usedSections) {
     ".nav-section.nav-open .nav-toggle span:nth-child(1) { transform:translateY(7px) rotate(45deg); }",
     ".nav-section.nav-open .nav-toggle span:nth-child(2) { opacity:0; }",
     ".nav-section.nav-open .nav-toggle span:nth-child(3) { transform:translateY(-7px) rotate(-45deg); }",
+    // Full-screen menu (Brand Motion phone-first): while the menu is
+    // open the page behind it does not scroll.
+    "body.nav-locked { overflow: hidden; }",
     "@media (max-width: 768px) { .nav-toggle { display:inline-flex; } }",
   );
   lines.push("a { color: var(--brand); text-decoration: none; transition: color 0.2s ease; }");
@@ -763,14 +786,17 @@ function buildJs(spec) {
   }
 
   // Mobile nav toggle: each hamburger toggles .nav-open on its nav
-  // section; the CSS shows the menu as a dropdown panel only while
-  // open (at 768px and below). Closes when a menu link is tapped and
-  // on Escape, and reports its state through aria-expanded.
+  // section; the CSS shows the menu as a full-screen overlay only
+  // while open (at 768px and below). Closes when a menu link is
+  // tapped and on Escape, and reports its state through
+  // aria-expanded. While open the page behind the menu is locked
+  // (body.nav-locked) so the menu is the only thing that scrolls.
   document.querySelectorAll('.nav-toggle').forEach((toggle) => {
     const section = toggle.closest('.nav-section');
     if (!section) return;
     const setOpen = (open) => {
       section.classList.toggle('nav-open', open);
+      document.body.classList.toggle('nav-locked', open);
       toggle.setAttribute('aria-expanded', String(open));
       toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
     };
@@ -1811,9 +1837,17 @@ function buildCredits(images) {
   return lines.join("\n") + "\n";
 }
 
-/** Build README.md. */
+/** Build README.md — the human-readable build notes (Brand Motion,
+ *  2026-12-05: a README a coding agent can also read). It names the
+ *  real structure, palette, fonts and motion of this build — all
+ *  generated from the spec, never hand-written. AGENTS.md (build-notes.js)
+ *  states the same facts as rules. */
 function buildReadme(spec, images, qaStatus) {
   const unknowns = Array.isArray(spec.unknowns) && spec.unknowns.length ? spec.unknowns : [];
+  const palette = spec.design?.palette || {};
+  const fonts = spec.design?.fonts || {};
+  const effects = Array.isArray(spec.design?.motionEffects) ? spec.design.motionEffects : [];
+  const pages = Array.isArray(spec.pages) ? spec.pages : [];
   const lines = [
     `# ${spec.meta.businessName || "My Business"}`,
     "",
@@ -1825,11 +1859,46 @@ function buildReadme(spec, images, qaStatus) {
     "",
     "## Files",
     "",
-    "- `index.html` — Home page",
-    "- `css/site.css` — Styles",
-    "- `js/app.js` — Interactivity",
-    "- `assets/images/` — Site images",
+    "- `index.html` (+ one `.html` per page) — Pages",
+    "- `css/site.css` — Styles, including the section variants",
+    "- `css/fx.css` — The motion kit (effects, scroll stories, carousel)",
+    "- `js/app.js` — Interactivity: mobile nav, FAQ, forms, reveal, counters",
+    "- `js/fx.js` — The effects kit: Lenis smooth scroll, GSAP scroll stories, carousel drag",
+    "- `js/vendor/` — GSAP, ScrollTrigger, Lenis (local copies)",
+    ...(spec.store ? ["- `js/store.js` — Cart + checkout (this site sells)"] : []),
+    "- `assets/images/` — Site photos",
+    "- `assets/CREDITS.md` — Photo credits",
     "- `site.json` — Full site specification (for rebuilding or editing)",
+    "- `AGENTS.md` — Build notes for a coding agent: layout, design, motion system, rules",
+    "",
+    "## Pages",
+    "",
+    ...pages.map((p) => {
+      const sections = (p.sections || []).map((s) => `${s.type}${s.variant ? ` (${s.variant})` : ""}`).join(", ");
+      return `- \`${p.slug}.html\` — ${p.title || p.slug}: ${sections || "no sections"}`;
+    }),
+    "",
+    "## Design",
+    "",
+    `- Palette: bg ${palette.bg || "?"}, surface ${palette.surface || "?"}, ink ${palette.ink || "?"}, muted ${palette.muted || "?"}, brand ${palette.brand || "?"}, accent ${palette.accent || "?"}.`,
+    `- Fonts: ${fonts.display || "?"} (display) / ${fonts.body || "?"} (body).`,
+    `- Radius: ${spec.design?.radius || "?"}. Density: ${spec.design?.density || "?"}. Texture: ${spec.design?.texture || "none"}.`,
+    "",
+    "## Motion",
+    "",
+    effects.length
+      ? `This site ships these motion effects (picked by the generator from the plan; see AGENTS.md for what each does): ${effects.join(", ")}.`
+      : "No motion effects were picked for this site.",
+    "",
+    "Smooth scrolling (Lenis) is wired in, and `prefers-reduced-motion` disables every animation.",
+    "",
+    "## How to edit",
+    "",
+    "- Copy: edit the text in the `.html` files directly.",
+    "- Styles: edit `css/site.css` (page styles) or `css/fx.css` (motion).",
+    "- Behaviour: edit `js/app.js` (nav, forms) or `js/fx.js` (effects kit).",
+    "- Structure (pages, sections, products): rebuild in Forge AI Studio — `site.json` is the spec the site was built from.",
+    "- Photos: replace a file in `assets/images/` and keep its credit in `assets/CREDITS.md`.",
     "",
     "## To confirm",
     "",
@@ -2288,21 +2357,35 @@ export async function buildSite(spec, images = [], options = {}) {
       }
     }
   }
+  // Image dimensions for the <img> space reservation below (Brand
+  // Motion performance, 2026-12-05): probed from the real bytes as
+  // each image file is written, so the HTML pass can stamp width and
+  // height onto every photo that ships with bytes.
+  const imageSizes = new Map();
+  const noteImageBytes = (id, content) => {
+    if (!id || !content || typeof content === "string") return;
+    if (!Buffer.isBuffer(content) && !(content instanceof Uint8Array)) return;
+    const size = probeImageSize(content);
+    if (size) imageSizes.set(id, size);
+  };
   for (const img of images || []) {
     if (!img.id || files[`assets/images/${img.id}.jpg`]) continue;
     const key = `assets/images/${img.id}.jpg`;
-    if (options.imageContents?.[img.id] !== undefined) { files[key] = options.imageContents[img.id]; continue; }
-    if (img._buffer) { files[key] = img._buffer; continue; }
-    if (img.filePath && !img.filePath.startsWith("assets/")) {
-      try { files[key] = await readFile(img.filePath); continue; }
-      catch { /* fall through to the placeholder */ }
-    }
-    files[key] = "// placeholder image";
+    let content;
+    if (options.imageContents?.[img.id] !== undefined) content = options.imageContents[img.id];
+    else if (img._buffer) content = img._buffer;
+    else if (img.filePath && !img.filePath.startsWith("assets/")) {
+      try { content = await readFile(img.filePath); }
+      catch { content = "// placeholder image"; }
+    } else content = "// placeholder image";
+    files[key] = content;
+    noteImageBytes(img.id, content);
   }
   for (const id of referencedImageIds) {
     if (!files[`assets/images/${id}.jpg`]) {
       const provided = options.imageContents?.[id];
       files[`assets/images/${id}.jpg`] = provided !== undefined ? provided : "// placeholder image";
+      noteImageBytes(id, files[`assets/images/${id}.jpg`]);
     }
   }
 
@@ -2319,6 +2402,31 @@ export async function buildSite(spec, images = [], options = {}) {
 
   // README.md.
   files["README.md"] = buildReadme(spec, images, options.qaStatus);
+
+  // AGENTS.md — the agent-readable build notes (Brand Motion,
+  // 2026-12-05): the same facts as the README, stated as rules a
+  // coding agent reads first. Generated from the spec, never
+  // hand-written, so it cannot describe a site that was never built.
+  files["AGENTS.md"] = buildAgentsNotes(spec);
+
+  // Reserve image space (Brand Motion performance, 2026-12-05): every
+  // <img> for a shipped photo gets width+height from the probed bytes,
+  // so lazy photos stop pushing the page down — the base CSS already
+  // has `img { max-width: 100%; height: auto }`, so the attributes
+  // reserve the aspect ratio. Photos without probed dimensions
+  // (placeholder, unknown format) ship as before; the quality gate
+  // fails those honestly instead of the build faking a size.
+  for (const [path, content] of Object.entries(files)) {
+    if (!path.endsWith(".html") || typeof content !== "string") continue;
+    files[path] = content.replace(/<img\b[^>]*>/g, (tag) => {
+      if (/\swidth\s*=/.test(tag)) return tag;
+      const src = tag.match(/\ssrc="([^"]+)"/)?.[1] ?? "";
+      const id = src.match(/^assets\/images\/([^/]+)\.jpg$/)?.[1];
+      const size = id ? imageSizes.get(id) : undefined;
+      if (!size) return tag;
+      return tag.replace(/^<img/, `<img width="${size.width}" height="${size.height}"`);
+    });
+  }
 
   // Forbidden output check.
   const forbidden = checkForbiddenOutput(files);

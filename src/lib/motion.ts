@@ -33,6 +33,7 @@ export const MOTION_EFFECTS = [
   "stagger",
   "overshoot",
   "hero-zoom",
+  "scene-assemble",
 ] as const;
 export type MotionEffect = (typeof MOTION_EFFECTS)[number];
 
@@ -49,6 +50,14 @@ export const MOTION_EFFECT_DOCS: Record<MotionEffect, string> = {
   stagger: "Testimonial cards arrive one after another, 90ms apart.",
   overshoot: "The shared Cudic spring easing — one overshoot, then settle — under every effect.",
   "hero-zoom": "Hero photo settles from a slight scale on load (pure CSS), so the entrance reads on a phone at once.",
+  // Brand Motion scroll story (2026-12-05): the feature section's
+  // layers — photo, heading, body — assemble in 3D as the section
+  // scrolls through the viewport, driven by a GSAP ScrollTrigger
+  // scrub timeline (fx-kit.js), not a one-shot reveal. The photo
+  // swings in from depth, the heading and body follow in sequence;
+  // scrolling back reverses the build. Starting states are set in JS
+  // only, so reduced motion or no JS leaves the finished section.
+  "scene-assemble": "Feature sections assemble in 3D as you scroll through them — photo swings in from depth, heading and body follow (scrubbed timeline).",
 };
 
 const LEADING_NUMBER = /^[\d,]+(?:\.\d+)?/;
@@ -57,8 +66,10 @@ const photoItems = (s: PlanSection) => s.items.filter((i) => i.image?.kind === "
 
 /** Pick the site's motion set from the plan alone — pure and
  *  deterministic, so the converter, the preview and the gate agree.
- *  kinetic-type and overshoot ship on every site; the rest only when
- *  the plan has the section that carries them. hero-zoom is the
+ *  kinetic-type and overshoot ship on every site; scene-assemble
+ *  ships whenever the plan has an about section (the converter
+ *  renders it as a feature section); the rest only when the plan
+ *  has the section that carries them. hero-zoom is the
  *  phone-first entrance: the hero photo settles from a slight scale on
  *  load (pure CSS, no JS library needed), so the effect reads at 390px
  *  the moment the page opens instead of only on desktop scroll. */
@@ -81,6 +92,13 @@ export function pickMotionEffects(plan: SitePlan): MotionEffect[] {
     .some((i) => LEADING_NUMBER.test(i.text.trim()));
 
   const picked = new Set<MotionEffect>(["kinetic-type", "overshoot"]);
+  // Scroll story (Brand Motion, 2026-12-05): an about section becomes
+  // a feature section in the converter, and the feature is the
+  // section whose layers assemble as you scroll — photo, heading,
+  // body, in sequence. Picked whenever the plan has one, so the
+  // scroll story is a signature of the generator like kinetic-type
+  // is on load; the other effects still vary per site.
+  if (sections.some((s) => s.type === "about")) picked.add("scene-assemble");
   if (heroPhoto) {
     picked.add("parallax");
     picked.add("mask-reveal");

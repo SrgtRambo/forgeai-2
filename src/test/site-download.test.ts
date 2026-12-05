@@ -268,6 +268,20 @@ describe("GET /api/site/download", () => {
       images: unknown[];
     };
     expect(siteJson.images.length).toBeGreaterThan(0);
+    // Brand Motion (2026-12-05): the download ships agent-readable
+    // build notes — an enriched README and an AGENTS.md — generated
+    // from the spec, naming the business, the palette and the motion.
+    expect(names).toContain("README.md");
+    expect(names).toContain("AGENTS.md");
+    const readme = await zip.file("README.md")!.async("string");
+    expect(readme).toContain("Northside Bike Works");
+    expect(readme).toMatch(/accent #[0-9a-f]{6}/i);
+    expect(readme).toContain("## Motion");
+    expect(readme).toContain("scene-assemble");
+    const agents = await zip.file("AGENTS.md")!.async("string");
+    expect(agents).toContain("# AGENTS.md — Northside Bike Works");
+    expect(agents).toContain("## Motion system");
+    expect(agents).toContain("scene-assemble");
   });
 
   it("still returns a ZIP when a photo will not download — the photo is dropped, not faked", async () => {

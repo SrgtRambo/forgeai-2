@@ -40,7 +40,7 @@ export const variants = {
       const attribution = esc(content.attribution || "");
       if (!url) return "";
       return `
-        <section class="interlude fullbleed" data-pin="interlude" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="interlude-quote">
+        <section class="interlude fullbleed" data-reveal="interlude" style="--space-unit:${space(density)};--radius:${radius(rad)};" aria-labelledby="interlude-quote">
           <div class="interlude-media"><img src="${esc(url)}" alt="${alt}" loading="lazy" decoding="async"></div>
           <div class="interlude-overlay">
             ${quote ? `<blockquote id="interlude-quote" class="interlude-quote">&ldquo;${quote}&rdquo;</blockquote>` : ""}

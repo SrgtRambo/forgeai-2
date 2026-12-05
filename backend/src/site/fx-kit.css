@@ -7,7 +7,8 @@
        FAQ accordion (.faq-question), tilt cards, stat counters, marquee
        (logos), gallery carousel, hero variants: all already in build.js.
    Included: header shadow, sticky stacking cards, marquee, testimonial
-   carousel. --fx-accent is set per site by buildSite (appended after
+   carousel, scene assembly (Brand Motion scroll story: feature
+   sections build in 3D as they scroll through). --fx-accent is set per site by buildSite (appended after
    this file); the default below is only a fallback.
    Base state is always the finished, readable state: nothing here hides
    content on its own. prefers-reduced-motion disables every animation.
@@ -290,6 +291,28 @@ html.motion-ready main section.revealed.fx-line-draw h2::after {
 }
 .fx-line-draw.steps-vertical h2::after {
   margin-left: 0;
+}
+
+/* Scene assembly (.fx-scene-assemble on a feature section): the
+   Brand Motion scroll story — the section's layers build in 3D as it
+   scrolls through the viewport, driven by a scrubbed GSAP timeline
+   in fx-kit.js. The perspective lives here (the timeline only sets
+   transforms); the inner wrapper keeps preserve-3d so the photo's
+   translateZ actually recedes instead of flattening into the plane.
+   No starting states in CSS: fx-kit.js sets them in JS only, so a
+   kit that never runs (or reduced motion) leaves the finished
+   section. On a phone the perspective is shallower, matching the
+   halved depth the timeline uses at 767px and below. */
+.fx-scene-assemble {
+  perspective: 1200px;
+}
+.fx-scene-assemble .feature-inner {
+  transform-style: preserve-3d;
+}
+@media (max-width: 767px) {
+  .fx-scene-assemble {
+    perspective: 800px;
+  }
 }
 
 /* ------------------------------------------------------------------ */

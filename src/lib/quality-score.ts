@@ -512,19 +512,28 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
   // toggle in the nav markup and the mobile rules (collapse under
   // 768px) plus the horizontal-overflow guard in its CSS. A template
   // change that drops any of those fails here instead of on a phone.
+  // The menu is a full-screen overlay (Brand Motion phone-first,
+  // 2026-12-05), not a dropdown: the CSS must carry the fixed
+  // full-viewport menu, the staggered link entrance, and the body
+  // scroll lock that keeps the page behind it still.
   const css = String(files["css/site.css"] ?? "");
   const homeHtml = String(files["index.html"] ?? "");
   const navToggle = /class="nav-toggle"/.test(homeHtml);
   const navRules = /@media \(max-width: ?768px\)/.test(css) && /\.nav-toggle/.test(css) && /\.nav-open/.test(css);
   const overflowGuard = /overflow-x:\s*clip/.test(css);
+  const fullscreenMenu =
+    /\.nav-menu\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0/.test(css) &&
+    /fx-nav-link-in/.test(css) &&
+    /body\.nav-locked\s*\{\s*overflow:\s*hidden/.test(css);
   checks.push({
-    id: "built-mobile-nav", label: "Built site has a collapsing mobile nav and no-overflow guard", weight: 5,
-    passed: navToggle && navRules && overflowGuard,
+    id: "built-mobile-nav", label: "Built site has a full-screen mobile menu and no-overflow guard", weight: 5,
+    passed: navToggle && navRules && overflowGuard && fullscreenMenu,
     detail: [
       navToggle ? "" : "no .nav-toggle button in index.html",
       navRules ? "" : "CSS lacks the mobile nav rules",
       overflowGuard ? "" : "CSS lacks the overflow-x guard",
-    ].filter(Boolean).join("; ") || "hamburger toggle, mobile nav rules and overflow guard present",
+      fullscreenMenu ? "" : "mobile menu is not a full-screen overlay with staggered links and scroll lock",
+    ].filter(Boolean).join("; ") || "hamburger toggle, full-screen mobile menu, staggered links, scroll lock and overflow guard present",
   });
 
   // Fullness on the built output (2026-12-01): every built page has
@@ -579,13 +588,15 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     detail: emptyLists.length ? emptyLists.slice(0, 3).join("; ") : "every list in the built HTML has items",
   });
 
-  // Full-bleed photo interlude (2026-12-01, pinned 2026-12-02): the home
-  // page carries the near-full-screen photo with a review over it
-  // whenever the plan has a gallery photo — as a PINNED two-step
-  // sequence (the photo rises first, the quote only on continued
-  // scroll), not a joint fade. A converter change that drops it, or a
-  // template change that unwires the pin, fails here instead of on a
-  // phone.
+  // Full-bleed photo interlude (2026-12-01, pinned 2026-12-02, unpinned
+  // 2026-12-05): the home page carries the near-full-screen photo with
+  // a review over it whenever the plan has a gallery photo — as a
+  // scrubbed two-step sequence (the photo rises first, the quote only
+  // on continued scroll), not a joint fade and NOT a pin: the pin cost
+  // 0.88 CLS at engagement on every site with an interlude (measured
+  // on the northside regen), so the gate now fails a reintroduced pin.
+  // A converter change that drops the reveal, or a template change that
+  // unwires it, fails here instead of on a phone.
   const galleryPhoto = plan.pages
     .flatMap((p) => p.sections)
     .some((s) => s.type === "gallery" && s.items.some((i) => i.image?.kind === "photo"));
@@ -593,24 +604,28 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     const interlude = /<section[^>]*class="[^"]*\binterlude\b[^"]*"/.test(homeHtml);
     const interludeImg = /<section[^>]*class="[^"]*\binterlude\b[^"]*"[\s\S]*?<img\b/.test(homeHtml);
     const interludeQuote = /<blockquote[^>]*class="[^"]*interlude-quote[^"]*"/.test(homeHtml);
-    const interludePin = /<section[^>]*\bdata-pin="interlude"/.test(homeHtml);
+    const interludeReveal = /<section[^>]*\bdata-reveal="interlude"/.test(homeHtml);
     const fxJs = String(files["js/fx.js"] ?? "");
-    const pinWired = fxJs.includes("interlude-pin") && /ScrollTrigger/.test(fxJs) && /\.interlude\.fullbleed\[data-pin/.test(fxJs);
-    // The pin timeline sets the overlay's starting state in JS only;
+    const revealWired = fxJs.includes("interlude-reveal") && /ScrollTrigger/.test(fxJs) && /\.interlude\.fullbleed\[data-reveal/.test(fxJs);
+    // The reveal must not pin: pin engagement cost 0.88 CLS on the
+    // northside regen, so a reintroduced pin fails the gate.
+    const noPin = !/pin:\s*true/.test(fxJs);
+    // The reveal timeline sets the overlay's starting state in JS only;
     // a CSS rule that hides it until reveal would leave the quote
     // invisible when the timeline never runs.
     const noHiddenOverlay = !css.includes(".interlude-overlay { opacity:0");
     checks.push({
-      id: "built-interlude", label: "Built home page has the pinned photo interlude — photo rises first, quote after, on continued scroll", weight: 5,
-      passed: interlude && interludeImg && interludeQuote && interludePin && pinWired && noHiddenOverlay,
+      id: "built-interlude", label: "Built home page has the photo interlude reveal — photo rises first, quote after, as you scroll past (no pin)", weight: 5,
+      passed: interlude && interludeImg && interludeQuote && interludeReveal && revealWired && noPin && noHiddenOverlay,
       detail: [
         interlude ? "" : "no interlude section in index.html",
         interludeImg ? "" : "interlude has no photo",
         interludeQuote ? "" : "interlude has no review quote",
-        interludePin ? "" : "interlude section lacks data-pin=\"interlude\"",
-        pinWired ? "" : "js/fx.js lacks the pinned interlude ScrollTrigger sequence",
+        interludeReveal ? "" : "interlude section lacks data-reveal=\"interlude\"",
+        revealWired ? "" : "js/fx.js lacks the interlude reveal ScrollTrigger sequence",
+        noPin ? "" : "js/fx.js pins the interlude (0.88 CLS at pin engagement)",
         noHiddenOverlay ? "" : "CSS still hides the interlude overlay until reveal",
-      ].filter(Boolean).join("; ") || "pinned interlude with photo and review present in index.html",
+      ].filter(Boolean).join("; ") || "interlude reveal with photo and review present in index.html",
     });
   }
 
@@ -622,6 +637,7 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
   // picks it. The depth hero moves on its own data-depth layers
   // instead of data-parallax, so either counts for parallax.
   const fxCss = String(files["css/fx.css"] ?? "");
+  const fxJs = String(files["js/fx.js"] ?? "");
   const appJs = String(files["js/app.js"] ?? "");
   const allHtml = htmlFiles.map(([, content]) => String(content)).join("\n");
   const heroPhotoRendered = /<section[^>]*class="[^"]*\bhero\b[^"]*"[\s\S]*?<img\b/.test(homeHtml);
@@ -673,6 +689,14 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
           motionFailures.push("hero-zoom: hero photo renders but the load-zoom class or rule is missing");
         }
         break;
+      case "scene-assemble":
+        // Brand Motion scroll story (2026-12-05): the feature section
+        // carries the class, the kit carries the perspective rule, and
+        // fx.js carries the scrubbed assembly timeline.
+        if (!/fx-scene-assemble/.test(allHtml) || !/\.fx-scene-assemble/.test(fxCss) || !/scene-assemble/.test(fxJs)) {
+          motionFailures.push("scene-assemble: section class, kit rule or fx.js wiring missing");
+        }
+        break;
     }
   }
   checks.push({
@@ -680,6 +704,127 @@ export function scoreBuilt(files: Record<string, unknown>, plan: SitePlan): Qual
     passed: motionFailures.length === 0,
     detail: motionFailures.length ? motionFailures.slice(0, 3).join("; ") : `${effects.length} effect(s) picked and present: ${effects.join(", ")}`,
   });
+
+  // Smooth scroll (Brand Motion, 2026-12-05): Lenis is vendored and
+  // wired on every site — a kit that silently drops it ships a site
+  // with no smooth scroll and no scroll stories (the 2026-12-01
+  // motionless-site failure). The vendor file must be in the build,
+  // fx.js must contain the Lenis wiring with its reduced-motion
+  // guard, and the page must configure smooth: true.
+  {
+    const lenisVendor = String(files["js/vendor/lenis.min.js"] ?? "").length > 1000;
+    const lenisWired = /new window\.Lenis/.test(fxJs) && /prefers-reduced-motion: reduce/.test(fxJs);
+    const smoothConfigured = /window\.FORGE_EFFECTS\s*=\s*\{[^}]*"smooth":\s*true/.test(allHtml);
+    checks.push({
+      id: "built-smooth-scroll", label: "Built site wires Lenis smooth scroll with a reduced-motion guard", weight: 5,
+      passed: lenisVendor && lenisWired && smoothConfigured,
+      detail: [
+        lenisVendor ? "" : "js/vendor/lenis.min.js missing from the build",
+        lenisWired ? "" : "fx.js lacks the Lenis wiring or its reduced-motion guard",
+        smoothConfigured ? "" : "no window.FORGE_EFFECTS smooth: true in the built pages",
+      ].filter(Boolean).join("; ") || "Lenis vendored, wired in fx.js with reduced-motion guard, smooth: true configured",
+    });
+  }
+
+  // Performance budget (Brand Motion, 2026-12-05): performance is a
+  // feature, not an afterthought. The budget is enforced on the built
+  // files — no render-blocking external scripts or stylesheets, the
+  // hero image eager (it is the LCP element), below-fold images lazy,
+  // and the JS/CSS payload under the measured budget (vendor GSAP +
+  // ScrollTrigger + Lenis ~140KB, app.js ~53KB, fx.js ~17KB, store.js
+  // ~15KB on shop sites; budgets set with headroom from the Dec 2026
+  // regen). Real CLS/LCP numbers are measured on regenerated sites,
+  // never asserted from this static check alone.
+  {
+    const perfFailures: string[] = [];
+    // No render-blocking external scripts: every <script src> must
+    // carry defer or async. Inline config scripts (no src) are tiny
+    // and run before the deferred app.js by design.
+    for (const [path, content] of htmlFiles) {
+      const html = String(content);
+      for (const m of html.matchAll(/<script\b([^>]*)>/g)) {
+        const attrs = m[1]!;
+        if (/src=/.test(attrs) && !/\b(defer|async)\b/.test(attrs)) {
+          perfFailures.push(`${path}: render-blocking script ${attrs.trim().slice(0, 60)}`);
+        }
+      }
+      // No external stylesheets: all CSS is local (the Google Fonts
+      // stylesheet is never emitted — fonts fall back to system stacks).
+      if (/<link[^>]*rel="stylesheet"[^>]*href="https?:/.test(html)) {
+        perfFailures.push(`${path}: external render-blocking stylesheet`);
+      }
+    }
+    // Hero image eager + fetchpriority (it is the LCP element);
+    // every other image lazy.
+    const heroSection = /<section[^>]*class="[^"]*\bhero\b[^"]*"[\s\S]*?<\/section>/.exec(homeHtml)?.[0] ?? "";
+    const heroImgs = [...heroSection.matchAll(/<img\b[^>]*>/g)].map((m) => m[0]);
+    if (heroImgs.length > 0) {
+      const first = heroImgs[0]!;
+      if (!/loading="eager"/.test(first) || !/fetchpriority="high"/.test(first)) {
+        perfFailures.push("hero image is not eager with fetchpriority high");
+      }
+    }
+    for (const [path, content] of htmlFiles) {
+      const html = String(content);
+      // Strip every hero section (its first image is eager by
+      // design), then every remaining <img> must be lazy.
+      const withoutHero = html.replace(/<section[^>]*class="[^"]*\bhero\b[^"]*"[\s\S]*?<\/section>/g, "");
+      for (const m of withoutHero.matchAll(/<img\b[^>]*>/g)) {
+        if (!/loading="lazy"/.test(m[0])) perfFailures.push(`${path}: non-hero <img> without loading="lazy"`);
+      }
+      // Every photo reserves its space: width+height from the probed
+      // bytes (buildSite stamps them). A lazy photo with no reserved
+      // space pushes the page down when it loads — measured 0.88 CLS
+      // on a regenerated site, all of it from unreserved gallery photos.
+      for (const m of html.matchAll(/<img\b[^>]*>/g)) {
+        if (!/\swidth="\d+"/.test(m[0]) || !/\sheight="\d+"/.test(m[0])) {
+          perfFailures.push(`${path}: <img> without width+height (${m[0].slice(0, 80)})`);
+        }
+      }
+    }
+    // Payload budgets (bytes, measured Dec 2026 regen + headroom).
+    const jsBytes = Object.entries(files)
+      .filter(([p]) => p.startsWith("js/") && p.endsWith(".js"))
+      .reduce((n, [, c]) => n + String(c).length, 0);
+    const cssBytes = Object.entries(files)
+      .filter(([p]) => p.startsWith("css/") && p.endsWith(".css"))
+      .reduce((n, [, c]) => n + String(c).length, 0);
+    if (jsBytes > 250_000) perfFailures.push(`JS payload ${jsBytes} bytes exceeds the 250KB budget`);
+    if (cssBytes > 100_000) perfFailures.push(`CSS payload ${cssBytes} bytes exceeds the 100KB budget`);
+    checks.push({
+      id: "built-performance", label: "Built site meets the performance budget — deferred scripts, eager hero, lazy images with reserved space, JS under 250KB, CSS under 100KB", weight: 10,
+      passed: perfFailures.length === 0,
+      detail: perfFailures.length ? perfFailures.slice(0, 3).join("; ") : `JS ${jsBytes} bytes, CSS ${cssBytes} bytes, hero eager, images lazy with width+height`,
+    });
+  }
+
+  // Agent-readable build notes (Brand Motion, 2026-12-05): every
+  // built site ships a README and an AGENTS.md a coding agent reads
+  // first, generated from the spec — the README names the business,
+  // the palette accent and the motion effects; AGENTS.md states the
+  // motion system and the file layout as rules.
+  {
+    const readme = typeof files["README.md"] === "string" ? String(files["README.md"]) : "";
+    const agents = typeof files["AGENTS.md"] === "string" ? String(files["AGENTS.md"]) : "";
+    const noteFailures: string[] = [];
+    if (!readme) noteFailures.push("no README.md in the build");
+    else {
+      if (!readme.includes(plan.businessName)) noteFailures.push("README.md does not name the business");
+      if (!/accent #[0-9a-f]{6}/i.test(readme)) noteFailures.push("README.md does not list the palette accent");
+      const missingEffects = effects.filter((e) => !readme.includes(e));
+      if (missingEffects.length) noteFailures.push(`README.md does not list motion effect(s): ${missingEffects.join(", ")}`);
+    }
+    if (!agents) noteFailures.push("no AGENTS.md in the build");
+    else {
+      if (!/Motion system/.test(agents)) noteFailures.push("AGENTS.md does not describe the motion system");
+      if (!/## Layout/.test(agents)) noteFailures.push("AGENTS.md does not describe the file layout");
+    }
+    checks.push({
+      id: "built-build-notes", label: "Built site ships agent-readable build notes — README + AGENTS.md from the spec", weight: 5,
+      passed: noteFailures.length === 0,
+      detail: noteFailures.length ? noteFailures.slice(0, 3).join("; ") : "README.md + AGENTS.md present, business + palette + motion named",
+    });
+  }
 
   // Design rules (2026-12-02, design-terms reel): the template's
   // promises, checked against the built output — 65ch body copy,

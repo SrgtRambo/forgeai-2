@@ -19,7 +19,16 @@ import { sampleStoreRequest } from "../../lib/website-request";
 import { northsidePlan, northsideRequest } from "../northside-plan-fixture";
 
 const PROJECT_ID = "00000000-0000-4000-8000-000000000001";
-const FAKE_JPEG = Buffer.from("fake-jpeg-bytes");
+// A minimal valid JPEG (SOI + APP0 + DQT + SOF0, 600x480) — not arbitrary
+// bytes: buildSite probes dimensions from the buffer and stamps
+// width+height onto every <img>, so the fixture must carry bytes the
+// probe can read, exactly as a real downloaded photo does.
+const FAKE_JPEG = Buffer.from([
+  0xff, 0xd8,
+  0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+  0xff, 0xdb, 0x00, 0x06, 0x01, 0x01, 0x01, 0x01,
+  0xff, 0xc0, 0x00, 0x10, 0x08, 0x01, 0xe0, 0x02, 0x58, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+]);
 
 async function buildGolden(briefId: string) {
   const brief = EVAL_BRIEFS.find((b) => b.id === briefId)!;
@@ -80,6 +89,22 @@ describe("generation quality gate", () => {
       expect(String(files["css/site.css"])).toContain("@media (max-width: 768px)");
       expect(String(files["css/site.css"])).toContain("overflow-x: clip");
       expect(String(files["index.html"])).toContain("<img");
+      // Brand Motion (2026-12-05): the scroll story lands, the hero
+      // is eager (it is the LCP element), the mobile menu is a
+      // full-screen overlay, and the build ships agent-readable notes.
+      expect(String(files["index.html"])).toContain("fx-scene-assemble");
+      expect(String(files["index.html"])).toContain('loading="eager" fetchpriority="high"');
+      // Reserved image space (Brand Motion performance, 2026-12-05):
+      // every photo ships width+height from the probed bytes.
+      expect(String(files["index.html"])).toContain('width="600" height="480"');
+      expect(String(files["css/site.css"])).toContain("position:fixed; inset:0;");
+      expect(String(files["css/site.css"])).toContain("fx-nav-link-in");
+      expect(String(files["css/site.css"])).toContain("body.nav-locked");
+      expect(files["AGENTS.md"]).toBeTruthy();
+      expect(String(files["AGENTS.md"])).toContain("Motion system");
+      expect(String(files["README.md"])).toContain(brief.request.name);
+      expect(String(files["README.md"])).toMatch(/accent #[0-9a-f]{6}/i);
+      expect(String(files["README.md"])).toContain("scene-assemble");
       // Per-brief scores, for the gate report (and the commit message).
       console.log(`[quality-gate] ${brief.id}: draft ${draft.score}, built ${combined.score} (min ${brief.minimum})`);
     });
@@ -118,15 +143,26 @@ describe("generation quality gate", () => {
     expect(failedIds(score)).toContain("built-interlude");
   });
 
-  it("northside: a built home page whose interlude lost its pin fails built-interlude", async () => {
+  it("northside: a built home page whose interlude lost its reveal fails built-interlude", async () => {
     // Live 2026-12-02: the interlude "didnt have effect" — photo and
-    // quote faded in together. The gate must fail when the pin wiring
-    // is stripped even though the photo and quote are still there.
+    // quote faded in together. The gate must fail when the reveal
+    // wiring is stripped even though the photo and quote are still there.
     const { brief, plan, files } = await buildGolden("northside");
-    const unpinned = String(files["index.html"]).replace(' data-pin="interlude"', "");
-    const broken = { ...files, "index.html": unpinned, "js/fx.js": String(files["js/fx.js"]).replace("interlude-pin", "interlude") };
+    const unrevealed = String(files["index.html"]).replace(' data-reveal="interlude"', "");
+    const broken = { ...files, "index.html": unrevealed, "js/fx.js": String(files["js/fx.js"]).replace("interlude-reveal", "interlude") };
     const score = scoreCandidate(plan, brief.request, broken);
     expect(failedIds(score)).toContain("built-interlude");
+  });
+
+  it("northside: a built home page whose interlude regained a pin fails built-interlude", async () => {
+    // Brand Motion performance (2026-12-05): the pin cost 0.88 CLS at
+    // engagement on the northside regen, so the gate fails a
+    // reintroduced pin even though the reveal is otherwise intact.
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = { ...files, "js/fx.js": String(files["js/fx.js"]).replace("scrub: 0.6", "scrub: 0.6,\n          pin: true") };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-interlude");
+    expect(score.checks.find((c) => c.id === "built-interlude")!.detail).toContain("pins the interlude");
   });
 
   it("northside: missing a requested section fails features-complete", () => {
@@ -585,6 +621,134 @@ describe("generation quality gate", () => {
     const score = scoreCandidate(plan, brief.request, broken);
     expect(failedIds(score)).toContain("built-phone-motion");
     expect(score.checks.find((c) => c.id === "built-phone-motion")!.detail).toContain("fx-hero-zoom");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built feature section without its scene-assemble class fails built-motion-effects", async () => {
+    // Brand Motion scroll story (2026-12-05): the converter picked
+    // scene-assemble for the about section; a build that drops the
+    // class ships the pick as a dead promise. The class lands on
+    // every feature section (home and about pages), so the break
+    // strips it from all built pages.
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = Object.fromEntries(
+      Object.entries(files).map(([path, content]) => [
+        path,
+        typeof content === "string" ? content.replaceAll("fx-scene-assemble", "fx-scene-gone") : content,
+      ]),
+    );
+    expect(String(files["index.html"])).toContain("fx-scene-assemble");
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-motion-effects");
+    expect(score.checks.find((c) => c.id === "built-motion-effects")!.detail).toContain("scene-assemble");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built site without the Lenis vendor file fails built-smooth-scroll", async () => {
+    // Smooth scroll is a load-bearing part of the kit: a build that
+    // drops the vendored Lenis ships a site with no smooth scroll
+    // and no scroll stories.
+    const { brief, plan, files } = await buildGolden("northside");
+    expect(files["js/vendor/lenis.min.js"]).toBeTruthy();
+    const broken = { ...files };
+    delete broken["js/vendor/lenis.min.js"];
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-smooth-scroll");
+    expect(score.checks.find((c) => c.id === "built-smooth-scroll")!.detail).toContain("lenis.min.js");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built hero image back on lazy fails built-performance", async () => {
+    // The hero image is the LCP element: it must load eager with
+    // fetchpriority high, never lazy.
+    const { brief, plan, files } = await buildGolden("northside");
+    expect(String(files["index.html"])).toContain('loading="eager" fetchpriority="high"');
+    const broken = {
+      ...files,
+      "index.html": String(files["index.html"]).replace('loading="eager" fetchpriority="high"', 'loading="lazy"'),
+    };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-performance");
+    expect(score.checks.find((c) => c.id === "built-performance")!.detail).toContain("hero image is not eager");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built image without width+height fails built-performance", async () => {
+    // Brand Motion performance (2026-12-05): a lazy photo with no
+    // reserved space pushes the page down when it loads — measured
+    // 0.88 CLS on a regenerated site. Stripping the stamped
+    // dimensions must fail the budget, not ship silently.
+    const { brief, plan, files } = await buildGolden("northside");
+    expect(String(files["index.html"])).toContain('width="600" height="480"');
+    const broken = {
+      ...files,
+      "index.html": String(files["index.html"]).replace(/\swidth="\d+"\sheight="\d+"/g, ""),
+    };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-performance");
+    expect(score.checks.find((c) => c.id === "built-performance")!.detail).toContain("without width+height");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a render-blocking external script fails built-performance", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = {
+      ...files,
+      "index.html": String(files["index.html"]).replace("</head>", '<script src="https://example.com/blocking.js"></script>\n</head>'),
+    };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-performance");
+    expect(score.checks.find((c) => c.id === "built-performance")!.detail).toContain("render-blocking script");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a JS payload over the 250KB budget fails built-performance", async () => {
+    // The budget is set from the measured Dec 2026 regen (~209KB for
+    // northside) with headroom; a 300KB script is a real regression,
+    // not a rounding error — the check must fire on the total.
+    const { brief, plan, files } = await buildGolden("northside");
+    const broken = { ...files, "js/huge.js": "x".repeat(300_000) };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-performance");
+    expect(score.checks.find((c) => c.id === "built-performance")!.detail).toMatch(/exceeds the 250KB budget/);
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a mobile menu demoted to a dropdown fails built-mobile-nav", async () => {
+    // Brand Motion phone-first (2026-12-05): the menu is a
+    // full-screen overlay. A build that drops it back to an
+    // absolute dropdown under the header fails here, not on a phone.
+    const { brief, plan, files } = await buildGolden("northside");
+    expect(String(files["css/site.css"])).toContain("position:fixed; inset:0;");
+    const broken = {
+      ...files,
+      "css/site.css": String(files["css/site.css"]).replace("position:fixed; inset:0;", "position:absolute; top:100%;"),
+    };
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-mobile-nav");
+    expect(score.checks.find((c) => c.id === "built-mobile-nav")!.detail).toContain("full-screen overlay");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built site without AGENTS.md fails built-build-notes", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    expect(files["AGENTS.md"]).toBeTruthy();
+    const broken = { ...files };
+    delete broken["AGENTS.md"];
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-build-notes");
+    expect(score.checks.find((c) => c.id === "built-build-notes")!.detail).toContain("no AGENTS.md");
+    expect(score.score).toBeLessThan(100);
+  });
+
+  it("northside: a built site without README.md fails built-build-notes", async () => {
+    const { brief, plan, files } = await buildGolden("northside");
+    expect(files["README.md"]).toBeTruthy();
+    const broken = { ...files };
+    delete broken["README.md"];
+    const score = scoreCandidate(plan, brief.request, broken);
+    expect(failedIds(score)).toContain("built-build-notes");
+    expect(score.checks.find((c) => c.id === "built-build-notes")!.detail).toContain("no README.md");
     expect(score.score).toBeLessThan(100);
   });
 
