@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { findContradictions, reconcile } from "../lib/website-request";
 import { toPhoto, photoFinder, resetOpenverseCache, resetRecentPhotos, openverseCacheKey } from "../lib/openverse.server";
 import { attachImages } from "../lib/forge-generate.server";
-import { countMismatch, photoRequirementIssue } from "../lib/site-validate";
+import { countMismatch, photoFallbackNotice, photoRequirementIssue } from "../lib/site-validate";
 import { cleanImage } from "../lib/site-images";
 import { emptyRequest } from "../lib/website-request";
 import type { SitePlan, PlanSection } from "../lib/site-plan";
@@ -287,10 +287,13 @@ describe("gallery and counts", () => {
     // wording: an empty gallery is never rendered, so the drop can never
     // silently ship one.
     expect(photoRequirementIssue(out, { ...req, description: "x" })).toMatch(/gallery.*empty|empty/);
-    // And a draft with no real photo anywhere fails, gallery or not.
+    // A draft with no photo anywhere and none required composes text-first; it says so plainly.
     const noPhoto = { pages: [{ key: "home", label: "Home", sections: [sec("hero", "Hero", 0)] }], sections: [sec("hero", "Hero", 0)] } as unknown as SitePlan;
     const out2 = await attachImages(noPhoto, { industry: "Bicycle repair", name: "N" }, null);
-    expect(photoRequirementIssue(out2, { ...emptyRequest(), features: ["contact-form"] })).toMatch(/No licensed photo/);
+    expect(photoRequirementIssue(out2, { ...emptyRequest(), features: ["contact-form"] })).toBeNull();
+    expect(photoFallbackNotice(out2, { ...emptyRequest(), features: ["contact-form"] })).toMatch(/text-first/);
+    expect(photoRequirementIssue(out2, { ...emptyRequest(), description: "We want real photos only" })).toMatch(/real photos/);
+    expect(photoFallbackNotice(out2, { ...emptyRequest(), description: "We want real photos only" })).toBeNull();
   });
   it("keeps the gallery items that got photos and drops only the ones that did not", async () => {
     const g = sec("gallery", "Gallery", 3);

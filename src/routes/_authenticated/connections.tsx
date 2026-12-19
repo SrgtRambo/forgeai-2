@@ -121,20 +121,21 @@ function ConnectionsPage() {
         <ul className="mt-3 divide-y divide-border border-y border-border">
           {APPS.map((a) => {
             const c = apps?.[a.id];
+            const unknown = loaded && apps === null;
             return (
               <li key={a.id} className="flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <p className="font-medium">{a.name} <span className="ml-2 text-sm font-normal text-muted-foreground">{!loaded ? "Checking…" : c ? `Connected${c.account ? ` as ${c.account}` : ""}` : "Not connected"}</span></p>
+                  <p className="font-medium">{a.name} <span className="ml-2 text-sm font-normal text-muted-foreground">{!loaded ? "Checking…" : unknown ? "Couldn't check" : c ? `Connected${c.account ? ` as ${c.account}` : ""}` : "Not connected"}</span></p>
                   <p className="text-sm text-muted-foreground">{a.does}</p>
                 </div>
-                <Button type="button" variant={c ? "outline" : "default"} size="sm" disabled={!loaded || busy === a.id} onClick={() => void toggle(a.id, !!c)} aria-label={`${c ? "Disconnect" : "Connect"} ${a.name}`}>
+                <Button type="button" variant={c ? "outline" : "default"} size="sm" disabled={!loaded || unknown || busy === a.id} onClick={() => void toggle(a.id, !!c)} aria-label={`${c ? "Disconnect" : "Connect"} ${a.name}`}>
                   {c ? "Disconnect" : "Connect"}
                 </Button>
               </li>
             );
           })}
         </ul>
-        {loaded && apps === null && <p className="mt-3 text-sm text-muted-foreground">Your connections could not be read right now, so all show as not connected.</p>}
+        {loaded && apps === null && <p className="mt-3 text-sm text-muted-foreground">Your connections could not be read right now, so their state is unknown, not necessarily disconnected. <button type="button" className="text-primary underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => { setLoaded(false); void refresh(); }}>Check again</button></p>}
       </section>
 
       <section aria-labelledby="import" className="mt-12 grid gap-6 lg:grid-cols-[1fr_1.2fr]">

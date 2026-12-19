@@ -150,10 +150,17 @@ export function photoRequirementIssue(plan: SitePlan, req: WebsiteRequest): stri
   if (!hasRealPhoto && REQUIRES_PHOTOS.test(personText(req))) {
     return "The brief requires real photos, but no relevant photo with a licence that allows commercial use and adaptation could be loaded.";
   }
-  if (!hasRealPhoto) {
-    return "No licensed photo could be loaded for this site — real photos are needed, and the site would ship without any.";
-  }
+  // Photos are optional here (no gallery, store or "real photos" requirement):
+  // the site composes text-first and photoFallbackNotice tells the person.
   return null;
+}
+
+/** Plain notice for a draft that carries no photo because none was required and none loaded; otherwise null. */
+export function photoFallbackNotice(plan: SitePlan, req: WebsiteRequest): string | null {
+  const hasRealPhoto = plan.sections.some((s) => s.image?.kind === "photo" || s.items.some((i) => i.image?.kind === "photo"))
+    || !!plan.store?.products.some((p) => p.image?.kind === "photo");
+  if (hasRealPhoto || photoRequirementIssue(plan, req)) return null;
+  return "No relevant licensed photo could be loaded, so this draft is text-first with no photos. Nothing was substituted. Generate again to retry photos, or require real photos in the brief to make that a hard rule.";
 }
 
 const NUMBER_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };

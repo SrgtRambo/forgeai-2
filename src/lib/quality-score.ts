@@ -14,7 +14,7 @@ import { photoTitleMatchesStrict } from "./site-images";
 import {
   containsPhrase, isInventedEmail, isInventedPhone, isInventedPrice, QUOTE_ATTRIBUTION, sourceContacts,
 } from "./site-validate";
-import { countMismatch } from "./site-validate";
+import { countMismatch, photoRequirementIssue } from "./site-validate";
 import { COLOR_OPTIONS, PAGE_OPTIONS, personText, refusesPrices, type WebsiteRequest } from "./website-request";
 import { fingerprintsDistinct, planFingerprint, type SiteFingerprint } from "./variety";
 import type { PlanSection, SitePlan } from "./site-plan";
@@ -381,13 +381,15 @@ export function scoreDraft(plan: SitePlan, req: WebsiteRequest, opts?: { recentF
     .flatMap((s) => s.items)
     .filter((i) => i.image?.kind === "photo").length;
   const wantsGallery = req.features.includes("gallery");
+  // Photos optional (nothing in the brief needs them) and none loaded: a deliberate text-first draft, not a defect.
+  const textFirstOk = realPhotos === 0 && imaged.length === 0 && photoRequirementIssue(plan, req) === null;
   checks.push({
     id: "images-credited", label: "Real images with credits, no placeholders", weight: 10,
-    passed: bareItems.length === 0 && badImages.length === 0 && realPhotos > 0 && (!wantsGallery || galleryPhotos > 0),
+    passed: bareItems.length === 0 && badImages.length === 0 && (realPhotos > 0 || textFirstOk) && (!wantsGallery || galleryPhotos > 0),
     detail: [
       bareItems.length ? `${bareItems.length} gallery item(s) with no image` : "",
       badImages.length ? `${badImages.length} image(s) uncredited or placeholder: ${badImages.map((b) => b.where).slice(0, 2).join("; ")}` : "",
-      realPhotos === 0 ? "no real photo in the draft" : "",
+      realPhotos === 0 && !textFirstOk ? "no real photo in the draft" : "",
       wantsGallery && galleryPhotos === 0 ? "gallery carries no real photo" : "",
     ].filter(Boolean).join("; ") || `${imaged.length} image(s), all credited`,
   });

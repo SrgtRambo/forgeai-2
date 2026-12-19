@@ -85,6 +85,8 @@ export function WebsiteBuilder(props: {
   // Per-provider failure summary from the server's 503 body, shown under
   // the generic error sentence and logged to the console (see generate()).
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
+  // Move keyboard/screen-reader focus to the failure box so the retry button is one Tab away.
+  useEffect(() => { if (errorText) document.getElementById("generation-error")?.focus(); }, [errorText]);
   const [report, setReport] = useState<{ checks: string[]; fixes: string[]; model: string; provider: string; qualityScore: number | null } | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -797,7 +799,7 @@ export function WebsiteBuilder(props: {
           ))}
         </ol>
         {errorText && (
-          <div className="mt-6 rounded-xl border border-destructive/40 bg-destructive/10 p-4" role="alert">
+          <div id="generation-error" tabIndex={-1} className="mt-6 rounded-xl border border-destructive/40 bg-destructive/10 p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" role="alert">
             <p className="text-sm">{errorText}</p>
             {errorDetails && <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Why it failed: {errorDetails}</p>}
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Your brief is kept as you left it. Nothing runs until you press Try again, and a retry starts a fresh draft — it does not resume the one that failed.</p>

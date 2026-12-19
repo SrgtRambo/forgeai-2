@@ -358,12 +358,20 @@ describe("forge generation", () => {
     expect(body.quality.checks.map((c: { id: string }) => c.id)).toContain("no-invented");
     expect(body.candidates).toEqual([{ provider: "openrouter", attempt: 1, score: body.quality.score }]);
   });
-  it("fails closed with a 422, never a photo-less draft, when no licensed photo loads", async () => {
+  it("composes text-first with a plain notice when photos are optional and none load", async () => {
     const { d } = mk(undefined, { photos: noPhotos });
     const r = await handleGenerate(req(), d);
+    expect(r.status).toBe(200);
+    const body = await r.json();
+    expect(JSON.stringify(body.plan.warnings)).toMatch(/text-first/);
+    expect(JSON.stringify(body.plan)).not.toMatch(/"kind":"photo"/);
+  });
+  it("still fails closed with a 422 when the brief requires real photos and none load", async () => {
+    const { d } = mk(undefined, { photos: noPhotos });
+    const r = await handleGenerate(req("Bearer t", { request: { ...request, description: `${request.description} We need real photos.` } }), d);
     expect(r.status).toBe(422);
     const body = await r.json();
-    expect(body.error).toMatch(/No licensed photo/);
+    expect(body.error).toMatch(/requires real photos|gallery|store/);
     expect(body.diagnostics).toMatch(/photo lookup/);
   });
   it("keeps the best draft instead of the first passing one", async () => {

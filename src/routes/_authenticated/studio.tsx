@@ -11,6 +11,8 @@ import { ProductBuilder } from "@/components/studio/product-builder";
 import { getAnyProject, type ProductCategory, type ProductPlan } from "@/lib/api";
 import { emptyWorkflow, type WorkflowPlan, type WorkflowRequest } from "@/lib/workflow-spec";
 import type { SitePlan } from "@/lib/site-plan";
+import { useAuthSession } from "@/lib/auth-store";
+import { clearBriefDraft, loadBriefDraft, saveBriefDraft } from "@/lib/draft-recovery";
 import { IMPORT_KEY } from "@/lib/google-client";
 import { TEXT_LIMITS, emptyRequest, requestFromBrief, type WebsiteRequest } from "@/lib/website-request";
 
@@ -95,6 +97,28 @@ function StudioPage() {
       .finally(() => setLoading(false));
   }, [projectId, savedId]);
 
+  // Browser-tab brief recovery, bound to the signed-in account. Restoring only
+  // refills the brief; it never generates or spends anything.
+  const { session: authSession } = useAuthSession();
+  const userId = authSession?.user.id ?? null;
+  const [recoverable, setRecoverable] = useState<WebsiteRequest | null>(null);
+  useEffect(() => {
+    if (!userId || projectId || building) { setRecoverable(null); return; }
+    setRecoverable(loadBriefDraft(userId));
+  }, [userId, projectId, building]);
+  useEffect(() => {
+    if (!userId || !building || category !== "website") return;
+    if (savedId) { clearBriefDraft(); return; }
+    const t = window.setTimeout(() => saveBriefDraft(userId, request), 400);
+    return () => window.clearTimeout(t);
+  }, [userId, building, category, savedId, request]);
+  function restoreDraft() {
+    if (!recoverable) return;
+    setRequest(recoverable); setPlan(null); setSavedId(null); setCategory("website"); setBuilding(true); setSession((n) => n + 1);
+    setRecoverable(null);
+  }
+  function discardDraft() { clearBriefDraft(); setRecoverable(null); }
+
   // A Google Doc the owner reviewed on Connections arrives here as the brief's description.
   useEffect(() => {
     if (projectId) return;
@@ -125,6 +149,7 @@ function StudioPage() {
   }, [building]);
 
   function newProject() {
+    clearBriefDraft();
     setRequest(emptyRequest());
     setPlan(null);
     setWfRequest(emptyWorkflow());
@@ -203,6 +228,17 @@ function StudioPage() {
         <p className="mt-4 text-sm text-muted-foreground" role="status">
           Opening your draft…
         </p>
+      )}
+
+      {recoverable && !building && (
+        <section className="mt-6 rounded-lg border border-border bg-card p-4" role="region" aria-label="Unfinished brief">
+          <p className="text-sm font-medium">You have an unfinished website brief{recoverable.name ? ` for “${recoverable.name}”` : ""} from this browser tab.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Restoring puts your answers back in the form. Nothing is generated or charged until you press Generate.</p>
+          <div className="mt-3 flex gap-2">
+            <Button type="button" size="sm" onClick={restoreDraft}>Restore brief</Button>
+            <Button type="button" size="sm" variant="outline" onClick={discardDraft}>Discard</Button>
+          </div>
+        </section>
       )}
 
       <div className="mt-8">

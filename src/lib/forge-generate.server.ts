@@ -12,7 +12,7 @@
 // 401/402/403 is skipped for an hour after the failure is observed in
 // this environment, instead of being retried on every generation.
 import { parsePlan, SECTION_TYPES, ACCENTS, type PlanSection, type SitePlan } from "./site-plan";
-import { checkPlan, photoRequirementIssue } from "./site-validate";
+import { checkPlan, photoFallbackNotice, photoRequirementIssue } from "./site-validate";
 import {
   BEST_OF_N_ACCEPT_SCORE, BEST_OF_N_MAX_CANDIDATES, failedCheckLabels, scoreDraft, type QualityScore,
 } from "./quality-score";
@@ -879,12 +879,12 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   const timeBudgetMs = deps.timeBudgetMs ?? GENERATION_TIME_BUDGET_MS;
   let timeBudgetHit = false;
   const successBody = (winner: Candidate) => ({
-    plan: { ...winner.plan, warnings: [] },
+    plan: { ...winner.plan, warnings: winner.plan.warnings.filter((w) => w.startsWith("No relevant licensed photo")) },
     provider: winner.provider,
     model: PROVIDERS.find((p) => p.id === winner.provider)!.model,
     fixes: winner.fixes,
     checks: winner.passed,
-    warnings: [],
+    warnings: winner.plan.warnings.filter((w) => w.startsWith("No relevant licensed photo")),
     quality: { score: winner.score.score, checks: winner.score.checks },
     candidates: candidates.map((c) => ({ provider: c.provider, attempt: c.attempt, score: c.score.score })),
     cost: costBody(budget, daily),
@@ -1060,6 +1060,8 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
           // live failure is invisible from outside, so the next failure
           // must name its cause instead of the generic "no usable photo".
           if (photoIssue) return json(422, { error: photoIssue, diagnostics: `photo lookup: no usable licensed photo (openverse/commons); ${finder ? finder.lastStatus() : "no finder"}; ${diagnostics.join("; ")}`.trim() });
+          const noPhotoNotice = photoIssue ? null : photoFallbackNotice(checked.plan, req);
+          if (noPhotoNotice && !checked.plan.warnings.includes(noPhotoNotice)) checked.plan = { ...checked.plan, warnings: [...checked.plan.warnings, noPhotoNotice] };
         }
         if (checked.issues.length) {
           logAttempt({ provider: provider.id, httpStatus: res.status, finishReason, usage: loggedUsage, estimatedCostUsd: attemptCost, parseOk: true, checkIssues: checked.issues, qualityScore: quality.score, outcome: "check_failed" });
