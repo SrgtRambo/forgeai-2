@@ -118,6 +118,18 @@ describe("DailySpendBudget", () => {
     expect(b.wouldExceed(0.2)).toBe(false);
     expect(b.wouldExceed(0.21)).toBe(true);
   });
+  it("floating-point sums at the cap are allowed; one ledger unit over is blocked", async () => {
+    expect(0.1 + 0.2 > 0.3).toBe(true); // the JS artefact this guards against
+    const a = await DailySpendBudget.load(0.3, new FakeStore(0.1), "2026-12-15");
+    expect(a.wouldExceed(0.2)).toBe(false);
+    expect(a.wouldExceed(0.200001)).toBe(true);
+    const b = await DailySpendBudget.load(0.3, new FakeStore(0.07), "2026-12-15");
+    expect(b.wouldExceed(0.23)).toBe(false);
+    expect(b.wouldExceed(0.230001)).toBe(true);
+    const c = await DailySpendBudget.load(1, new FakeStore(0.5), "2026-12-15");
+    expect(c.wouldExceed(0.4)).toBe(false); // non-boundary
+    expect(c.wouldExceed(0.6)).toBe(true);
+  });
   it("a failed write followed by a success never lowers or recounts the accounted total", async () => {
     const store = new FakeStore(0.3);
     const b = await DailySpendBudget.load(1, store, "2026-12-15");
@@ -333,6 +345,28 @@ describe("daily spend cap in generation", () => {
     // One authoritative amount: the ledger total, with no cumulative run spend added again.
     expect(body.cost.dailySpentUsd).toBeCloseTo(0.5 + sum, 4);
     expect(body.cost.estimatedUsd).toBeCloseTo(sum, 4);
+  });
+  it("two distinct sequential generations post two separate increments, then an unaffordable estimate is blocked before any provider call", async () => {
+    const store = new FakeStore(0.1);
+    const usage = { prompt_tokens: 2000, completion_tokens: 2000 };
+    const m1 = genMk(() => answer(usage), { dailySpend: store });
+    expect((await handleGenerate(genReq(), m1.d)).status).toBe(200);
+    const m2 = genMk(() => answer(usage), { dailySpend: store });
+    const r2 = await handleGenerate(genReq(), m2.d);
+    const b2 = await r2.json();
+    expect(r2.status).toBe(200);
+    expect(store.adds).toHaveLength(2);
+    expect(store.adds[0]?.cost).toBeCloseTo(0.0026, 6);
+    expect(store.adds[1]?.cost).toBeCloseTo(0.0026, 6);
+    expect(store.total).toBeCloseTo(0.1052, 6);
+    expect(b2.cost.dailySpentUsd).toBeCloseTo(0.1052, 6);
+    // Ledger nearly full: the next request is refused before the provider is called.
+    store.total = 0.998;
+    const m3 = genMk(() => answer(usage), { dailySpend: store });
+    const r3 = await handleGenerate(genReq(), m3.d);
+    expect(r3.status).toBe(429);
+    expect(m3.seen).toHaveLength(0);
+    expect(store.adds).toHaveLength(2);
   });
   it("is unenforced without a store, and says so in the cost object", async () => {
     const { d } = genMk(() => answer({ prompt_tokens: 2000, completion_tokens: 2000 }));

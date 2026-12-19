@@ -186,7 +186,8 @@ export class DailySpendBudget {
    *  unenforced budget. */
   wouldExceed(projectedUsd: number): boolean {
     if (!this.enforced || projectedUsd <= 0) return false;
-    return (this.spentUsd as number) + projectedUsd > this.capUsd;
+    // Tolerance covers binary floating-point noise only (e.g. 0.1 + 0.2 > 0.3), far below one ledger unit ($0.000001).
+    return (this.spentUsd as number) + projectedUsd - this.capUsd > 1e-9;
   }
 
   /** This run's charges whose ledger write failed (not in the ledger total). */
