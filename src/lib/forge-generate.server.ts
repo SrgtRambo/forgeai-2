@@ -24,8 +24,8 @@ import { SITE_DESIGN_SCHEMA } from "./site-design";
 import { isDistinctFromRecent, pickDirection, planFingerprint, randomVariationSeed, recentFingerprints, recordRecentFingerprint, type VisualDirection } from "./variety";
 import { inferBusinessType } from "./plan-to-spec";
 import {
-  DailySpendBudget, createSupabaseDailySpendStore, resolveDailySpendCapUsd, secondsUntilUtcMidnight, utcDayString,
-  type DailySpendStore,
+  DailySpendBudget, createSupabaseSpendGuard, gateSpend, resolveDailySpendCapUsd, secondsUntilUtcMidnight, utcDayString,
+  type DailySpendStore, type SpendGuard,
 } from "./daily-spend.server";
 
 export const LIMITS = { perUser: 20, perUserWindowMinutes: 60, dailyCap: 500, timeoutMs: 120000, briefMax: 1700, nameMax: 100 };
@@ -427,6 +427,11 @@ export interface Deps {
    *  without a ledger, production wires the Supabase store in
    *  respond(). */
   dailySpend?: DailySpendStore;
+  /** Durable atomic reserve/settle guard (see daily-spend.server). When
+   *  present it replaces the per-attempt ledger: the run's ceiling is
+   *  reserved before any provider call and the run fails closed if the
+   *  guard cannot answer. Production wires it in respond(). */
+  spendGuard?: SpendGuard;
   /** Daily spend cap override in USD (see resolveDailySpendCapUsd).
    *  Absent: FORGE_DAILY_SPEND_CAP_USD, then the default. 0 disables
    *  the daily cap. */
@@ -774,6 +779,12 @@ export function extractUsage(usage: unknown): AttemptLog["usage"] {
 }
 
 export async function handleGenerate(request: Request, deps: Deps, emit: (e: StageEvent) => void = () => {}): Promise<Response> {
+  const hook: { settle?: () => Promise<void> } = {};
+  try { return await handleGenerateCore(request, deps, emit, hook); }
+  finally { await hook.settle?.(); }
+}
+
+async function handleGenerateCore(request: Request, deps: Deps, emit: (e: StageEvent) => void, hook: { settle?: () => Promise<void> }): Promise<Response> {
   const now = deps.now ?? Date.now;
   if (request.method !== "POST") return json(405, { error: "Use POST." });
   const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
@@ -808,6 +819,17 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // instead of failing silently with a bare sentence.
   if (!configured.length) return json(503, { error: "No generation provider is configured.", diagnostics: skipped.join("; ") });
 
+  // Durable spend reservation BEFORE the usage claim and any provider call
+  // (fail closed). A replayed request id never reaches the claim either.
+  const dailyCapUsd = resolveDailySpendCapUsd(deps.env, deps.dailySpendCapUsd);
+  const gate = await gateSpend({
+    guard: deps.spendGuard, capUsd: dailyCapUsd, nowMs, ownerId: userId, endpoint: "forge-site-plan",
+    requestId: (input as { requestId?: unknown }).requestId, normalizedInput: JSON.stringify(req),
+    reserveUsd: resolveCostCapUsd(deps.env, deps.costCapUsd),
+  });
+  if (gate.kind === "refused") return json(gate.status, gate.body, gate.headers);
+  if (gate.kind === "budget") hook.settle = () => gate.daily.settle();
+
   const claim = await deps.claim(userId).catch(() => null);
   if (claim === null) return json(503, { error: "Generation is unavailable right now. Try again shortly.", diagnostics: "usage-limit check failed before any provider was tried" });
   if (claim === "user_limit") return json(429, { error: `You have reached the limit of ${LIMITS.perUser} drafts per hour. Please try again later.` }, { "Retry-After": "600" });
@@ -818,10 +840,9 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // migration is pending, or the ledger is down) the budget is
   // unenforced and the run proceeds — the cap never blocks a
   // generation it cannot measure (see daily-spend.server).
-  const dailyCapUsd = resolveDailySpendCapUsd(deps.env, deps.dailySpendCapUsd);
-  const daily = await DailySpendBudget.load(dailyCapUsd, deps.dailySpend, utcDayString(nowMs));
+  const daily = gate.kind === "budget" ? gate.daily : await DailySpendBudget.load(dailyCapUsd, deps.dailySpend, utcDayString(nowMs));
   let spendSeq = 0; // run-minted id per real provider call (never user-supplied)
-  if (daily.enforced && (daily.spentUsd as number) >= dailyCapUsd) {
+  if (!daily.isReserved && daily.enforced && (daily.spentUsd as number) >= dailyCapUsd) {
     return json(429, {
       error: `Today's generation spend ($${(daily.spentUsd as number).toFixed(2)}) has reached the $${dailyCapUsd.toFixed(2)} daily limit. Please try again tomorrow.`,
     }, { "Retry-After": String(secondsUntilUtcMidnight(nowMs)) });
@@ -944,6 +965,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
       }
       attempt += 1;
       emit({ stage: "drafting", attempt, retry: retried });
+      daily.beginAttempt(budget.projectedCostUsd(provider));
       try {
         const res = await deps.fetch(provider.url, {
           method: "POST",
@@ -959,6 +981,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
         });
         const usage: AttemptLog["usage"] = { prompt: null, completion: null, reasoning: null };
         if (res.status === 429) {
+          daily.attemptRefused();
           coolUntil.set(
             provider.id,
             now() + retryAfterSeconds(res.headers.get("retry-after"), now()) * 1000,
@@ -968,6 +991,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
           break;
         }
         if (!res.ok) {
+          daily.attemptRefused();
           // 401/402/403 means this account cannot use this provider until
           // its key is fixed — record it so the next generation skips the
           // provider instead of paying a wasted attempt for it (R6). A
@@ -1246,7 +1270,7 @@ export async function respond(request: Request): Promise<Response> {
     // Daily spend ledger (Supabase, forge_daily_spend). Until Ted
     // applies the migration the store reads "unknown" and the cap is
     // unenforced — generation never blocks on a missing table.
-    dailySpend: createSupabaseDailySpendStore(async (fn, args) => {
+    spendGuard: createSupabaseSpendGuard(async (fn, args) => {
       const { data, error } = await serverBackend().rpc(fn, args);
       return { data, error };
     }),

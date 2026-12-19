@@ -147,6 +147,14 @@ export class DailySpendBudget {
   spentUsd: number | null;
   private readonly store: DailySpendStore | null;
 
+  /** Set only by DailySpendBudget.reserved: the cap was enforced atomically
+   *  in the database by a reservation, so per-attempt checks and per-attempt
+   *  ledger writes are replaced by one settlement at the end of the run. */
+  private reservation: { guard: SpendGuard; ownerId: string; requestId: string; reservedUsd: number; baseUsd: number } | null = null;
+  private actualUsd = 0;
+  private pendingUsd = 0;
+  private settled = false;
+
   private constructor(capUsd: number, day: string, spentUsd: number | null, store: DailySpendStore | null) {
     this.capUsd = capUsd;
     this.day = day;
@@ -171,6 +179,40 @@ export class DailySpendBudget {
     return new DailySpendBudget(capUsd, day, spent, store);
   }
 
+  /** A budget backed by a confirmed durable reservation (see SpendGuard). */
+  static reserved(capUsd: number, day: string, totalAfterReserveUsd: number, ctx: { guard: SpendGuard; ownerId: string; requestId: string; reservedUsd: number }): DailySpendBudget {
+    const baseUsd = Math.max(0, totalAfterReserveUsd - ctx.reservedUsd);
+    const b = new DailySpendBudget(capUsd, day, baseUsd, null);
+    b.reservation = { ...ctx, baseUsd };
+    return b;
+  }
+
+  get isReserved(): boolean { return this.reservation !== null; }
+
+  /** Reserved mode only: a provider call is about to start. Until its usage
+   *  is recorded (or the provider definitively refused), it counts at its
+   *  projected worst case — an ambiguous timeout/error is never free. */
+  beginAttempt(projectedUsd: number): void {
+    if (this.reservation && projectedUsd > 0) this.pendingUsd = projectedUsd;
+  }
+  /** The provider definitively refused (429 / HTTP error): nothing was billed. */
+  attemptRefused(): void { this.pendingUsd = 0; }
+
+  /** Settle the reservation once: actual recorded usage plus any attempt
+   *  left ambiguous. Idempotent; never throws; a failed settlement is
+   *  logged and the reservation stays held (never auto-released). */
+  async settle(): Promise<void> {
+    const r = this.reservation;
+    if (!r || this.settled) return;
+    this.settled = true;
+    try {
+      const ok = await r.guard.settle({ day: this.day, requestId: r.requestId, ownerId: r.ownerId, actualUsd: this.actualUsd + this.pendingUsd });
+      if (!ok) console.error("[ForgeAI] spend settlement did not land; the reservation stays held at its ceiling");
+    } catch (err) {
+      console.error("[ForgeAI] spend settlement failed:", err instanceof Error ? err.message : String(err));
+    }
+  }
+
   /** True only when the cap can actually bind this run. */
   get enforced(): boolean {
     return this.capUsd > 0 && this.spentUsd !== null;
@@ -185,6 +227,7 @@ export class DailySpendBudget {
    *  every retry). A $0 projection never trips it, nor does an
    *  unenforced budget. */
   wouldExceed(projectedUsd: number): boolean {
+    if (this.reservation) return false; // the reservation already holds this run's ceiling
     if (!this.enforced || projectedUsd <= 0) return false;
     // Tolerance covers binary floating-point noise only (e.g. 0.1 + 0.2 > 0.3), far below one ledger unit ($0.000001).
     return (this.spentUsd as number) + projectedUsd - this.capUsd > 1e-9;
@@ -202,6 +245,17 @@ export class DailySpendBudget {
    *  locally when a starting total is known. Never throws: a failed
    *  record is logged by the store, and the run continues. */
   async record(costUsd: number, attemptKey?: string): Promise<void> {
+    if (this.reservation) {
+      if (costUsd <= 0) { this.pendingUsd = 0; return; }
+      if (attemptKey !== undefined) {
+        if (this.recordedKeys.has(attemptKey)) return;
+        this.recordedKeys.add(attemptKey);
+      }
+      this.pendingUsd = 0;
+      this.actualUsd += costUsd;
+      this.spentUsd = this.reservation.baseUsd + this.actualUsd;
+      return;
+    }
     if (this.capUsd <= 0 || !this.store || costUsd <= 0) return;
     // In-run replay guard: the same attempt key posts once. Keys are
     // minted by the run itself per real provider call, never taken from
@@ -220,6 +274,140 @@ export class DailySpendBudget {
     } else {
       this.unpostedUsd += costUsd;
       if (this.spentUsd !== null) this.spentUsd += costUsd;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Durable spend protection (SpendGuard).
+//
+// An atomic, service-only reserve/settle pair that runs under the daily
+// ledger row lock (see docs/deferred/forge_spend_reservations.sql — DEFERRED,
+// never auto-applied). A paid run first RESERVES its per-run cost ceiling
+// against the day's cap, keyed by an owner-scoped logical request id bound
+// to the endpoint and a hash of the normalized input. Provider calls happen
+// only after a confirmed reservation. The same request id replayed from
+// another request/isolate/concurrently never reaches a provider: it gets a
+// pending/processed answer. Settlement replaces the reservation with the
+// actual spend and is idempotent. This guard FAILS CLOSED: if it cannot be
+// reached (missing schema, ledger error, lock timeout) no provider is called.
+// Results are not cached, so a replay is never presented as a resume.
+// ---------------------------------------------------------------------------
+
+export type ReserveOutcome =
+  | { status: "reserved"; totalUsd: number }
+  | { status: "cap_exceeded"; totalUsd: number }
+  | { status: "replay_pending" | "replay_settled" | "binding_mismatch" | "stale_day" }
+  | { status: "unavailable"; reason: "missing_schema" | "busy" | "error" };
+
+export interface SpendGuard {
+  reserve(a: { day: string; requestId: string; ownerId: string; endpoint: string; inputHash: string; reserveUsd: number; capUsd: number }): Promise<ReserveOutcome>;
+  /** Idempotent: true when settled now or already settled. */
+  settle(a: { day: string; requestId: string; ownerId: string; actualUsd: number }): Promise<boolean>;
+}
+
+const MICRO = 1_000_000;
+/** Whole ledger units (micro-dollars), rounded UP for reservations so a ceiling is never under-held. */
+export function usdToMicroCeil(usd: number): number { return Math.max(0, Math.ceil(usd * MICRO - 1e-6)); }
+export function usdToMicroRound(usd: number): number { return Math.max(0, Math.round(usd * MICRO)); }
+
+export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+
+export function newRequestId(): string {
+  return `r-${crypto.randomUUID().replace(/-/g, "")}`;
+}
+
+export async function hashSpendInput(endpoint: string, normalizedInput: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`${endpoint}\n${normalizedInput}`);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Supabase-backed guard over forge_spend_reserve / forge_spend_settle. */
+export function createSupabaseSpendGuard(rpc: DailySpendRpc): SpendGuard {
+  return {
+    async reserve(a) {
+      let data: unknown; let error: { message: string } | null;
+      try {
+        ({ data, error } = await rpc("forge_spend_reserve", {
+          p_day: a.day, p_request_id: a.requestId, p_owner: a.ownerId, p_endpoint: a.endpoint, p_input_hash: a.inputHash,
+          p_reserve_micro: usdToMicroCeil(a.reserveUsd), p_cap_micro: usdToMicroRound(a.capUsd),
+        }));
+      } catch (err) {
+        console.error("[ForgeAI] spend reserve failed:", err instanceof Error ? err.message : String(err));
+        return { status: "unavailable", reason: "error" };
+      }
+      if (error) {
+        const missing = isMissingTableError(error) || /could not find the function|PGRST202|42883/i.test(error.message);
+        console.error(`[ForgeAI] spend reserve failed (${missing ? "schema missing" : "error"}): ${error.message}`);
+        if (missing) return { status: "unavailable", reason: "missing_schema" };
+        return { status: "unavailable", reason: /lock|timeout|55P03|40001|40P01|57014/i.test(error.message) ? "busy" : "error" };
+      }
+      const d = (data ?? {}) as { status?: unknown; total_micro?: unknown };
+      const total = Number(d.total_micro) / MICRO;
+      switch (d.status) {
+        case "reserved": return Number.isFinite(total) ? { status: "reserved", totalUsd: total } : { status: "unavailable", reason: "error" };
+        case "cap_exceeded": return { status: "cap_exceeded", totalUsd: Number.isFinite(total) ? total : 0 };
+        case "replay_pending": case "replay_settled": case "binding_mismatch": case "stale_day": return { status: d.status };
+        default: return { status: "unavailable", reason: "error" };
+      }
+    },
+    async settle(a) {
+      const { data, error } = await rpc("forge_spend_settle", {
+        p_request_id: a.requestId, p_owner: a.ownerId, p_actual_micro: usdToMicroRound(a.actualUsd),
+      });
+      if (error) { console.error(`[ForgeAI] spend settle failed: ${error.message}`); return false; }
+      const st = (data as { status?: unknown } | null)?.status;
+      return st === "settled" || st === "already_settled";
+    },
+  };
+}
+
+export type SpendGate =
+  | { kind: "unguarded" }
+  | { kind: "budget"; daily: DailySpendBudget }
+  | { kind: "refused"; status: number; body: Record<string, unknown>; headers?: Record<string, string> };
+
+/** Reserve this run's ceiling before any provider call. Returns "unguarded"
+ *  only when no guard is wired (tests with an explicit DI fake) or the daily
+ *  cap is disabled (0). Every other failure refuses the run (fail closed). */
+export async function gateSpend(o: {
+  guard: SpendGuard | undefined; capUsd: number; nowMs: number; ownerId: string; endpoint: string;
+  requestId: unknown; normalizedInput: string; reserveUsd: number;
+}): Promise<SpendGate> {
+  if (!o.guard || o.capUsd <= 0) return { kind: "unguarded" };
+  if (o.requestId !== undefined && o.requestId !== null && (typeof o.requestId !== "string" || !REQUEST_ID_PATTERN.test(o.requestId))) {
+    return { kind: "refused", status: 400, body: { error: "That request's id was not valid. Nothing was started and nothing was spent.", spendStarted: false } };
+  }
+  const requestId = typeof o.requestId === "string" ? o.requestId : newRequestId(); // no client id: atomic cap only, no replay protection
+  const day = utcDayString(o.nowMs);
+  const inputHash = await hashSpendInput(o.endpoint, o.normalizedInput);
+  const out = await o.guard.reserve({ day, requestId, ownerId: o.ownerId, endpoint: o.endpoint, inputHash, reserveUsd: o.reserveUsd, capUsd: o.capUsd });
+  switch (out.status) {
+    case "reserved":
+      return { kind: "budget", daily: DailySpendBudget.reserved(o.capUsd, day, out.totalUsd, { guard: o.guard, ownerId: o.ownerId, requestId, reservedUsd: o.reserveUsd }) };
+    case "cap_exceeded":
+      return { kind: "refused", status: 429, headers: { "Retry-After": String(secondsUntilUtcMidnight(o.nowMs)) },
+        body: { error: `Today's generation spend ($${out.totalUsd.toFixed(2)} reserved or spent) leaves no room for another run under the $${o.capUsd.toFixed(2)} daily limit. Nothing was started and nothing was spent. Please try again tomorrow.`, spendStarted: false } };
+    case "replay_pending":
+      return { kind: "refused", status: 409, body: { state: "pending", spendStarted: false, requestId,
+        error: "This exact request was already started, and it may still be running or its outcome is unknown. It was not run again, so it cannot be charged twice. Wait a minute, check your saved projects, then choose \"Start a new run\" if you still need a draft." } };
+    case "replay_settled":
+      return { kind: "refused", status: 409, body: { state: "processed", spendStarted: false, requestId,
+        error: "This exact request was already processed. Its result is not stored, so it cannot be replayed. Choose \"Start a new run\" to generate again (a new run is counted separately)." } };
+    case "binding_mismatch":
+      return { kind: "refused", status: 422, body: { state: "mismatch", spendStarted: false, error: "That request id was already used for something else. Nothing was started and nothing was spent. Start a new run." } };
+    case "stale_day":
+      return { kind: "refused", status: 409, body: { state: "stale", spendStarted: false, error: "That request began on a previous UTC day, so it cannot be continued. Start a new run." } };
+    case "unavailable": {
+      const msg = out.reason === "missing_schema"
+        ? "Spend protection is not set up yet (launch precondition: the spend-reservation schema has not been applied). Nothing was started and nothing was spent."
+        : out.reason === "busy"
+          ? "The spend ledger is busy right now, so nothing was started and nothing was spent."
+          : "The daily spend check could not be completed, so nothing was started and nothing was spent.";
+      return { kind: "refused", status: 503, headers: { "Retry-After": "30" }, body: {
+        error: `${msg} Your brief is kept. ${out.reason === "missing_schema" ? "This needs the site owner to finish setup before generating." : "Wait a moment and press Try again."}`,
+        reason: `spend_ledger_${out.reason}`, spendStarted: false, diagnostics: `spend guard unavailable (${out.reason}); no provider was tried` } };
     }
   }
 }

@@ -14,8 +14,8 @@ import {
   type Provider, type ProviderId, type StageEvent,
 } from "./forge-generate.server";
 import {
-  DailySpendBudget, createSupabaseDailySpendStore, resolveDailySpendCapUsd, secondsUntilUtcMidnight, utcDayString,
-  type DailySpendStore,
+  DailySpendBudget, createSupabaseSpendGuard, gateSpend, resolveDailySpendCapUsd, secondsUntilUtcMidnight, utcDayString,
+  type DailySpendStore, type SpendGuard,
 } from "./daily-spend.server";
 import { cleanPlan, SECTION_TYPES, type SitePlan } from "./site-plan";
 import { SITE_DESIGN_CHOICES, type SiteDesignPlan } from "./site-design";
@@ -58,6 +58,8 @@ export interface EditDeps {
    *  without a ledger, production wires the Supabase store in
    *  respond(). */
   dailySpend?: DailySpendStore;
+  /** Durable atomic reserve/settle guard (see daily-spend.server); fails closed. */
+  spendGuard?: SpendGuard;
   /** Daily spend cap override in USD (see resolveDailySpendCapUsd).
    *  Absent: FORGE_DAILY_SPEND_CAP_USD, then the default. 0 disables
    *  the daily cap. */
@@ -188,6 +190,11 @@ const feedbackFor = (failure: PatchFailure): string =>
 
 export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void = () => {}) {
   return async function handleEdit(request: Request): Promise<Response> {
+    const hook: { settle?: () => Promise<void> } = {};
+    try { return await handleEditCore(request, hook); }
+    finally { await hook.settle?.(); }
+  };
+  async function handleEditCore(request: Request, hook: { settle?: () => Promise<void> }): Promise<Response> {
     if (request.method !== "POST") return json(405, { error: "Use POST." });
     const token = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1];
     if (!token) return json(401, { error: "Please sign in to request an edit." });
@@ -234,6 +241,16 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
       return json(503, { error: "No edit provider is configured.", diagnostics: skipped.join("; ") });
     }
 
+    // Durable spend reservation before the claim and any provider call (fail closed).
+    const dailyCapUsd = resolveDailySpendCapUsd(deps.env, deps.dailySpendCapUsd);
+    const gate = await gateSpend({
+      guard: deps.spendGuard, capUsd: dailyCapUsd, nowMs, ownerId: userId, endpoint: "forge-site-edit",
+      requestId: (input as { requestId?: unknown }).requestId, normalizedInput: JSON.stringify({ projectId, message, history }),
+      reserveUsd: resolveCostCapUsd(deps.env, deps.costCapUsd),
+    });
+    if (gate.kind === "refused") return json(gate.status, gate.body, gate.headers);
+    if (gate.kind === "budget") hook.settle = () => gate.daily.settle();
+
     const claim = await deps.claim(userId).catch(() => null);
     if (claim === null) return json(503, { error: "Edits are unavailable right now. Try again shortly.", diagnostics: "usage-limit check failed before any provider was tried" });
     if (claim === "user_limit") return json(429, { error: `You have reached the limit of ${LIMITS.perUser} drafts per hour. Please try again later.` }, { "Retry-After": "600" });
@@ -243,10 +260,9 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
     // all users, read once before any billable attempt. Unenforced
     // when the ledger cannot be read — the cap never blocks an edit
     // it cannot measure (see daily-spend.server).
-    const dailyCapUsd = resolveDailySpendCapUsd(deps.env, deps.dailySpendCapUsd);
-    const daily = await DailySpendBudget.load(dailyCapUsd, deps.dailySpend, utcDayString(nowMs));
+    const daily = gate.kind === "budget" ? gate.daily : await DailySpendBudget.load(dailyCapUsd, deps.dailySpend, utcDayString(nowMs));
     let spendSeq = 0; // run-minted id per real provider call (never user-supplied)
-    if (daily.enforced && (daily.spentUsd as number) >= dailyCapUsd) {
+    if (!daily.isReserved && daily.enforced && (daily.spentUsd as number) >= dailyCapUsd) {
       return json(429, {
         error: `Today's generation spend ($${(daily.spentUsd as number).toFixed(2)}) has reached the $${dailyCapUsd.toFixed(2)} daily limit. Please try again tomorrow.`,
       }, { "Retry-After": String(secondsUntilUtcMidnight(nowMs)) });
@@ -323,6 +339,7 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
         }
         attemptNo += 1;
         emit({ stage: "drafting", attempt: attemptNo, retry: attempt > 0 });
+        daily.beginAttempt(budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS));
         try {
           const res = await deps.fetch(provider.url, {
             method: "POST",
@@ -331,12 +348,14 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
             signal: AbortSignal.any([request.signal, AbortSignal.timeout(attemptTimeoutMs)]),
           });
           if (res.status === 429) {
+            daily.attemptRefused();
             logEditAttempt({ provider: provider.id, httpStatus: 429, outcome: "rate_limited" });
             diagnostics.push(`${provider.id}: http 429 (rate-limited)`);
             lastCheckIssues = null;
             break;
           }
           if (!res.ok) {
+            daily.attemptRefused();
             // 401/402/403 means this account cannot use this provider
             // until its key is fixed — record it so the next edit skips
             // the provider instead of paying a wasted attempt (R6).
@@ -533,7 +552,7 @@ export async function respond(request: Request): Promise<Response> {
     // Daily spend ledger (Supabase, forge_daily_spend) — same
     // fail-open rule as generation: until Ted applies the migration
     // the store reads "unknown" and the cap is unenforced.
-    dailySpend: createSupabaseDailySpendStore(async (fn, args) => {
+    spendGuard: createSupabaseSpendGuard(async (fn, args) => {
       const { data, error } = await serverBackend().rpc(fn, args);
       return { data, error };
     }),

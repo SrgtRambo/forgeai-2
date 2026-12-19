@@ -233,6 +233,8 @@ export function WebsiteBuilder(props: {
   const [analysisUsed, setAnalysisUsed] = useState(false);
   const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
   const abortRef = useRef<AbortController | null>(null);
+  const pendingRequestId = useRef<string | null>(null);
+  const newRequestIdClient = () => `r-${crypto.randomUUID().replace(/-/g, "")}`;
   // Fields the person has typed in or chosen this session: a profile prefill never overwrites them.
   const touched = useRef(new Set<string>());
 
@@ -334,7 +336,11 @@ export function WebsiteBuilder(props: {
     }, 80);
   };
 
-  async function generate() {
+  async function generate(newRun = false) {
+    // Logical request id: stable across a network retry of the same attempt (the
+    // server counts it once), new for every deliberate new run or after any answer.
+    if (newRun || !pendingRequestId.current) pendingRequestId.current = newRequestIdClient();
+    const requestId = pendingRequestId.current;
     setErrorText(null); setErrorDetails(null); setBusy(true); setStages([]); setReport(null); setStep(5);
     const ctl = new AbortController(); abortRef.current = ctl;
     const timeout = window.setTimeout(() => {
@@ -356,7 +362,7 @@ export function WebsiteBuilder(props: {
       const res = await fetch("/api/ai/forge-site-plan", {
         method: "POST", signal: ctl.signal,
         headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-        body: JSON.stringify({ request: r }),
+        body: JSON.stringify({ request: r, requestId }),
       });
       requestSent = true;
       let final: { status: number; body: { plan?: unknown; error?: string; diagnostics?: string; checks?: string[]; fixes?: string[]; model?: string; provider?: string; quality?: { score?: number } } } | null = null;
@@ -409,6 +415,7 @@ export function WebsiteBuilder(props: {
       } else {
         final = { status: res.status, body: await res.json().catch(() => ({})) };
       }
+      if (final) pendingRequestId.current = null; // any server answer: the next press is a new run
       if (!final) {
         diagnostics = NO_DIAGNOSTICS_CLOSED;
         throw new Error("The connection closed before the draft arrived. Please try again.");
@@ -853,7 +860,7 @@ export function WebsiteBuilder(props: {
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">More actions:</span>
               <Button variant="ghost" size="sm" onClick={() => setStep(3)}><Pencil aria-hidden /> Edit requirements</Button>
-              <Button variant="ghost" size="sm" onClick={() => void generate()} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
+              <Button variant="ghost" size="sm" onClick={() => void generate(true)} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
               <Button variant="ghost" size="sm" onClick={openPreview}><ExternalLink aria-hidden /> Open preview</Button>
               <Button variant="ghost" size="sm" onClick={() => void downloadZip()} disabled={!savedId || downloading} title={savedId ? "Download this site as a ZIP file" : "Save the draft first — the download needs a saved project"}><Download aria-hidden /> {downloading ? "Preparing…" : "Download ZIP"}</Button>
               {savedId && (
@@ -1424,7 +1431,7 @@ export function WebsiteBuilder(props: {
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
             <Button variant="ghost" onClick={() => (plan ? setStep(4) : setStep(2))}><ArrowLeft aria-hidden /> {plan ? "Back to preview" : "Back"}</Button>
-            <Button variant="forge" size="lg" disabled={!step1Ok || !step2Ok || busy} onClick={() => void generate()}><Wand2 aria-hidden /> {plan ? "Generate new draft" : "Generate website"}</Button>
+            <Button variant="forge" size="lg" disabled={!step1Ok || !step2Ok || busy} onClick={() => void generate(true)}><Wand2 aria-hidden /> {plan ? "Generate new draft" : "Generate website"}</Button>
           </div>
         </section>
       )}

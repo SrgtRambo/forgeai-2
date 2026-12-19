@@ -971,16 +971,23 @@ export interface EditProgressEvent {
   detail?: string;
 }
 
+const ambiguousEdits = new Map<string, string>();
+
 export async function editDraft(
   projectId: string,
   message: string,
   history: EditChatMessage[] = [],
   opts: { signal?: AbortSignal; onProgress?: (e: EditProgressEvent) => void } = {},
 ): Promise<EditDraftResult> {
+  // Logical request id: reused only when the previous identical attempt ended
+  // without any server answer (network drop), so the server counts it once.
+  const editKey = `${projectId}\n${message}`;
+  const requestId = ambiguousEdits.get(editKey) ?? `r-${crypto.randomUUID().replace(/-/g, "")}`;
+  ambiguousEdits.set(editKey, requestId);
   const res = await fetch("/api/ai/forge-site-edit", {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${await inboxToken()}` },
-    body: JSON.stringify({ projectId, message, history }),
+    body: JSON.stringify({ projectId, message, history, requestId }),
     ...(opts.signal ? { signal: opts.signal } : {}),
   });
   // The edit endpoint streams NDJSON (same shape as generation) while a
@@ -990,6 +997,7 @@ export async function editDraft(
   // the edit (or surface a raw SyntaxError as the failure): skip it.
   let body: unknown;
   let status = res.status;
+  if (!(res.headers.get("content-type") ?? "").includes("ndjson")) ambiguousEdits.delete(editKey);
   if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -1020,6 +1028,7 @@ export async function editDraft(
         "The connection closed before the server reported why — no provider diagnostics were returned.",
       );
     }
+    ambiguousEdits.delete(editKey);
     status = final.status;
     body = final.body;
   } else {
