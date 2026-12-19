@@ -19,9 +19,9 @@ function AuthenticatedLayout() {
   if (!ready || !session) {
     return (
       <div className="min-h-screen bg-background">
-        <header className="border-b border-border"><div className="mx-auto flex min-h-14 max-w-6xl items-center px-4"><ForgeLogo /></div></header>
-        <div role="status" className="flex items-center justify-center gap-3 py-24 text-sm text-muted-foreground">
-          <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-border border-t-primary" />
+        <header className="border-b border-border"><div className="mx-auto flex h-16 max-w-6xl items-center px-5"><ForgeLogo /></div></header>
+        <div role="status" className="flex min-h-[calc(100vh-4rem)] items-center justify-center gap-3 text-base font-medium text-foreground">
+          <span aria-hidden className="size-6 animate-spin rounded-full border-[3px] border-muted-foreground/40 border-t-primary" />
           Checking your sign-in…
         </div>
       </div>

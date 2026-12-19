@@ -12,7 +12,7 @@ import { getAnyProject, type ProductCategory, type ProductPlan } from "@/lib/api
 import { emptyWorkflow, type WorkflowPlan, type WorkflowRequest } from "@/lib/workflow-spec";
 import type { SitePlan } from "@/lib/site-plan";
 import { useAuthSession } from "@/lib/auth-store";
-import { clearBriefDraft, loadBriefDraft, saveBriefDraft } from "@/lib/draft-recovery";
+import { clearPendingAttempt, clearBriefDraft, loadBriefDraft, saveBriefDraft } from "@/lib/draft-recovery";
 import { IMPORT_KEY } from "@/lib/google-client";
 import { TEXT_LIMITS, emptyRequest, requestFromBrief, type WebsiteRequest } from "@/lib/website-request";
 
@@ -117,7 +117,7 @@ function StudioPage() {
     setRequest(recoverable); setPlan(null); setSavedId(null); setCategory("website"); setBuilding(true); setSession((n) => n + 1);
     setRecoverable(null);
   }
-  function discardDraft() { clearBriefDraft(); setRecoverable(null); }
+  function discardDraft() { clearBriefDraft(); clearPendingAttempt(); setRecoverable(null); }
 
   // A Google Doc the owner reviewed on Connections arrives here as the brief's description.
   useEffect(() => {
@@ -149,7 +149,7 @@ function StudioPage() {
   }, [building]);
 
   function newProject() {
-    clearBriefDraft();
+    clearBriefDraft(); clearPendingAttempt();
     setRequest(emptyRequest());
     setPlan(null);
     setWfRequest(emptyWorkflow());
@@ -280,6 +280,7 @@ function StudioPage() {
         ) : category === "website" ? (
           <WebsiteBuilder
             key={session}
+            userId={userId}
             request={request}
             setRequest={setRequest}
             plan={plan}

@@ -41,3 +41,46 @@ describe("brief draft recovery", () => {
     expect(() => clearBriefDraft(blocked)).not.toThrow();
   });
 });
+
+import { attemptOutcome, briefFingerprint, clearPendingAttempt, loadPendingAttempt, savePendingAttempt } from "@/lib/draft-recovery";
+describe("unresolved generation attempt", () => {
+  const ID = "r-0123456789abcdef0123456789abcdef";
+  it("survives a reload for the same account and brief", () => {
+    const s = mem();
+    expect(savePendingAttempt("u1", ID, brief(), false, s)).toBe(true);
+    expect(loadPendingAttempt("u1", brief(), s)).toEqual({ requestId: ID, held: false });
+  });
+  it("is dropped for another account, a changed brief, after the TTL, and when cleared", () => {
+    const s = mem();
+    savePendingAttempt("u1", ID, brief(), false, s, 0);
+    expect(loadPendingAttempt("u2", brief(), s, 1)).toBeNull();
+    expect(loadPendingAttempt("u1", brief(), s, 1)).toBeNull(); // removed by the mismatch
+    savePendingAttempt("u1", ID, brief(), false, s, 0);
+    expect(loadPendingAttempt("u1", { ...brief(), name: "Other" }, s, 1)).toBeNull();
+    savePendingAttempt("u1", ID, brief(), false, s, 0);
+    expect(loadPendingAttempt("u1", brief(), s, 3 * 3600 * 1000)).toBeNull();
+    savePendingAttempt("u1", ID, brief(), false, s);
+    clearPendingAttempt(s);
+    expect(loadPendingAttempt("u1", brief(), s)).toBeNull();
+  });
+  it("rejects malformed ids, stores no token or result, and tolerates blocked storage", () => {
+    const s = mem();
+    expect(savePendingAttempt("u1", "short", brief(), false, s)).toBe(false);
+    savePendingAttempt("u1", ID, brief(), true, s);
+    expect(s.getItem("forge.pending-attempt")).not.toMatch(/token|plan|Bearer/i);
+    expect(loadPendingAttempt("u1", brief(), s)?.held).toBe(true);
+    expect(savePendingAttempt("u1", ID, brief(), false, null)).toBe(false);
+    expect(briefFingerprint(brief())).toBe(briefFingerprint(brief()));
+  });
+  it("classifies outcomes distinctly", () => {
+    expect(attemptOutcome(null, null)).toBe("keep");
+    expect(attemptOutcome(200, {})).toBe("clear");
+    expect(attemptOutcome(500, {})).toBe("keep");
+    expect(attemptOutcome(502, null)).toBe("keep");
+    expect(attemptOutcome(503, { spendStarted: false })).toBe("clear");
+    expect(attemptOutcome(429, { spendStarted: false })).toBe("clear");
+    expect(attemptOutcome(409, { state: "pending", spendStarted: false })).toBe("hold");
+    expect(attemptOutcome(409, { state: "processed" })).toBe("hold");
+    expect(attemptOutcome(400, {})).toBe("clear");
+  });
+});

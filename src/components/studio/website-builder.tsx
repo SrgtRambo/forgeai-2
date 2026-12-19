@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
+import { attemptOutcome, clearPendingAttempt, loadPendingAttempt, savePendingAttempt } from "@/lib/draft-recovery";
 import { ArrowLeft, ArrowRight, Check, CircleAlert, Download, ExternalLink, Inbox, Loader2, Monitor, Pencil, Rocket, Smartphone, Tablet, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -76,6 +77,8 @@ export function WebsiteBuilder(props: {
   plan: SitePlan | null; setPlan: (p: SitePlan | null) => void;
   savedId: string | null; onSaved: (id: string) => void; onBack: () => void; onDetachSaved: () => void;
   initialStep?: number;
+  /** Signed-in account id: scopes the saved unresolved attempt id. */
+  userId?: string | null;
 }) {
   const { request: r, setRequest, plan, setPlan, savedId } = props;
   const [step, setStep] = useState(props.initialStep ?? (plan ? 4 : 0));
@@ -234,6 +237,7 @@ export function WebsiteBuilder(props: {
   const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
   const abortRef = useRef<AbortController | null>(null);
   const pendingRequestId = useRef<string | null>(null);
+  const [heldAttempt, setHeldAttempt] = useState(() => Boolean(props.userId && loadPendingAttempt(props.userId, props.request)?.held));
   const newRequestIdClient = () => `r-${crypto.randomUUID().replace(/-/g, "")}`;
   // Fields the person has typed in or chosen this session: a profile prefill never overwrites them.
   const touched = useRef(new Set<string>());
@@ -339,8 +343,11 @@ export function WebsiteBuilder(props: {
   async function generate(newRun = false) {
     // Logical request id: stable across a network retry of the same attempt (the
     // server counts it once), new for every deliberate new run or after any answer.
-    if (newRun || !pendingRequestId.current) pendingRequestId.current = newRequestIdClient();
+    if (newRun) { pendingRequestId.current = null; clearPendingAttempt(); setHeldAttempt(false); }
+    if (!pendingRequestId.current) pendingRequestId.current = loadPendingAttempt(props.userId, r)?.requestId ?? newRequestIdClient();
     const requestId = pendingRequestId.current;
+    // Persist before sending: a reload during an unknown outcome retries this same attempt.
+    savePendingAttempt(props.userId, requestId, r);
     setErrorText(null); setErrorDetails(null); setBusy(true); setStages([]); setReport(null); setStep(5);
     const ctl = new AbortController(); abortRef.current = ctl;
     const timeout = window.setTimeout(() => {
@@ -415,7 +422,9 @@ export function WebsiteBuilder(props: {
       } else {
         final = { status: res.status, body: await res.json().catch(() => ({})) };
       }
-      if (final) pendingRequestId.current = null; // any server answer: the next press is a new run
+      const outcome = attemptOutcome(final ? final.status : null, final?.body as never);
+      if (outcome === "clear") { pendingRequestId.current = null; clearPendingAttempt(); }
+      else if (outcome === "hold") { savePendingAttempt(props.userId, requestId, r, true); setHeldAttempt(true); }
       if (!final) {
         diagnostics = NO_DIAGNOSTICS_CLOSED;
         throw new Error("The connection closed before the draft arrived. Please try again.");
@@ -811,7 +820,9 @@ export function WebsiteBuilder(props: {
             {errorDetails && <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Why it failed: {errorDetails}</p>}
             <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Your brief is kept as you left it. Nothing runs until you press Try again, and a retry starts a fresh draft — it does not resume the one that failed.</p>
             <div className="mt-3 flex gap-2">
-              <Button size="sm" variant="forge" onClick={() => void generate()}>Try again</Button>
+              {heldAttempt
+                ? <Button size="sm" variant="forge" onClick={() => void generate(true)}>Start a new run (counted separately)</Button>
+                : <Button size="sm" variant="forge" onClick={() => void generate()}>Try again</Button>}
               <Button size="sm" variant="outline" onClick={() => setStep(3)}>Back to review</Button>
             </div>
           </div>
@@ -860,7 +871,7 @@ export function WebsiteBuilder(props: {
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted-foreground">More actions:</span>
               <Button variant="ghost" size="sm" onClick={() => setStep(3)}><Pencil aria-hidden /> Edit requirements</Button>
-              <Button variant="ghost" size="sm" onClick={() => void generate(true)} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
+              <Button variant="ghost" size="sm" onClick={() => void generate()} disabled={busy}><Wand2 aria-hidden /> Generate again</Button>
               <Button variant="ghost" size="sm" onClick={openPreview}><ExternalLink aria-hidden /> Open preview</Button>
               <Button variant="ghost" size="sm" onClick={() => void downloadZip()} disabled={!savedId || downloading} title={savedId ? "Download this site as a ZIP file" : "Save the draft first — the download needs a saved project"}><Download aria-hidden /> {downloading ? "Preparing…" : "Download ZIP"}</Button>
               {savedId && (
@@ -1431,7 +1442,7 @@ export function WebsiteBuilder(props: {
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-5">
             <Button variant="ghost" onClick={() => (plan ? setStep(4) : setStep(2))}><ArrowLeft aria-hidden /> {plan ? "Back to preview" : "Back"}</Button>
-            <Button variant="forge" size="lg" disabled={!step1Ok || !step2Ok || busy} onClick={() => void generate(true)}><Wand2 aria-hidden /> {plan ? "Generate new draft" : "Generate website"}</Button>
+            <Button variant="forge" size="lg" disabled={!step1Ok || !step2Ok || busy} onClick={() => void generate()}><Wand2 aria-hidden /> {plan ? "Generate new draft" : "Generate website"}</Button>
           </div>
         </section>
       )}
