@@ -177,14 +177,19 @@ export class DailySpendBudget {
   }
 
   /** True only when this paid attempt would push TODAY's total past
-   *  the cap: today's spend at run start, plus what this run has
-   *  already spent, plus this attempt's worst-case projection. A $0
-   *  projection (free provider) never trips it, and an unenforced
-   *  budget never trips it either. */
-  wouldExceed(projectedUsd: number, runSpentUsd: number): boolean {
+   *  the cap. `spentUsd` is the one authoritative accounted amount: the
+   *  ledger total read at run start, replaced by the ledger's own total
+   *  (or advanced locally when a write fails) each time this run records
+   *  an attempt. It therefore ALREADY includes this run's recorded spend:
+   *  never add the run's cumulative spend on top (that double-counted
+   *  every retry). A $0 projection never trips it, nor does an
+   *  unenforced budget. */
+  wouldExceed(projectedUsd: number): boolean {
     if (!this.enforced || projectedUsd <= 0) return false;
-    return (this.spentUsd as number) + runSpentUsd + projectedUsd > this.capUsd;
+    return (this.spentUsd as number) + projectedUsd > this.capUsd;
   }
+
+  private readonly recordedKeys = new Set<string>();
 
   /** Record a completed attempt's cost in the ledger. Free attempts
    *  ($0) are skipped — there is nothing to record. The write runs
@@ -193,8 +198,15 @@ export class DailySpendBudget {
    *  RPC's authoritative return when one comes back, else advances
    *  locally when a starting total is known. Never throws: a failed
    *  record is logged by the store, and the run continues. */
-  async record(costUsd: number): Promise<void> {
+  async record(costUsd: number, attemptKey?: string): Promise<void> {
     if (this.capUsd <= 0 || !this.store || costUsd <= 0) return;
+    // In-run replay guard: the same attempt key posts once. Keys are
+    // minted by the run itself per real provider call, never taken from
+    // a user. This does NOT dedupe across separate HTTP requests.
+    if (attemptKey !== undefined) {
+      if (this.recordedKeys.has(attemptKey)) return;
+      this.recordedKeys.add(attemptKey);
+    }
     const total = await this.store.addSpend(this.day, costUsd).catch(() => null);
     if (total !== null) this.spentUsd = total;
     else if (this.spentUsd !== null) this.spentUsd += costUsd;

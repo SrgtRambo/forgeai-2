@@ -93,22 +93,53 @@ describe("DailySpendBudget", () => {
     expect(failed.enforced).toBe(false);
     // A failed read never throws out of load: the run proceeds.
   });
-  it("binds when today's spend plus this run's spend plus the projection passes the cap", async () => {
+  it("binds when the accounted total plus the projection passes the cap", async () => {
     const b = await DailySpendBudget.load(1, new FakeStore(0.99), "2026-12-15");
     expect(b.enforced).toBe(true);
     expect(b.spentUsd).toBe(0.99);
-    // 0.99 + 0 + 0.0069 is under $1.00: a paid attempt may run.
-    expect(b.wouldExceed(0.0069, 0)).toBe(false);
-    // 0.99 + 0.005 + 0.0069 is over: it may not.
-    expect(b.wouldExceed(0.0069, 0.005)).toBe(true);
+    expect(b.wouldExceed(0.0069)).toBe(false);
+    expect(b.wouldExceed(0.0101)).toBe(true);
     // Exactly at the cap is not over it.
-    expect(b.wouldExceed(0.01, 0)).toBe(false);
+    expect(b.wouldExceed(0.01)).toBe(false);
     // A free provider never trips it, even at the cap.
-    expect(b.wouldExceed(0, 0)).toBe(false);
+    expect(b.wouldExceed(0)).toBe(false);
+  });
+  it("does not double count a run's own recorded spend (retries)", async () => {
+    const store = new FakeStore(0.4);
+    const b = await DailySpendBudget.load(1, store, "2026-12-15");
+    await b.record(0.2, "a1"); // ledger total 0.6
+    expect(b.spentUsd).toBeCloseTo(0.6, 6);
+    // 0.6 + 0.4 = exactly at cap: allowed (old code added 0.2 again and blocked).
+    expect(b.wouldExceed(0.4)).toBe(false);
+    expect(b.wouldExceed(0.41)).toBe(true);
+    await b.record(0.2, "a2"); // distinct attempt counts separately
+    expect(store.adds).toHaveLength(2);
+    expect(b.spentUsd).toBeCloseTo(0.8, 6);
+    expect(b.wouldExceed(0.2)).toBe(false);
+    expect(b.wouldExceed(0.21)).toBe(true);
+  });
+  it("posts a replayed attempt key once, and still counts free attempts as allowed at the cap", async () => {
+    const store = new FakeStore(0.5);
+    const b = await DailySpendBudget.load(1, store, "2026-12-15");
+    await b.record(0.5, "same");
+    await b.record(0.5, "same");
+    expect(store.adds).toHaveLength(1);
+    expect(b.spentUsd).toBeCloseTo(1, 6);
+    expect(b.wouldExceed(0.01)).toBe(true);
+    expect(b.wouldExceed(0)).toBe(false);
+  });
+  it("advances locally once when a ledger write fails, never twice", async () => {
+    const store = new FakeStore(0.3);
+    const b = await DailySpendBudget.load(1, store, "2026-12-15");
+    store.failWrites = true;
+    await b.record(0.2, "x");
+    expect(b.spentUsd).toBeCloseTo(0.5, 6);
+    expect(b.wouldExceed(0.5)).toBe(false);
+    expect(b.wouldExceed(0.51)).toBe(true);
   });
   it("never trips when unenforced", async () => {
     const b = await DailySpendBudget.load(1, undefined, "2026-12-15");
-    expect(b.wouldExceed(100, 100)).toBe(false);
+    expect(b.wouldExceed(100)).toBe(false);
   });
   it("records spend and adopts the ledger's authoritative total", async () => {
     const store = new FakeStore(0.1);
@@ -267,6 +298,30 @@ describe("daily spend cap in generation", () => {
     expect(body.cost.dailyCapUsd).toBe(1);
     expect(body.cost.dailyCapEnforced).toBe(true);
     expect(store.total).toBeCloseTo(0.1026, 6);
+  });
+  it("a fallback attempt after a bad draft posts the paid attempt once, skips the free one, and the daily total matches the ledger", async () => {
+    const store = new FakeStore(0.5);
+    let calls = 0;
+    const usage = { prompt_tokens: 2000, completion_tokens: 2000 };
+    const { d } = genMk(
+      () => (++calls === 1
+        ? Response.json({ choices: [{ message: { content: "not json" } }], usage })
+        : answer(usage)),
+      {
+        dailySpend: store,
+        env: (n) => ({ OPENROUTER_API_KEY: "k1", GROQ_API_KEY: "k2" } as Record<string, string>)[n],
+      },
+    );
+    const r = await handleGenerate(genReq(), d);
+    const body = await r.json();
+    expect(r.status).toBe(200);
+    expect(calls).toBe(2);
+    expect(store.adds).toHaveLength(1); // paid attempt once; the free fallback records nothing
+    const sum = store.adds.reduce((t, a) => t + a.cost, 0);
+    expect(store.total).toBeCloseTo(0.5 + sum, 6);
+    // One authoritative amount: the ledger total, with no cumulative run spend added again.
+    expect(body.cost.dailySpentUsd).toBeCloseTo(0.5 + sum, 4);
+    expect(body.cost.estimatedUsd).toBeCloseTo(sum, 4);
   });
   it("is unenforced without a store, and says so in the cost object", async () => {
     const { d } = genMk(() => answer({ prompt_tokens: 2000, completion_tokens: 2000 }));

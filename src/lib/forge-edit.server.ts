@@ -245,6 +245,7 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
     // it cannot measure (see daily-spend.server).
     const dailyCapUsd = resolveDailySpendCapUsd(deps.env, deps.dailySpendCapUsd);
     const daily = await DailySpendBudget.load(dailyCapUsd, deps.dailySpend, utcDayString(nowMs));
+    let spendSeq = 0; // run-minted id per real provider call (never user-supplied)
     if (daily.enforced && (daily.spentUsd as number) >= dailyCapUsd) {
       return json(429, {
         error: `Today's generation spend ($${(daily.spentUsd as number).toFixed(2)}) has reached the $${dailyCapUsd.toFixed(2)} daily limit. Please try again tomorrow.`,
@@ -314,10 +315,10 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
         // plus this attempt's worst-case projection. A free provider's
         // projection is $0, so it is never blocked — and an unenforced
         // budget (no ledger yet) never blocks either.
-        if (daily.wouldExceed(budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS), budget.spentUsd)) {
+        if (daily.wouldExceed(budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS))) {
           dailyCapHit = true;
           logEditAttempt({ provider: provider.id, httpStatus: null, outcome: "daily_spend_cap" });
-          diagnostics.push(`${provider.id}: skipped — today's spend $${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} + projected $${budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS).toFixed(4)} would exceed the $${dailyCapUsd} daily limit`);
+          diagnostics.push(`${provider.id}: skipped — today's spend $${(daily.spentUsd as number).toFixed(4)} + projected $${budget.projectedCostUsd(provider, EDIT_MAX_OUTPUT_TOKENS).toFixed(4)} would exceed the $${dailyCapUsd} daily limit`);
           break;
         }
         attemptNo += 1;
@@ -363,7 +364,7 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
           // outcome branch, so every billable attempt lands in the
           // ledger.
           const editCost = budget.addActual(provider, extractUsage(data.usage));
-          if (editCost > 0) await daily.record(editCost);
+          if (editCost > 0) await daily.record(editCost, `edit-${++spendSeq}`);
           if (finishReason === "length") {
             logEditAttempt({ provider: provider.id, httpStatus: res.status, outcome: "truncated", estimatedCostUsd: editCost });
             diagnostics.push(`${provider.id}: truncated (finish_reason=length, cap ${EDIT_MAX_OUTPUT_TOKENS} tokens)`);
@@ -484,8 +485,8 @@ export function createEditHandler(deps: EditDeps, emit: (e: StageEvent) => void 
     // cap — come back tomorrow, when the UTC day (and the cap) resets.
     if (dailyCapHit) {
       return json(429, {
-        error: `That edit stopped: one more attempt would push today's spend past the $${dailyCapUsd.toFixed(2)} daily limit ($${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} spent so far). Please try again tomorrow.`,
-        diagnostics: [...diagnostics, `daily limit $${dailyCapUsd} would be passed ($${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} spent today)`].filter(Boolean).join("; "),
+        error: `That edit stopped: one more attempt would push today's spend past the $${dailyCapUsd.toFixed(2)} daily limit ($${(daily.spentUsd as number).toFixed(4)} spent so far). Please try again tomorrow.`,
+        diagnostics: [...diagnostics, `daily limit $${dailyCapUsd} would be passed ($${(daily.spentUsd as number).toFixed(4)} spent today)`].filter(Boolean).join("; "),
         cost: costBody(budget, daily),
       }, { "Retry-After": String(secondsUntilUtcMidnight((deps.now ?? Date.now)())) });
     }

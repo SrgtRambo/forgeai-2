@@ -19,17 +19,38 @@ revoke all on public.forge_project_shares from anon, authenticated;
 grant select, insert, update, delete on public.forge_project_shares to authenticated;
 
 drop policy if exists "Owners manage their project shares" on public.forge_project_shares;
-create policy "Owners manage their project shares"
-  on public.forge_project_shares
-  for all to authenticated
+drop policy if exists "Owners manage their project shares" on public.forge_project_shares;
+drop policy if exists "Owners read their project shares" on public.forge_project_shares;
+drop policy if exists "Owners create their project shares" on public.forge_project_shares;
+drop policy if exists "Owners update their project shares" on public.forge_project_shares;
+drop policy if exists "Owners delete their project shares" on public.forge_project_shares;
+
+create policy "Owners read their project shares"
+  on public.forge_project_shares for select to authenticated
+  using (
+    owner_id = auth.uid()
+    and exists (select 1 from public.forge_projects p where p.id = project_id and p.user_id = auth.uid())
+  );
+
+create policy "Owners create their project shares"
+  on public.forge_project_shares for insert to authenticated
+  with check (
+    owner_id = auth.uid()
+    and exists (select 1 from public.forge_projects p where p.id = project_id and p.user_id = auth.uid())
+  );
+
+create policy "Owners update their project shares"
+  on public.forge_project_shares for update to authenticated
   using (owner_id = auth.uid())
   with check (
     owner_id = auth.uid()
-    and exists (
-      select 1 from public.forge_projects p
-      where p.id = project_id and p.user_id = auth.uid()
-    )
+    and exists (select 1 from public.forge_projects p where p.id = project_id and p.user_id = auth.uid())
   );
+
+create policy "Owners delete their project shares"
+  on public.forge_project_shares for delete to authenticated
+  using (owner_id = auth.uid());
+
 
 -- Link holders never touch the database directly. A narrow server route
 -- (GET /api/share/:token) calls this lookup with the server key only.

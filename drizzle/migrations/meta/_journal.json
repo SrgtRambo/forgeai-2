@@ -120,6 +120,13 @@
       "when": 1797712301976,
       "tag": "0016_tighten_forge_daily_spend_privileges_and_add_ser",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1797717401383,
+      "tag": "0017_split_project_share_policies_least_privilege",
+      "breakpoints": true
     }
   ]
 }

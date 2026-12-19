@@ -820,6 +820,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // generation it cannot measure (see daily-spend.server).
   const dailyCapUsd = resolveDailySpendCapUsd(deps.env, deps.dailySpendCapUsd);
   const daily = await DailySpendBudget.load(dailyCapUsd, deps.dailySpend, utcDayString(nowMs));
+  let spendSeq = 0; // run-minted id per real provider call (never user-supplied)
   if (daily.enforced && (daily.spentUsd as number) >= dailyCapUsd) {
     return json(429, {
       error: `Today's generation spend ($${(daily.spentUsd as number).toFixed(2)}) has reached the $${dailyCapUsd.toFixed(2)} daily limit. Please try again tomorrow.`,
@@ -935,10 +936,10 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
       // this attempt's worst-case projection. A free provider's
       // projection is $0, so it is never blocked — and an unenforced
       // budget (no ledger yet) never blocks either.
-      if (daily.wouldExceed(budget.projectedCostUsd(provider), budget.spentUsd)) {
+      if (daily.wouldExceed(budget.projectedCostUsd(provider))) {
         dailyCapHit = true;
         logAttempt({ provider: provider.id, httpStatus: null, finishReason: null, usage: { prompt: null, completion: null, reasoning: null }, estimatedCostUsd: null, parseOk: null, checkIssues: null, qualityScore: null, outcome: "daily_spend_cap" });
-        diagnostics.push(`${provider.id}: skipped — today's spend $${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} + projected $${budget.projectedCostUsd(provider).toFixed(4)} would exceed the $${dailyCapUsd} daily limit`);
+        diagnostics.push(`${provider.id}: skipped — today's spend $${(daily.spentUsd as number).toFixed(4)} + projected $${budget.projectedCostUsd(provider).toFixed(4)} would exceed the $${dailyCapUsd} daily limit`);
         break;
       }
       attempt += 1;
@@ -995,7 +996,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
         // daily cap the same way: recorded here, before any outcome
         // branch, so every billable attempt lands in the ledger.
         const attemptCost = budget.addActual(provider, loggedUsage);
-        if (attemptCost > 0) await daily.record(attemptCost);
+        if (attemptCost > 0) await daily.record(attemptCost, `gen-${++spendSeq}`);
         // finish_reason "length" is its own outcome, not a silent fall-through:
         // the draft was cut off mid-JSON by the output cap, so no retry can
         // save it — the next provider starts fresh.
@@ -1109,7 +1110,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // fuller brief — a 62 or 72 must never reach the preview as if it
   // were a good draft.
   const costNote = costCapHit ? `cost ceiling $${budget.capUsd} reached ($${budget.spentUsd.toFixed(4)} spent)` : "";
-  const dailyNote = dailyCapHit ? `daily limit $${dailyCapUsd} would be passed ($${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} spent today)` : "";
+  const dailyNote = dailyCapHit ? `daily limit $${dailyCapUsd} would be passed ($${(daily.spentUsd as number).toFixed(4)} spent today)` : "";
   if (best) {
     const failed = failedCheckLabels(best.score);
     return json(503, {
@@ -1127,7 +1128,7 @@ export async function handleGenerate(request: Request, deps: Deps, emit: (e: Sta
   // tomorrow, when the UTC day (and the cap) resets.
   if (dailyCapHit) {
     return json(429, {
-      error: `Generation stopped: one more attempt would push today's spend past the $${dailyCapUsd.toFixed(2)} daily limit ($${((daily.spentUsd as number) + budget.spentUsd).toFixed(4)} spent so far). Please try again tomorrow.`,
+      error: `Generation stopped: one more attempt would push today's spend past the $${dailyCapUsd.toFixed(2)} daily limit ($${(daily.spentUsd as number).toFixed(4)} spent so far). Please try again tomorrow.`,
       diagnostics: [...diagnostics, dailyNote].filter(Boolean).join("; "),
       cost: costBody(budget, daily),
     }, { "Retry-After": String(secondsUntilUtcMidnight(now())) });
