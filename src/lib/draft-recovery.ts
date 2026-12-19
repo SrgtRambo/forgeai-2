@@ -73,6 +73,9 @@ export function attemptOutcome(status: number | null, body: { state?: unknown; s
   if (status === null) return "keep";
   if (status === 200) return "clear";
   if (body?.state === "pending" || body?.state === "processed") return "hold";
+  // A ledger-unavailable 503 only proves THIS request spent nothing: an earlier
+  // ambiguous request with the same id may already have reserved or run, so the id is kept.
+  if (body?.state === "ledger_unavailable") return "keep";
   if (body?.spendStarted === false) return "clear"; // the guard refused: nothing was reserved or spent
   if (status >= 500) return "keep";
   return "clear";

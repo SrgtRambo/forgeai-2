@@ -237,6 +237,7 @@ export function WebsiteBuilder(props: {
   const [width, setWidth] = useState<"desktop" | "tablet" | "phone">("desktop");
   const abortRef = useRef<AbortController | null>(null);
   const pendingRequestId = useRef<string | null>(null);
+  const [retrySame, setRetrySame] = useState(false);
   const [heldAttempt, setHeldAttempt] = useState(() => Boolean(props.userId && loadPendingAttempt(props.userId, props.request)?.held));
   const newRequestIdClient = () => `r-${crypto.randomUUID().replace(/-/g, "")}`;
   // Fields the person has typed in or chosen this session: a profile prefill never overwrites them.
@@ -344,6 +345,7 @@ export function WebsiteBuilder(props: {
     // Logical request id: stable across a network retry of the same attempt (the
     // server counts it once), new for every deliberate new run or after any answer.
     if (newRun) { pendingRequestId.current = null; clearPendingAttempt(); setHeldAttempt(false); }
+    setRetrySame(false);
     if (!pendingRequestId.current) pendingRequestId.current = loadPendingAttempt(props.userId, r)?.requestId ?? newRequestIdClient();
     const requestId = pendingRequestId.current;
     // Persist before sending: a reload during an unknown outcome retries this same attempt.
@@ -423,6 +425,7 @@ export function WebsiteBuilder(props: {
         final = { status: res.status, body: await res.json().catch(() => ({})) };
       }
       const outcome = attemptOutcome(final ? final.status : null, final?.body as never);
+      setRetrySame(outcome === "keep" && (final?.body as { state?: unknown } | undefined)?.state === "ledger_unavailable");
       if (outcome === "clear") { pendingRequestId.current = null; clearPendingAttempt(); }
       else if (outcome === "hold") { savePendingAttempt(props.userId, requestId, r, true); setHeldAttempt(true); }
       if (!final) {
@@ -822,7 +825,12 @@ export function WebsiteBuilder(props: {
             <div className="mt-3 flex gap-2">
               {heldAttempt
                 ? <Button size="sm" variant="forge" onClick={() => void generate(true)}>Start a new run (counted separately)</Button>
-                : <Button size="sm" variant="forge" onClick={() => void generate()}>Try again</Button>}
+                : retrySame
+                  ? <>
+                      <Button size="sm" variant="forge" onClick={() => void generate()}>Retry the same attempt (counted once)</Button>
+                      <Button size="sm" variant="outline" onClick={() => void generate(true)}>Start a new run (counted separately)</Button>
+                    </>
+                  : <Button size="sm" variant="forge" onClick={() => void generate()}>Try again</Button>}
               <Button size="sm" variant="outline" onClick={() => setStep(3)}>Back to review</Button>
             </div>
           </div>

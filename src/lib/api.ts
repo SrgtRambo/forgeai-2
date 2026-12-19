@@ -997,7 +997,12 @@ export async function editDraft(
   // the edit (or surface a raw SyntaxError as the failure): skip it.
   let body: unknown;
   let status = res.status;
-  if (!(res.headers.get("content-type") ?? "").includes("ndjson")) ambiguousEdits.delete(editKey);
+  if (!(res.headers.get("content-type") ?? "").includes("ndjson")) {
+    // A ledger-unavailable 503 only proves THIS request ran nothing: an earlier ambiguous
+    // request with the same id may have reserved, so keep the id (same tab, memory only).
+    const hint = (await res.clone().json().catch(() => null)) as { state?: unknown } | null;
+    if (hint?.state !== "ledger_unavailable") ambiguousEdits.delete(editKey);
+  }
   if ((res.headers.get("content-type") ?? "").includes("ndjson") && res.body) {
     const reader = res.body.getReader();
     const dec = new TextDecoder();

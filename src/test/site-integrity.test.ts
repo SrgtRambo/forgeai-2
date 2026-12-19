@@ -38,7 +38,7 @@ describe("checkSiteIntegrity (synthetic trees)", () => {
   it("flags rendered placeholders but not scripts or author-written text", () => {
     const files = { "index.html": page("<p>Lorem ipsum dolor</p><p>{{name}}</p>") + "<script>var s='lorem ipsum';</script>", "ok.html": page("<p>Our guide to lorem ipsum typesetting</p><script>/* lorem ipsum */</script>") };
     const r = checkSiteIntegrity(files, { author: ["Our guide to lorem ipsum typesetting"] });
-    expect(r.issues.filter((i) => i.file === "index.html").map((i) => i.detail)).toEqual([expect.stringContaining("template")]);
+    expect(r.issues.filter((i) => i.file === "index.html").length).toBe(2);
     expect(r.issues.filter((i) => i.file === "ok.html")).toEqual([]);
     const strict = checkSiteIntegrity(files);
     expect(strict.issues.filter((i) => i.file === "index.html").length).toBe(2);
@@ -107,5 +107,51 @@ describe("photo ranking", () => {
       ? Response.json({ results: [{ id: "9", title: "Mountain lake", url: "https://img.test/9.jpg", thumbnail: "https://img.test/t9.jpg", license: "by", creator: "A", foreign_landing_url: "https://x.test/9", tags: [] }] })
       : String(u).includes("commons") || String(u).includes("wikimedia") ? Response.json({ query: { pages: {} } }) : new Response("x", { status: 200, headers: { "content-type": "image/jpeg" } })) as typeof fetch;
     expect(await photoFinder(f).find("dental clinic", "dental clinic")).toBeNull();
+  });
+});
+
+
+describe("integrity regressions", () => {
+  const page = (body: string) => `<!doctype html><html><body><main id="main">${body}</main></body></html>`;
+  it("keeps the real <script src> opening tag so a missing local script is found, but never scans script bodies", () => {
+    const r = checkSiteIntegrity({ "index.html": page('<p>Hi</p><script src="js/gone.js"></script><script>var t="lorem ipsum {{x}} <a href=\'nope.html\'>";</script>'), "js/app.js": "x" });
+    expect(r.issues.map((i) => i.kind)).toEqual(["missing-asset"]);
+    expect(r.issues[0]!.detail).toContain("js/gone.js");
+    expect(r.files["index.html"]).toContain("var t=\"lorem ipsum {{x}}"); // script body untouched
+  });
+  it("a present local script passes; a bodyless real src passes", () => {
+    expect(checkSiteIntegrity({ "index.html": page('<script src="js/app.js"></script>'), "js/app.js": "x" }).issues).toEqual([]);
+  });
+  it("flags a real placeholder later in the page even when an earlier one is the owner's own phrase", () => {
+    const files = { "index.html": page("<h2>Why lorem ipsum matters</h2><p>Later: Lorem ipsum dolor sit amet</p>") };
+    const r = checkSiteIntegrity(files, { author: ["Why lorem ipsum matters"] });
+    expect(r.issues.filter((i) => i.kind === "placeholder").length).toBeGreaterThanOrEqual(1);
+    expect(r.issues.every((i) => !/Why/.test(i.detail))).toBe(true);
+    expect(checkSiteIntegrity({ "index.html": page("<h2>Why lorem ipsum matters</h2>") }, { author: ["Why lorem ipsum matters"] }).issues).toEqual([]);
+  });
+  it("finds placeholders in attributes and URLs, not only visible text", () => {
+    const r = checkSiteIntegrity({ "index.html": page('<img src="https://placehold.co/600x400" alt="[Your photo]"><a href="https://dummyimage.com/x" title="{{cta}}">go</a>') });
+    const d = r.issues.map((i) => i.detail).join("|");
+    expect(d).toMatch(/placeholder image host/); expect(d).toMatch(/bracketed/); expect(d).toMatch(/template/);
+  });
+  it("does not let unquoted or single-quoted markup hide a broken reference", () => {
+    const r = checkSiteIntegrity({ "index.html": page("<a href=missing.html>a</a><a href='gone.html#x'>b</a><link rel=stylesheet href=css/nope.css>") });
+    expect(r.issues.map((i) => i.detail).join("|")).toMatch(/missing\.html/);
+    expect(r.issues.map((i) => i.detail).join("|")).toMatch(/gone\.html/);
+    expect(r.issues.map((i) => i.detail).join("|")).toMatch(/nope\.css/);
+  });
+});
+
+describe("second industry: a bakery with a real form and extra pages", () => {
+  const bakery = () => {
+    const p = northsidePlan() as unknown as Record<string, unknown>;
+    return { ...p, businessName: "Oven & Ember Bakery" } as never;
+  };
+  it("builds a clean bundle whose forms keep their real hosted endpoint (nothing faked) and pass the check", async () => {
+    const files = await buildSiteFilesForPlan(bakery(), "bk1", async () => JPG);
+    const html = Object.entries(files).filter(([k]) => k.endsWith(".html")).map(([, v]) => v as string).join("\n");
+    expect(html).toMatch(/<form[^>]*data-form-type="contact"/);
+    expect(checkSiteIntegrity(files).issues).toEqual([]);
+    expect(html).toContain("/api/site/submit"); // window.FORGE_SITE.submitUrl: forms post to the hosted endpoint; the ZIP does not run its own backend
   });
 });

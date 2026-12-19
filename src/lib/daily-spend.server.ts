@@ -401,13 +401,13 @@ export async function gateSpend(o: {
       return { kind: "refused", status: 409, body: { state: "stale", spendStarted: false, error: "That request began on a previous UTC day, so it cannot be continued. Start a new run." } };
     case "unavailable": {
       const msg = out.reason === "missing_schema"
-        ? "Spend protection is not set up yet (launch precondition: the spend-reservation schema has not been applied). Nothing was started and nothing was spent."
+        ? "Spend protection is not set up yet (launch precondition: the spend-reservation schema has not been applied). This request started nothing."
         : out.reason === "busy"
-          ? "The spend ledger is busy right now, so nothing was started and nothing was spent."
-          : "The daily spend check could not be completed, so nothing was started and nothing was spent.";
+          ? "The spend ledger is busy right now, so this request started nothing."
+          : "The daily spend check could not be completed, so this request started nothing.";
       return { kind: "refused", status: 503, headers: { "Retry-After": "30" }, body: {
-        error: `${msg} Your brief is kept. ${out.reason === "missing_schema" ? "This needs the site owner to finish setup before generating." : "Wait a moment and press Try again."}`,
-        reason: `spend_ledger_${out.reason}`, spendStarted: false, diagnostics: `spend guard unavailable (${out.reason}); no provider was tried` } };
+        error: `${msg} Your brief is kept. ${out.reason === "missing_schema" ? "This needs the site owner to finish setup before generating." : "Wait a moment and retry the same attempt: it is counted once, and an earlier try of it is never charged twice."}`,
+        state: "ledger_unavailable", reason: `spend_ledger_${out.reason}`, spendStarted: false, diagnostics: `spend guard unavailable (${out.reason}); no provider was tried` } };
     }
   }
 }

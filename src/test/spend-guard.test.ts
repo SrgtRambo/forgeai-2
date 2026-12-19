@@ -203,3 +203,33 @@ describe("handleGenerate with the guard", () => {
     expect(g.reserves).toBe(0);
   });
 });
+
+import { attemptOutcome } from "../lib/draft-recovery";
+describe("same attempt id across a ledger-unavailable 503", () => {
+  it("network failure -> ledger 503 -> same id -> 409; at most one charge", async () => {
+    const g = new FakeGuard();
+    // 1. the first request reserved and ran, but its answer never reached the browser (network drop).
+    const first = mk(g); await handleGenerate(reqWith(ID1), first.d);
+    const charged = g.total.get("2026-12-15");
+    // 2. the retry hits an unreadable ledger: 503, nothing run by THIS request.
+    g.fail = { status: "unavailable", reason: "error" };
+    const m2 = mk(g); const r2 = await handleGenerate(reqWith(ID1), m2.d);
+    const b2 = (await r2.json()) as { state: string; spendStarted: boolean; error: string };
+    expect(r2.status).toBe(503); expect(b2.spendStarted).toBe(false); expect(m2.seen).toHaveLength(0);
+    expect(b2.error).not.toMatch(/nothing was spent/i);
+    // the client must keep the SAME id for this answer (not clear it)
+    expect(attemptOutcome(r2.status, b2)).toBe("keep");
+    // 3. ledger recovers; the same id is answered 409 and never reaches a provider
+    g.fail = null;
+    const m3 = mk(g); const r3 = await handleGenerate(reqWith(ID1), m3.d);
+    expect(r3.status).toBe(409); expect(m3.seen).toHaveLength(0);
+    expect(attemptOutcome(r3.status, (await r3.json()) as never)).toBe("hold");
+    expect(g.total.get("2026-12-15")).toBe(charged);
+    expect(g.res.size).toBe(1);
+  });
+  it("other guard refusals (429, 400) still clear the id", () => {
+    expect(attemptOutcome(429, { spendStarted: false })).toBe("clear");
+    expect(attemptOutcome(503, { spendStarted: false })).toBe("clear");
+    expect(attemptOutcome(503, { state: "ledger_unavailable", spendStarted: false })).toBe("keep");
+  });
+});
