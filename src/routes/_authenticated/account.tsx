@@ -44,7 +44,7 @@ function AccountPage() {
   async function signOut() {
     await queryClient.cancelQueries();
     queryClient.clear();
-    await backend.auth.signOut();
+    await backend.auth.signOut({ scope: "local" });
     await navigate({ to: "/auth", replace: true });
   }
 
