@@ -4,7 +4,8 @@
 // becomes timed notes, written by a model that sees the pictures, and the notes of every stretch become one document the
 // visitor's question attaches like any file, which the feature's own model then answers from. Where Foundable AI writes
 // sound down for the website, the page also sends the video's sound a short stretch at a time (sound.ts), each written down
-// here, and the document says what is said in it and how it sounds.
+// here, and the document says what is said in it and how it sounds. A recording's stretches are written down here too
+// (`hearSound`, for recording.server.ts).
 import { APICallError, streamText } from "ai";
 import { model } from "../ai.server";
 import { aiFileType, aiStreamKeepAliveMs, aiVideo, aiVideoGap, aiVideoNotes, aiVideoPictures, aiVideoSeconds, aiVideoSound, aiVideoSoundBytes,
@@ -209,6 +210,11 @@ function door(): { base: string; key: string } | null {
   return base && key && base.endsWith("/api/app-ai/openai/v1") ? { base, key } : null;
 }
 
+/** Whether this website reaches Foundable AI's door, which writes its sound down: never on a key of the owner's own. */
+export function writesSoundDown(): boolean {
+  return door() !== null;
+}
+
 /** The published loader supplies its placeholder key. A live Build preview identifies the managed base it minted its key for. */
 function managedFrameReader(): boolean {
   const reached = door();
@@ -239,8 +245,8 @@ export function hearsSound(headers: Record<string, string> = {}): Promise<boolea
 }
 
 /**
- * A stretch of a video's sound out of its request's body, or null: a WAV of one channel of 16-bit samples at
- * `aiVideoSound.rate` a second, as the page cuts it, whose length is the stretch's own.
+ * A stretch of a video's or a recording's sound out of its request's body, or null: a WAV of one channel of 16-bit samples
+ * at `aiVideoSound.rate` a second, as the page cuts it (sound.ts), whose length is the stretch's own.
  */
 export function videoSound(body: Uint8Array, sound: { from: number; to: number }): Uint8Array | null {
   if (body.byteLength <= 44 || body.byteLength > aiVideoSoundBytes || body.byteLength % 2) return null;
@@ -255,14 +261,14 @@ export function videoSound(body: Uint8Array, sound: { from: number; to: number }
 
 /**
  * A stretch of sound written down, as the answer to its request: one call to Foundable AI's transcription (OpenAI's
- * `audio/transcriptions`, on `aiVideoSound.model`), tagged with the feature and a turn of its own and the request's
- * Foundable AI headers, answering at once as JSON (`AiVideoHeard`) kept busy until the words come, at most
- * `aiVideoSound.wordsCharacters` of them. A failure ends it on the visitor's sentence from `failed`, which logs its cause,
- * with the wait Foundable AI asked for where it was busy; the page then keeps that stretch as unheard.
+ * `audio/transcriptions`, on `aiVideoSound.model`) with `headers` (the request's Foundable AI headers and any tags),
+ * answering at once as JSON (`AiVideoHeard`) kept busy until the words come, at most `aiVideoSound.wordsCharacters` of them.
+ * A failure ends it on the visitor's sentence from `failed`, which logs its cause, with the wait Foundable AI asked for where
+ * it was busy. Never on a key of the owner's own, which reaches OpenAI (`door`).
  */
-export function hearVideo(feature: VideoFeature, stretch: AiVideoSoundStretch, wav: Uint8Array, failed: (error: unknown) => AiVideoRefusal,
+export function hearSound(sound: { from: number; to: number }, wav: Uint8Array, failed: (error: unknown) => AiVideoRefusal,
   headers: Record<string, string> = {}): Response {
-  const { from, to } = stretch.sound, leaving = new AbortController();
+  const { from, to } = sound, leaving = new AbortController();
   const written = (async (): Promise<AiVideoHeard> => {
     const reached = door();
     if (!reached) throw new Error("Foundable AI writes down no sound for this website.");
@@ -271,8 +277,7 @@ export function hearVideo(feature: VideoFeature, stretch: AiVideoSoundStretch, w
     form.set("model", aiVideoSound.model);
     form.set("response_format", "json");
     const url = `${reached.base}/audio/transcriptions`;
-    const answer = await fetch(url, { method: "POST", body: form, signal: leaving.signal, headers: { ...headers, authorization: `Bearer ${reached.key}`,
-      ["x-app-ai-feature"]: feature.id, ["x-app-ai-turn"]: crypto.randomUUID() } });
+    const answer = await fetch(url, { method: "POST", body: form, signal: leaving.signal, headers: { ...headers, authorization: `Bearer ${reached.key}` } });
     const text = await answer.text();
     let body: unknown = null;
     try { body = JSON.parse(text); } catch { /* No words came whole. */ }
@@ -283,6 +288,15 @@ export function hearVideo(feature: VideoFeature, stretch: AiVideoSoundStretch, w
     return { from, to, words: body.text.trim().slice(0, aiVideoSound.wordsCharacters) };
   })().catch((error: unknown): AiVideoRefusal => leaving.signal.aborted ? { error: "" } : failed(error));
   return answeredWhenReady(written, leaving);
+}
+
+/**
+ * A stretch of a video's sound written down (`hearSound`), tagged with the feature and a turn of its own; the page keeps a
+ * stretch it refuses as unheard.
+ */
+export function hearVideo(feature: VideoFeature, stretch: AiVideoSoundStretch, wav: Uint8Array, failed: (error: unknown) => AiVideoRefusal,
+  headers: Record<string, string> = {}): Response {
+  return hearSound(stretch.sound, wav, failed, { ...headers, ["x-app-ai-feature"]: feature.id, ["x-app-ai-turn"]: crypto.randomUUID() });
 }
 
 /**

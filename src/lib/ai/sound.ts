@@ -1,17 +1,19 @@
-// Foundable AI kit: a visitor's video's sound, taken out in their own browser, for a feature that is shown videos on a website
-// whose Foundable AI hears sound. Foundable keeps this file and replaces it whole when the kit changes, so never edit it. The
-// video never leaves the visitor's device: its sound track is read out of the picked file where it is (an MP4 or a MOV by its
-// index, a WebM whole), decoded here at `aiVideoSound.rate`, and cut into short stretches that the page's chat (chat.tsx)
-// sends for the route to write down (video.server.ts); its loudness, quiet, clipping and jumps in level are measured here.
-import { aiVideoSound } from "./turn";
+// Foundable AI kit: the sound of a visitor's video or recording, taken out in their own browser, for a feature that is shown videos on a website
+// whose Foundable AI hears sound, or for the website's own recordings (recording.ts). Foundable keeps this file and replaces
+// it whole when the kit changes, so never edit it. The file never leaves the visitor's device: its sound is read out of the
+// picked file where it is a piece at a time (an MP4, an M4A or a MOV by its index, an MP3 by its frames, a WAV by its
+// samples; any other whole), decoded here at `aiVideoSound.rate`, and cut into short stretches that the page (chat.tsx,
+// recording.ts) sends for a route to write down (video.server.ts); a video's loudness, quiet, clipping and jumps in level are
+// measured here, and a recording is cut as it is read, so the page holds a few stretches of it at a time, however long it is.
+import { aiRecordingSeconds, aiVideoSound } from "./turn";
 
-/** A video's sound as one channel of 16-bit samples at `aiVideoSound.rate` a second, from the video's start. */
+/** A video's or a recording's sound as one channel of 16-bit samples at `aiVideoSound.rate` a second, from its start. */
 export interface AiSoundTrack {
   samples: Int16Array<ArrayBuffer>;
 }
-/** Why a video's sound was not read: it has none, or this browser could not read it (its container, its codec, its length). */
-export type AiSoundMissing = "none" | "unread";
-/** A stretch of a video's sound as its request sends it: where it starts and ends in the video, in seconds, and its WAV. */
+/** Why a file's sound was not read: it has none, it is past the longest read (`long`), or this browser could not read it (its container, its codec). */
+export type AiSoundMissing = "none" | "long" | "unread";
+/** A stretch of a file's sound as its request sends it: where it starts and ends in the file, in seconds, and its WAV. */
 export interface AiSoundStretch {
   from: number;
   to: number;
@@ -80,7 +82,7 @@ function boxes(bytes: Uint8Array, start: number, end: number): Box[] {
 const child = (bytes: Uint8Array, box: Box | undefined, type: string) => box && boxes(bytes, box.body, box.end).find(each => each.type === type);
 const children = (bytes: Uint8Array, box: Box | undefined, type: string) => box ? boxes(bytes, box.body, box.end).filter(each => each.type === type) : [];
 function must(box: Box | undefined, what: string): Box {
-  if (!box) throw new Unread("malformed", `The video's index has no ${what}.`);
+  if (!box) throw new Unread("malformed", `The file's index has no ${what}.`);
   return box;
 }
 
@@ -94,7 +96,7 @@ async function findIndex(reader: Reader): Promise<Uint8Array> {
     else if (size === 0) size = reader.size - at;
     if (size < 8) throw new Unread("malformed", `The box at byte ${at} is damaged.`);
     if (type === "moov") {
-      if (size > mostIndexBytes || at + size > reader.size) throw new Unread("malformed", "The video's index is too big or cut short.");
+      if (size > mostIndexBytes || at + size > reader.size) throw new Unread("malformed", "The file's index is too big or cut short.");
       return reader.read(at, size);
     }
     if (type === "moof") break;
@@ -252,12 +254,12 @@ async function openTrack(reader: Reader): Promise<Track> {
     sound.push({ trak, mdia, enabled: tkhd ? (view.getUint32(tkhd.body) & 1) === 1 : true });
   }
   const picked = sound.find(each => each.enabled) ?? sound[0];
-  if (!picked) throw new Unread("no_audio", "This video has no sound track.");
+  if (!picked) throw new Unread("no_audio", "This file has no sound track.");
   const { trak, mdia } = picked;
   const mdhd = must(child(bytes, mdia, "mdhd"), "media header"), longTimes = bytes[mdhd.body] === 1;
   const mediaScale = view.getUint32(mdhd.body + (longTimes ? 20 : 12));
   const mediaDuration = longTimes ? Number(view.getBigUint64(mdhd.body + 24)) : view.getUint32(mdhd.body + 16);
-  if (!movieScale || !mediaScale) throw new Unread("malformed", "The video's index names no timescale.");
+  if (!movieScale || !mediaScale) throw new Unread("malformed", "The file's index names no timescale.");
   const stbl = must(child(bytes, child(bytes, mdia, "minf"), "stbl"), "sample table");
   const stsd = must(child(bytes, stbl, "stsd"), "sound description");
   const entry = must(boxes(bytes, stsd.body + 8, stsd.end)[0], "sound description entry");
@@ -279,9 +281,9 @@ async function openTrack(reader: Reader): Promise<Track> {
     bytesPerFrame = view.getUint32(start + 56);
     extensions = start + 64;
   }
-  if (child(bytes, moov, "mvex")) throw new Unread("fragmented", "This video is stored in fragments, which this reader does not read.");
+  if (child(bytes, moov, "mvex")) throw new Unread("fragmented", "This file is stored in fragments, which this reader does not read.");
   const table = readSampleTable(bytes, stbl);
-  if (!table.count) throw new Unread("fragmented", "This video's samples are stored in fragments, which this reader does not read.");
+  if (!table.count) throw new Unread("fragmented", "This file's samples are stored in fragments, which this reader does not read.");
   const track = { channels, sampleRate, mediaScale, durationSeconds: mediaDuration / mediaScale, ...readEdits(bytes, trak, movieScale, mediaScale), table };
   if (codec === "mp4a") {
     const found = boxes(bytes, extensions, entry.end), wave = found.find(box => box.type === "wave");
@@ -334,8 +336,8 @@ function adtsHeader(aac: AacConfig, payload: number): Uint8Array {
     ((aac.channelConfig & 3) << 6) | (length >> 11), (length >> 3) & 0xff, ((length & 7) << 5) | 0x1f, 0xfc);
 }
 
-/** A WAV header for `dataBytes` of little-endian integer PCM. */
-function wavHeader(channels: number, rate: number, bits: number, dataBytes: number): Uint8Array<ArrayBuffer> {
+/** A WAV header for `dataBytes` of little-endian PCM samples, integers (`format` 1) or floats (3). */
+function wavHeader(channels: number, rate: number, bits: number, dataBytes: number, format = 1): Uint8Array<ArrayBuffer> {
   const header = new DataView(new ArrayBuffer(44)), block = channels * bits / 8;
   const text = (at: number, value: string) => { for (let each = 0; each < 4; each++) header.setUint8(at + each, value.charCodeAt(each)); };
   text(0, "RIFF");
@@ -343,7 +345,7 @@ function wavHeader(channels: number, rate: number, bits: number, dataBytes: numb
   text(8, "WAVE");
   text(12, "fmt ");
   header.setUint32(16, 16, true);
-  header.setUint16(20, 1, true);
+  header.setUint16(20, format, true);
   header.setUint16(22, channels, true);
   header.setUint32(24, Math.round(rate), true);
   header.setUint32(28, Math.round(rate) * block, true);
@@ -449,11 +451,17 @@ async function* pieces(reader: Reader, track: Track): AsyncGenerator<Piece> {
 const Offline: typeof OfflineAudioContext | undefined = typeof window === "undefined" ? undefined
   : window.OfflineAudioContext ?? (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext }).webkitOfflineAudioContext;
 
-/** One piece decoded at `aiVideoSound.rate`, by the browser's own decoder (Safari's older one answers by callback alone). */
-function decode(bytes: Uint8Array): Promise<AudioBuffer> {
-  const context = new Offline!(1, 1, aiVideoSound.rate);
-  // The decoder takes its buffer over, so it gets one of its own.
-  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+/** The one context every piece is decoded in: a context of its own for each piece left Firefox holding gigabytes for an hour's. */
+let decoder: OfflineAudioContext | undefined;
+
+/**
+ * One piece decoded at `aiVideoSound.rate`, by the browser's own decoder (Safari's older one answers by callback alone).
+ * The decoder takes its buffer over, so it gets a copy of its own unless `owned` says nothing else holds those bytes.
+ */
+function decode(bytes: Uint8Array, owned = false): Promise<AudioBuffer> {
+  const context = decoder ??= new Offline!(1, 1, aiVideoSound.rate);
+  const whole = owned && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
+  const buffer = (whole ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)) as ArrayBuffer;
   return new Promise((resolve, reject) => {
     const decoding = context.decodeAudioData(buffer, resolve, error => reject(error ?? new Error("The browser could not decode the sound.")));
     decoding?.then(resolve, (error: unknown) => reject(error ?? new Error("The browser could not decode the sound.")));
@@ -473,56 +481,287 @@ function place(samples: Int16Array, buffer: AudioBuffer, at: number): void {
 }
 
 /**
- * An MP4's or a MOV's sound, read out of the file by its index and decoded a piece at a time, each piece placed by its own
- * time. A decoder that answers a piece shorter than its frames last has dropped the codec's start padding itself (Safari
- * drops Apple's 2,112 samples whatever the file says), so that piece starts that much later; not for HE-AAC, whose decoders
- * each shorten or delay a piece in their own way.
+ * A sound read a piece at a time: its length in seconds; where its pieces' own times fall in it (`offsetSeconds`: an MP4's
+ * edit list's empty edit, less what it skips); whether a piece decoded short of what its frames last is placed that much
+ * later, its decoder having dropped the codec's start padding itself (Safari drops Apple's 2,112 samples whatever the file
+ * says), which HE-AAC is not, its decoders each shortening or delaying a piece in their own way; and its pieces, in time order.
  */
-async function containerSound(file: Blob, signal: AbortSignal): Promise<AiSoundTrack> {
-  const reader = fileReader(file), track = await openTrack(reader), rate = aiVideoSound.rate;
-  const seconds = track.durationSeconds - track.skipSeconds + track.leadSeconds;
-  if (seconds > aiVideoSound.mostSeconds) throw new Unread("too_long", "This video is too long to hear here.");
-  const samples = new Int16Array(Math.max(0, Math.round(seconds * rate)));
-  for await (const piece of pieces(reader, track)) {
+interface SoundSource {
+  seconds: number;
+  offsetSeconds: number;
+  shiftsShort: boolean;
+  pieces: AsyncIterable<Piece>;
+}
+
+/** An MP4's or a MOV's sound as its index gives it (`openTrack`), a piece at a time (`pieces`). */
+function indexedSource(reader: Reader, track: Track): SoundSource {
+  return { seconds: track.durationSeconds - track.skipSeconds + track.leadSeconds, offsetSeconds: track.leadSeconds - track.skipSeconds,
+    shiftsShort: !track.aac?.sbr, pieces: pieces(reader, track) };
+}
+
+/** Each piece of `source` decoded, with where its first sample goes in the sound, counted at `aiVideoSound.rate` a second. */
+async function* decodedPieces(source: SoundSource, signal: AbortSignal): AsyncGenerator<{ at: number; buffer: AudioBuffer }> {
+  const rate = aiVideoSound.rate;
+  for await (const piece of source.pieces) {
     if (signal.aborted) throw signal.reason;
-    const buffer = await decode(piece.bytes), expected = Math.round(piece.durationSeconds * rate);
-    const dropped = !track.aac?.sbr && expected > buffer.length && expected - buffer.length < rate * 0.2 ? expected - buffer.length : 0;
-    place(samples, buffer, Math.round((piece.startSeconds - track.skipSeconds + track.leadSeconds) * rate) + dropped);
+    // Each piece's bytes are its own (read or joined fresh), so the decoder takes them over uncopied.
+    const buffer = await decode(piece.bytes, true), expected = Math.round(piece.durationSeconds * rate);
+    const dropped = source.shiftsShort && expected > buffer.length && expected - buffer.length < rate * 0.2 ? expected - buffer.length : 0;
+    yield { at: Math.round((piece.startSeconds + source.offsetSeconds) * rate) + dropped, buffer };
   }
+}
+
+/** An MP4's or a MOV's sound, read out of the file by its index and decoded a piece at a time, each piece placed by its own time. */
+async function containerSound(file: Blob, signal: AbortSignal): Promise<AiSoundTrack> {
+  const reader = fileReader(file), source = indexedSource(reader, await openTrack(reader));
+  if (source.seconds > aiVideoSound.mostSeconds) throw new Unread("too_long", "This sound is too long to hear here.");
+  const samples = new Int16Array(Math.max(0, Math.round(source.seconds * aiVideoSound.rate)));
+  for await (const { at, buffer } of decodedPieces(source, signal)) place(samples, buffer, at);
   return { samples };
 }
 
-/** A WebM's sound, which has no index to read it by: the whole file decoded at once, held to `aiVideoSound.wholeBytes` and `wholeSeconds`. */
-async function wholeSound(file: Blob, seconds: number): Promise<AiSoundTrack> {
-  if (file.size > aiVideoSound.wholeBytes || seconds > aiVideoSound.wholeSeconds) throw new Unread("too_long", "This video is too long to hear here.");
-  const buffer = await decode(new Uint8Array(await file.arrayBuffer()));
+/**
+ * The sound of a file read whole: decoded at once, held to `aiVideoSound.wholeBytes` and `wholeSeconds`. Where `held` (a
+ * recording whose player tells its length from the file, never estimating it as it does an MP3's), a decode under nine
+ * tenths of `seconds` is refused, since a decoder that stops early (Safari's stopped a whole MP4 about 33 MB in) would leave
+ * the rest unheard unseen.
+ */
+async function wholeSound(file: Blob, seconds: number, held = false): Promise<AiSoundTrack> {
+  if (file.size > aiVideoSound.wholeBytes || seconds > aiVideoSound.wholeSeconds) throw new Unread("too_long", "This sound is too long to hear here.");
+  const buffer = await decode(new Uint8Array(await file.arrayBuffer()), true);
+  if (held && buffer.duration < seconds * 0.9) throw new Unread("malformed", "The browser decoded only part of this sound.");
   const samples = new Int16Array(buffer.length);
   place(samples, buffer, 0);
   return { samples };
 }
 
-/** Whether a file starts as a WebM (Matroska's EBML header) does. */
-async function isWebm(file: Blob): Promise<boolean> {
-  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
-  return head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
+/**
+ * How a file's sound is read, by how it starts: `indexed`, as an MP4 or a MOV by its index; `mp3`, by its frames (its ID3
+ * tag, or a Layer III frame's sync); `wav`, by its samples (RIFF); or decoded whole, its player telling its length from the
+ * file (`whole`: a WebM, by Matroska's EBML header, an Ogg or a FLAC) or estimating it from its first frames (`estimated`: a
+ * bare AAC by its ADTS sync, or MPEG sound of another layer).
+ */
+async function readingOf(file: Blob): Promise<"indexed" | "mp3" | "wav" | "whole" | "estimated"> {
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer()), text = String.fromCharCode(...head);
+  if (text === "RIFF") return "wav";
+  if (head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3 || text === "OggS" || text === "fLaC") return "whole";
+  if (text.startsWith("ID3") || head[0] === 0xff && ((head[1] ?? 0) & 0xe6) === 0xe2) return "mp3";
+  return head[0] === 0xff && ((head[1] ?? 0) & 0xe0) === 0xe0 ? "estimated" : "indexed";
+}
+
+/** Why a sound was not read, from what its reader threw; where `signal` aborted, its reason is thrown on. */
+function missingFrom(error: unknown, signal: AbortSignal): AiSoundMissing {
+  if (signal.aborted) throw signal.reason;
+  if (error instanceof Unread && error.code === "no_audio") return "none";
+  if (error instanceof Unread && error.code === "too_long") return "long";
+  // WebKit refuses a sound it cannot decode with null, not an error.
+  console.warn("Foundable AI: this sound could not be read here.", error instanceof Unread ? error.code : "decode");
+  return "unread";
 }
 
 /**
- * The picked video's sound, `seconds` long as its player says, as one channel at `aiVideoSound.rate`, or why not: `none`
- * where it has no sound track, `unread` where this browser cannot read it (no audio decoder, a fragmented MP4, a codec the
- * reader does not take, a sound past `aiVideoSound.mostSeconds`, a damaged index or a decoder that refused it). Rejects only
- * where `signal` aborts.
+ * The sound of a picked video, `seconds` long as its player says, as one channel at `aiVideoSound.rate`, or why not: `none`
+ * where it has no sound track, `long` where it is past `aiVideoSound.mostSeconds` (read by its index) or `wholeBytes` or
+ * `wholeSeconds` (decoded whole), `unread` where this browser cannot read it (no audio decoder, a fragmented MP4, a codec
+ * the reader does not take, a damaged index or a decoder that refused it). Rejects only where `signal` aborts.
  */
-export async function readAiVideoSound(file: Blob, seconds: number, signal: AbortSignal): Promise<AiSoundTrack | AiSoundMissing> {
+export async function readAiSound(file: Blob, seconds: number, signal: AbortSignal): Promise<AiSoundTrack | AiSoundMissing> {
   if (!Offline) return "unread";
   try {
-    return await isWebm(file) ? await wholeSound(file, seconds) : await containerSound(file, signal);
+    return await readingOf(file) === "indexed" ? await containerSound(file, signal) : await wholeSound(file, seconds);
   } catch (error) {
+    return missingFrom(error, signal);
+  }
+}
+
+/** Where a piece of a file's sound is in the file, and when it starts and how long it lasts, in seconds. */
+interface PieceAt {
+  offset: number;
+  length: number;
+  startSeconds: number;
+  durationSeconds: number;
+}
+
+/** MPEG audio Layer III's bit rates in kbit/s, for MPEG-1 and for MPEG-2 and 2.5, and its sample rates for MPEG-1, 2 and 2.5. */
+const mp3Bitrates = [[0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]];
+const mp3Rates = [[44_100, 48_000, 32_000], [22_050, 24_000, 16_000], [11_025, 12_000, 8_000]];
+/** The most a Layer III frame and the next one's header take: 1,441 bytes at 320 kbit/s and 32 kHz, and 4. */
+const mp3FrameSpan = 1_445;
+/**
+ * The most seconds an MP3 piece holds beside its `aiVideoSound.pieceBytes`: a voice recorder's 8 kbit/s MP3 fits 17
+ * minutes in a mebibyte, which the cut would hold twice over, decoded.
+ */
+const mp3PieceSeconds = 60;
+
+/** The Layer III frame whose header starts at `at` in `bytes`: its length in bytes, its samples and their rate; null where none does. */
+function mp3Frame(bytes: Uint8Array, at: number): { length: number; samples: number; rate: number } | null {
+  if (at < 0 || at + 4 > bytes.length || bytes[at] !== 0xff || (bytes[at + 1]! & 0xe6) !== 0xe2) return null;
+  const version = (bytes[at + 1]! >> 3) & 3, bitrate = bytes[at + 2]! >> 4, rateIndex = (bytes[at + 2]! >> 2) & 3;
+  // Version 1 is reserved; bit rate 0 is the free format, whose frames name no length; bit rate 15 and rate 3 are invalid.
+  if (version === 1 || bitrate === 0 || bitrate === 15 || rateIndex === 3) return null;
+  const mpeg1 = version === 3, rate = mp3Rates[mpeg1 ? 0 : version === 2 ? 1 : 2]![rateIndex]!, samples = mpeg1 ? 1_152 : 576;
+  return { length: Math.floor(samples / 8 * mp3Bitrates[mpeg1 ? 0 : 1]![bitrate]! * 1_000 / rate) + ((bytes[at + 2]! >> 1) & 1), samples, rate };
+}
+
+/**
+ * Whether the Layer III frame at `at` in `bytes` is the header an encoder writes first (Xing's or Info's, after its side
+ * information of 9, 17 or 32 bytes and any CRC, or VBRI's), which holds no sound but the whole file's frames: a decoder
+ * handed it with a piece may make room for the whole file.
+ */
+const mp3HeaderFrame = (bytes: Uint8Array, at: number) => [13, 15, 21, 23, 36, 38].some(offset => ["Xing", "Info", "VBRI"]
+  .some(name => [...name].every((letter, each) => bytes[at + offset + each] === letter.charCodeAt(0))));
+
+/** Whether a tag that closes an MP3 starts at `at` in `bytes`: ID3v1's, APE's or Lyrics3's. */
+const closingTag = (bytes: Uint8Array, at: number) => ["TAG", "APETAGEX", "LYRICS"]
+  .some(name => [...name].every((letter, each) => bytes[at + each] === letter.charCodeAt(0)));
+
+/**
+ * An MP3's frames, from past its ID3 tags, a window at a time, gathered into pieces of at most `aiVideoSound.pieceBytes`
+ * and `mp3PieceSeconds` of frames that follow one another. A frame counts only where another follows it, or the file or a
+ * closing tag does, so bytes that only look like a frame's start, and anything between frames, are passed over, as is an
+ * encoder's header frame (`mp3HeaderFrame`). Its length is its frames' samples, never the player's estimate. A file whose
+ * frames are under half of it after its tags is no MP3 this reads (an ID3 tag before AAC or Layer II sound), and is refused
+ * as such, so it is decoded whole.
+ */
+async function mp3Layout(reader: Reader): Promise<{ seconds: number; pieces: PieceAt[] }> {
+  let at = 0;
+  // An ID3v2 tag: "ID3", its version, its flags (a footer of 10 bytes where 0x10), and its size in four bytes of seven bits.
+  for (let head = await reader.read(0, 10); head.length === 10 && head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33; head = await reader.read(at, 10))
+    at += 10 + ((head[6]! & 0x7f) << 21 | (head[7]! & 0x7f) << 14 | (head[8]! & 0x7f) << 7 | head[9]! & 0x7f) + (head[5]! & 0x10 ? 10 : 0);
+  // Time is counted in samples at each run of one rate, so a length is its frames' samples over their rate, unrounded.
+  const after = at;
+  let window: Uint8Array = new Uint8Array(0), windowAt = 0, before = 0, run = 0, rate = 0, piece: PieceAt | null = null, pieceSamples = 0, framed = 0;
+  const found: PieceAt[] = [], seconds = () => before + (rate ? run / rate : 0);
+  while (at + 4 <= reader.size) {
+    if (at + mp3FrameSpan > windowAt + window.length && windowAt + window.length < reader.size) {
+      windowAt = at;
+      window = await reader.read(at, Math.min(windowBytes, reader.size - at));
+    }
+    const frame = mp3Frame(window, at - windowAt), end = frame ? at + frame.length : 0;
+    if (!frame || end > reader.size || end < reader.size && !mp3Frame(window, end - windowAt) && !closingTag(window, end - windowAt)) {
+      at++;
+      piece = null;
+      continue;
+    }
+    framed += frame.length;
+    if (mp3HeaderFrame(window, at - windowAt)) {
+      at = end;
+      piece = null;
+      continue;
+    }
+    if (frame.rate !== rate) {
+      before = seconds();
+      run = 0;
+      rate = frame.rate;
+      piece = null;
+    }
+    if (!piece || piece.length + frame.length > aiVideoSound.pieceBytes || (pieceSamples + frame.samples) / rate > mp3PieceSeconds) {
+      piece = { offset: at, length: 0, startSeconds: seconds(), durationSeconds: 0 };
+      pieceSamples = 0;
+      found.push(piece);
+    }
+    piece.length += frame.length;
+    pieceSamples += frame.samples;
+    piece.durationSeconds = pieceSamples / rate;
+    run += frame.samples;
+    at = end;
+  }
+  if (!found.length || framed < (reader.size - after) / 2) throw new Unread("codec", "This file holds no MP3 frames this reader reads.");
+  return { seconds: seconds(), pieces: found };
+}
+
+/** A WAV's samples: their format (1 integer PCM, 3 float), channels, rate, bits and bytes a frame, and where they are. */
+interface WavLayout {
+  format: number;
+  channels: number;
+  rate: number;
+  bits: number;
+  block: number;
+  offset: number;
+  bytes: number;
+}
+
+/** A WAV's samples as its chunks say: integer PCM of 8 to 32 bits or 32-bit floats, a WAVE_FORMAT_EXTENSIBLE's by its subformat. */
+async function wavLayout(reader: Reader): Promise<WavLayout> {
+  const head = await reader.read(0, 12);
+  if (head.length < 12 || fourcc(head, 8) !== "WAVE") throw new Unread("codec", "This RIFF file holds no WAVE sound.");
+  let at = 12, format: Omit<WavLayout, "offset" | "bytes"> | null = null;
+  while (at + 8 <= reader.size) {
+    const chunk = await reader.read(at, 8), size = viewOf(chunk).getUint32(4, true), body = at + 8;
+    if (fourcc(chunk, 0) === "fmt ") {
+      const fields = await reader.read(body, Math.min(size, 40)), view = viewOf(fields);
+      if (fields.length < 16) throw new Unread("malformed", "The WAV's format is cut short.");
+      const tag = view.getUint16(0, true);
+      format = { format: tag === 0xfffe && fields.length >= 26 ? view.getUint16(24, true) : tag, channels: view.getUint16(2, true),
+        rate: view.getUint32(4, true), block: view.getUint16(12, true), bits: view.getUint16(14, true) };
+    } else if (fourcc(chunk, 0) === "data") {
+      if (!format) throw new Unread("malformed", "The WAV names its samples before their format.");
+      const { channels, rate, bits, block } = format;
+      if (!(format.format === 1 && [8, 16, 24, 32].includes(bits) || format.format === 3 && bits === 32) || !channels || !rate || block !== channels * bits / 8)
+        throw new Unread("codec", `The WAV's samples are format ${format.format} at ${bits} bits, which this reader does not read.`);
+      // A WAV written as it was recorded may name no size, or one past the file.
+      const bytes = size && size !== 0xffffffff && body + size <= reader.size ? size : reader.size - body;
+      return { ...format, offset: body, bytes: bytes - bytes % block };
+    }
+    at = body + size + (size & 1);
+  }
+  throw new Unread("malformed", "The WAV holds no samples.");
+}
+
+/** An MP3's sound by its frames (`mp3Layout`), a piece at a time. */
+function mp3Source(reader: Reader, layout: { seconds: number; pieces: PieceAt[] }): SoundSource {
+  return { seconds: layout.seconds, offsetSeconds: 0, shiftsShort: true, pieces: (async function* () {
+    for (const piece of layout.pieces) yield { ...piece, bytes: await reader.read(piece.offset, piece.length) };
+  })() };
+}
+
+/** A WAV's sound by its samples (`wavLayout`), a piece of at most `aiVideoSound.pieceBytes` at a time, each a WAV of its own. */
+function wavSource(reader: Reader, wav: WavLayout): SoundSource {
+  const span = Math.max(wav.block, aiVideoSound.pieceBytes - aiVideoSound.pieceBytes % wav.block), perSecond = wav.rate * wav.block;
+  return { seconds: wav.bytes / perSecond, offsetSeconds: 0, shiftsShort: true, pieces: (async function* () {
+    for (let from = 0; from < wav.bytes; from += span) {
+      const length = Math.min(span, wav.bytes - from);
+      yield { bytes: joined([wavHeader(wav.channels, wav.rate, wav.bits, length, wav.format), await reader.read(wav.offset + from, length)], length + 44),
+        startSeconds: from / perSecond, durationSeconds: length / perSecond };
+    }
+  })() };
+}
+
+/**
+ * A picked recording's sound, cut into stretches as it is read: a piece at a time where its kind allows (an MP4 or an M4A
+ * by its index, an MP3 by its frames, a WAV by its samples), holding no more of it than the stretch being cut, up to
+ * `aiRecordingSeconds`; else decoded whole within `aiVideoSound.wholeBytes` and `wholeSeconds` (a WebM, an Ogg, a FLAC, a
+ * bare AAC, or one its piece reader does not read, such as an M4A of Apple Lossless or a fragmented MP4 a browser recorded),
+ * its length asked of `lengthOf` (the player's) and, where the player reads it from the file, held to it (`wholeSound`).
+ * Answers its length in seconds and its stretches, or why not, as `readAiSound` does; a piece the browser cannot decode ends
+ * the stretches by throwing. Rejects only where `signal` aborts.
+ */
+export async function openAiRecording(file: Blob, signal: AbortSignal, lengthOf: () => Promise<number | null>):
+  Promise<{ seconds: number; stretches: AsyncGenerator<AiSoundStretch> } | AiSoundMissing> {
+  if (!Offline) return "unread";
+  try {
+    const reader = fileReader(file), reading = await readingOf(file);
+    let source: SoundSource | null = null;
+    try {
+      if (reading === "indexed") source = indexedSource(reader, await openTrack(reader));
+      else if (reading === "mp3") source = mp3Source(reader, await mp3Layout(reader));
+      else if (reading === "wav") source = wavSource(reader, await wavLayout(reader));
+    } catch (error) {
+      // A file its piece reader does not read may still decode whole.
+      if (signal.aborted || !(error instanceof Unread) || !["codec", "fragmented", "no_index"].includes(error.code)) throw error;
+    }
+    if (source) {
+      if (!(source.seconds > 0)) throw new Unread("no_audio", "This recording holds no sound.");
+      if (source.seconds > aiRecordingSeconds) throw new Unread("too_long", "This recording is too long to write down here.");
+      return { seconds: source.seconds, stretches: cutAsItComes(source, signal) };
+    }
+    const seconds = await lengthOf();
     if (signal.aborted) throw signal.reason;
-    if (error instanceof Unread && error.code === "no_audio") return "none";
-    // WebKit refuses a sound it cannot decode with null, not an error.
-    console.warn("Foundable AI: this video's sound could not be read here.", error instanceof Unread ? error.code : "decode");
-    return "unread";
+    if (seconds === null) return "unread";
+    const track = await wholeSound(file, seconds, reading !== "mp3" && reading !== "estimated");
+    return { seconds: track.samples.length / aiVideoSound.rate, stretches: (async function* () { yield* aiSoundStretches(track); })() };
+  } catch (error) {
+    return missingFrom(error, signal);
   }
 }
 
@@ -568,8 +807,8 @@ function quietest(power: Float32Array, around: number): number {
 }
 
 /**
- * A video's sound cut into stretches of about `aiVideoSound.stretchSeconds`, each at its quietest moment near its end, the
- * last taking what is left (at most `stretchSeconds` and `cutSlackSeconds` together): each one's place in the video and its
+ * A sound cut into stretches of about `aiVideoSound.stretchSeconds`, each at its quietest moment near its end, the last
+ * taking what is left (at most `stretchSeconds` and `cutSlackSeconds` together): each one's place in its file and its
  * 16-bit mono WAV, which is what the route has written down.
  */
 export function aiSoundStretches(track: AiSoundTrack): AiSoundStretch[] {
@@ -583,6 +822,54 @@ export function aiSoundStretches(track: AiSoundTrack): AiSoundStretch[] {
     start = end;
   }
   return stretches;
+}
+
+/**
+ * A sound's stretches as its pieces are decoded (`decodedPieces`), the very ones `aiSoundStretches` cuts the whole of it
+ * into, holding only what is not yet cut and the piece being placed: a stretch is cut once every piece that could still
+ * write into its search for a quiet moment (the longest stretch and the 100 ms a moment is measured over) has come, or the
+ * sound has ended.
+ */
+async function* cutAsItComes(source: SoundSource, signal: AbortSignal): AsyncGenerator<AiSoundStretch> {
+  const rate = aiVideoSound.rate, total = Math.max(0, Math.round(source.seconds * rate));
+  const longest = (aiVideoSound.stretchSeconds + aiVideoSound.cutSlackSeconds) * rate, reach = longest + rate / 10;
+  let held = new Int16Array(0), base = 0, start = 0, settled = 0;
+  /** Room for the samples up to `end`, the uncut ones kept and those already cut let go. */
+  const room = (end: number) => {
+    if (end - base <= held.length) return;
+    const grown = new Int16Array(Math.max(end - start, 2 * reach));
+    grown.set(held.subarray(Math.min(start - base, held.length)));
+    held = grown;
+    base = start;
+  };
+  /** The next stretch, where everything its cut reads is settled (all of it once `ended`); null until then. */
+  const next = (ended: boolean): AiSoundStretch | null => {
+    if (start >= total) return null;
+    let end = total;
+    if (total - start > longest) {
+      const window = Math.min(total, start + reach);
+      if (!ended && settled < window) return null;
+      const power = framePower(held.subarray(start - base, window - base));
+      end = Math.min(start + longest, Math.max(start + rate, start + quietest(power, aiVideoSound.stretchSeconds * rate)));
+    } else if (!ended) return null;
+    // A Blob copies what it is made of as it is made, so the stretch's samples are handed over in place, never copied twice.
+    const data = held.subarray(start - base, end - base) as Int16Array<ArrayBuffer>, stretch = { from: start / rate, to: end / rate,
+      wav: new Blob([wavHeader(1, rate, 16, data.byteLength), data], { type: "audio/wav" }) };
+    start = end;
+    return stretch;
+  };
+  for await (const { at, buffer } of decodedPieces(source, signal)) {
+    const end = Math.min(total, at + buffer.length);
+    if (end > start) {
+      room(end);
+      place(held, buffer, at - base);
+    }
+    // A later piece can still write over the end of this one (its own start rounded, or its decoder's padding), never before it.
+    settled = Math.max(settled, Math.min(at, total));
+    for (let stretch = next(false); stretch; stretch = next(false)) yield stretch;
+  }
+  room(total);
+  for (let stretch = next(true); stretch; stretch = next(true)) yield stretch;
 }
 
 /**

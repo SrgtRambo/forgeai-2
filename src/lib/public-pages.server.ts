@@ -19,12 +19,20 @@ export type PublicPageError = "blocked" | "unreachable" | "tls" | "timeout" | "t
   | "invalid_address" | "rate_limited" | "busy" | "not_available";
 
 /**
+ * The certificate the page's server showed for `url`: when it starts and when it runs out (ISO 8601 times, so
+ * `new Date(certificate.validUntil)`), and who issued it where it names one. One already expired, or not valid for its
+ * address, gives no page but the `tls` failure.
+ */
+export type PublicPageCertificate = { validFrom: string; validUntil: string; issuer?: string };
+
+/**
  * A page as its own server sent it: where it was read after any redirects (`url`), its status whatever it was (a 404 page is
  * still a page), its headers (`getSetCookie()` lists each cookie it set), its text decoded (its HTML, or whatever text it
- * is), `truncated` where it ran past what Foundable reads and was cut there, the redirects followed, and the read's id.
+ * is), `truncated` where it ran past what Foundable reads and was cut there, the redirects followed, the read's id, and the
+ * certificate its server showed (absent where Foundable gave none).
  */
 export type PublicPage = { ok: true; url: string; status: number; headers: Headers; text: string; truncated: boolean;
-  redirects: PublicPageRedirect[]; readId: string };
+  redirects: PublicPageRedirect[]; readId: string; certificate?: PublicPageCertificate };
 
 /** No page, and why; `detail` says more where it can (a certificate's problem, the file's type). */
 export type PublicPageFailure = { ok: false; error: PublicPageError; detail?: string; redirects: PublicPageRedirect[]; readId?: string;
@@ -54,7 +62,7 @@ export async function readPublicPage(address: string, init: { signal?: AbortSign
       try { headers.append(name, value); } catch { /* A header no Headers can hold. */ }
     }
     return { ok: true, url: answer.url, status: answer.status, headers, text: answer.body, truncated: answer.truncated === true, redirects,
-      readId: answer.readId };
+      readId: answer.readId, ...(answer.certificate ? { certificate: answer.certificate } : {}) };
   }
   if (response.status === 200 && answer.state === "failed")
     return { ok: false, error: answer.error, ...(answer.detail ? { detail: answer.detail } : {}), redirects, readId: answer.readId };

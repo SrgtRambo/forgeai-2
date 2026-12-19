@@ -25,10 +25,10 @@ function ResetPasswordPage() {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-screen bg-background bg-forge-glow">
+    <div className="min-h-screen bg-background">
       <div className="mx-auto flex min-h-screen w-full max-w-md flex-col px-5 py-8">
         <ForgeLogo />
-        <main className="my-auto animate-rise rounded-2xl border border-border bg-card/80 p-7 shadow-glow">
+        <main className="my-auto animate-rise rounded-2xl border border-border bg-card/80 p-7">
           <h1 className="text-2xl font-bold">Password reset</h1>
           <p className="mt-3 text-sm text-muted-foreground">
             Forge AI has no passwords. Sign in with Google or an emailed code on the sign-in page.

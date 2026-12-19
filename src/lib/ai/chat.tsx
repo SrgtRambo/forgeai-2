@@ -10,7 +10,7 @@ import { aiChangeWords, aiChatWords, aiFeatureKindLimits, aiFeaturePath, aiField
   type AiPage, type AiPictureAnswer, type AiRefusal, type AiTextTurn, type AiTurnRequest, type AiUpload, type AiVideoAsk, type AiVideoHeard,
   type AiVideoHears, type AiVideoKept, type AiVideoKeptBody, type AiVideoNamed, type AiVideoNotes, type AiVideoRefusal, type AiVideoSound,
   type AiVideoSoundStretch, type AiVideoStretch } from "./turn";
-import { aiSoundMeasures, aiSoundStretches, readAiVideoSound } from "./sound";
+import { aiSoundMeasures, aiSoundStretches, readAiSound } from "./sound";
 import { openAiVideo, type AiVideoPicture } from "./video";
 
 /** The website's backend client (src/lib/backend.ts), whose session says who is signed in. */
@@ -313,9 +313,10 @@ export function createAiChatStore(feature: string, options: AiChatOptions = {}):
     const asked = await videoAnswer<AiVideoHears>({ ...video, hears: true }, "", "application/json", askTime, stop,
       answer => typeof answer.hears === "boolean");
     if ("error" in asked || !asked.hears) return null;
-    const track = await readAiVideoSound(file, video.seconds, stop.signal).catch(() => null);
+    const track = await readAiSound(file, video.seconds, stop.signal).catch(() => null);
     if (track === null) return null;
-    if (typeof track === "string") return { read: track };
+    // A video's sound past the longest read is kept as one this browser could not read.
+    if (typeof track === "string") return { read: track === "long" ? "unread" : track };
     const stretches = aiSoundStretches(track), said: NonNullable<AiVideoSound["said"]> = new Array(stretches.length);
     let next = 0, done = 0;
     heard(0);

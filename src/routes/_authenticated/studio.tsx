@@ -11,7 +11,8 @@ import { ProductBuilder } from "@/components/studio/product-builder";
 import { getAnyProject, type ProductCategory, type ProductPlan } from "@/lib/api";
 import { emptyWorkflow, type WorkflowPlan, type WorkflowRequest } from "@/lib/workflow-spec";
 import type { SitePlan } from "@/lib/site-plan";
-import { emptyRequest, requestFromBrief, type WebsiteRequest } from "@/lib/website-request";
+import { IMPORT_KEY } from "@/lib/google-client";
+import { TEXT_LIMITS, emptyRequest, requestFromBrief, type WebsiteRequest } from "@/lib/website-request";
 
 export const Route = createFileRoute("/_authenticated/studio")({
   validateSearch: (search: Record<string, unknown>): { project?: string } =>
@@ -94,6 +95,21 @@ function StudioPage() {
       .finally(() => setLoading(false));
   }, [projectId, savedId]);
 
+  // A Google Doc the owner reviewed on Connections arrives here as the brief's description.
+  useEffect(() => {
+    if (projectId) return;
+    const raw = sessionStorage.getItem(IMPORT_KEY);
+    if (!raw) return;
+    sessionStorage.removeItem(IMPORT_KEY);
+    try {
+      const { text } = JSON.parse(raw) as { text?: string };
+      if (text?.trim()) {
+        setRequest({ ...emptyRequest(), description: text.trim().slice(0, TEXT_LIMITS.description) });
+        setPlan(null); setSavedId(null); setCategory("website"); setBuilding(true); setSession((n) => n + 1);
+      }
+    } catch { /* ignore a damaged import */ }
+  }, [projectId]);
+
   // Number keys 1–6 pick a category on the dashboard.
   useEffect(() => {
     if (building) return;
@@ -126,8 +142,25 @@ function StudioPage() {
     if (projectId) void navigate({ to: "/studio", search: {}, replace: true });
   }
 
+
+  const stage = !building || (category === "website" && !plan && !savedId) || (category === "workflow" && !wfPlan) ? 0 : savedId ? 2 : 1;
+  const next = !building ? "Start a brief" : stage === 0 ? "Finish the brief, then generate a draft" : stage === 1 ? "Review the draft, then save it" : "Preview, download or deploy below";
+  const steps = ["Brief", "Draft", "Preview / Export"];
   return (
     <div className="mx-auto w-full max-w-7xl px-4 py-8 sm:px-6 lg:py-12">
+      <div className="mb-8 flex flex-col gap-3 border-y border-border py-3 sm:flex-row sm:items-center sm:justify-between" aria-label="Project progress">
+        <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          {steps.map((label, i) => (
+            <li key={label} className="flex items-center gap-2" aria-current={i === stage ? "step" : undefined}>
+              {i > 0 && <span aria-hidden className="text-muted-foreground">→</span>}
+              <span className={i === stage ? "font-semibold text-primary" : i < stage ? "text-foreground" : "text-muted-foreground"}>
+                {label}{i === stage ? " (current)" : i < stage ? " (done)" : ""}
+              </span>
+            </li>
+          ))}
+        </ol>
+        <p className="text-sm"><span className="text-muted-foreground">Next:</span> <span className="font-medium">{next}</span></p>
+      </div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Studio</p>

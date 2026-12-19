@@ -209,6 +209,33 @@ export interface AiVideoHeard {
   words: string;
 }
 /**
+ * The recordings the kit writes down for the website's own page (recording.ts), by their name's ending, and the type its
+ * picker lists: each read in the visitor's browser and cut and written down as a video's sound is (`aiVideoSound`).
+ */
+export const aiRecordingTypes = {
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".mp4": "audio/mp4",
+  ".aac": "audio/aac",
+  ".wav": "audio/wav",
+  ".webm": "audio/webm",
+  ".ogg": "audio/ogg",
+  ".oga": "audio/ogg",
+  ".opus": "audio/ogg",
+  ".flac": "audio/flac"
+} as const;
+/**
+ * The longest recording the kit writes down, in seconds, where it reads it a piece at a time, holding a few stretches of it
+ * at once (sound.ts); one it decodes whole is held to `aiVideoSound.wholeSeconds`.
+ */
+export const aiRecordingSeconds = 14400;
+/**
+ * The request that sends the website's transcription route (recording.server.ts) a stretch of a recording, its body the
+ * stretch's WAV: as JSON, where it starts and ends in the recording, in seconds, and the recording's own id (a lower-case
+ * UUID), which tags each of its calls as one turn.
+ */
+export const aiRecordingHeader = "x-ai-recording";
+/**
  * A video's sound as its page heard it, carried back with its notes: `heard`, with what each stretch said (null where that
  * stretch could not be written down) and its measures (`loudness` the average of its sounding seconds in dBFS, and its quiet
  * and clipped stretches and jumps in level, each in seconds); `none` for a video with no sound; `unread` for one whose
@@ -379,8 +406,16 @@ export const aiTurnWords = inWebsiteWords({
   videoUnreadable: "This video can't be opened here. Please try another one, such as an MP4.",
   /** A video whose pictures stopped coming, as when the page is left or the phone sleeps while it is read. */
   videoStalled: "The video stopped loading. Please keep this page open and try again.",
+  /** A recording this browser cannot decode or tell the length of. */
+  recordingUnreadable: "This recording can't be played here. Please try another one, such as an MP3 or M4A.",
+  /** A recording with no sound in it. */
+  recordingSilent: "This recording has no sound. Please choose another one.",
+  /** A recording past the longest the kit writes down. */
+  recordingTooLong: "This recording is too long to write down here. Please choose a shorter one.",
   tooBig: "This conversation is too long to continue. Please start a new one.",
   signIn: "Please sign in to use this.",
+  /** A signed-in visitor outside the website's own team, where the feature is its team's. */
+  teamOnly: "Only this website's own team can use this.",
   signInAgain: "Please sign in again to continue.",
   movedOn: "This conversation changed somewhere else. Please reload the page.",
   method: "This feature does not take that request.",

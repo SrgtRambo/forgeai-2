@@ -83,6 +83,7 @@
   --color-ex-boutique-soft: var(--ex-boutique-soft);
   --color-star: var(--star);
   --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-site-body: "DM Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-site-editorial: "Playfair Display Variable", Georgia, serif;
@@ -90,7 +91,7 @@
 }
 
 :root {
-  --radius: 0.75rem;
+  --radius: 0.5rem;
   /*
    * Forge AI light system: warm paper, dark warm-gray ink (never pure
    * black), one signal color — teal. Amber stays reserved for warnings,
@@ -115,14 +116,14 @@
   --destructive: oklch(0.57 0.19 25);
   --destructive-foreground: oklch(0.99 0.004 75);
   --success: oklch(0.55 0.13 160);
-  --border: oklch(0.88 0.01 75);
+  --border: oklch(0.88 0.01 75); /* #DDDAD3 */
   --input: oklch(0.82 0.012 75);
   --ring: oklch(0.56 0.11 178);
   --chart-1: oklch(0.56 0.11 178);
   --chart-2: oklch(0.62 0.13 160);
-  --chart-3: oklch(0.75 0.13 75);
-  --chart-4: oklch(0.6 0.1 230);
-  --chart-5: oklch(0.6 0.18 25);
+  --chart-3: oklch(0.75 0.12 75);
+  --chart-4: oklch(0.6 0.1 240);
+  --chart-5: oklch(0.6 0.19 25);
   --sidebar: oklch(0.96 0.008 75);
   --sidebar-foreground: oklch(0.27 0.012 60);
   --sidebar-primary: oklch(0.56 0.11 178);
@@ -131,11 +132,13 @@
   --sidebar-accent-foreground: oklch(0.3 0.012 60);
   --sidebar-border: oklch(0.88 0.01 75);
   --sidebar-ring: oklch(0.56 0.11 178);
-
-  --gradient-forge: radial-gradient(120% 80% at 15% 0%, oklch(0.56 0.11 178 / 0.1), transparent 60%),
-    radial-gradient(90% 70% at 100% 100%, oklch(0.75 0.13 75 / 0.12), transparent 60%);
-  --gradient-ember: linear-gradient(120deg, oklch(0.56 0.11 178), oklch(0.68 0.13 75));
-  --shadow-glow: 0 0 0 1px oklch(0.56 0.11 178 / 0.25), 0 20px 60px -20px oklch(0.56 0.11 178 / 0.3);
+  --star: oklch(0.75 0.13 75);
+  --ex-sushi: oklch(0.6 0.19 25);
+  --ex-sushi-soft: oklch(0.95 0.02 60);
+  --ex-plumb: oklch(0.55 0.15 245);
+  --ex-plumb-soft: oklch(0.96 0.015 240);
+  --ex-boutique: oklch(0.45 0.05 40);
+  --ex-boutique-soft: oklch(0.94 0.025 70);
 }
 
 @layer base {
@@ -152,24 +155,13 @@
   h1,
   h2,
   h3 {
-    font-family: var(--font-display);
+    font-family: var(--font-heading);
     letter-spacing: -0.02em;
   }
 }
 
-@utility bg-forge-glow {
-  background-image: var(--gradient-forge);
-}
-
-@utility text-ember {
-  background-image: var(--gradient-ember);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
 @utility shadow-glow {
-  box-shadow: var(--shadow-glow);
+  box-shadow: none;
 }
 
 @utility grid-lines {
@@ -180,125 +172,29 @@
 }
 
 @keyframes forge-rise {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
 }
 
 @utility animate-rise {
-  animation: forge-rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation: forge-rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
+
+.landing { background-color: var(--background); color: var(--foreground); font-family: var(--font-sans); }
+
+/* Blueprint registration ticks at the corners of the product tray. */
+.tray { position: relative; }
+.tray::before, .tray::after, .tray > .tick-b::before, .tray > .tick-b::after {
+  content: ""; position: absolute; width: 14px; height: 14px; border-color: var(--primary); border-style: solid; border-width: 0;
+}
+.tray::before { top: -10px; left: -10px; border-top-width: 1px; border-left-width: 1px; }
+.tray::after { top: -10px; right: -10px; border-top-width: 1px; border-right-width: 1px; }
+.tray > .tick-b::before { bottom: -10px; left: -10px; border-bottom-width: 1px; border-left-width: 1px; }
+.tray > .tick-b::after { bottom: -10px; right: -10px; border-bottom-width: 1px; border-right-width: 1px; }
+
+html:has(.landing) { scroll-behavior: smooth; }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-rise {
-    animation: none;
-  }
-}
-
-/* ---------- Marketing landing page (scoped so the Studio and sign-in keep their look) ---------- */
-.landing {
-  --background: oklch(0.975 0.008 75); /* warm paper */
-  --surface: oklch(0.96 0.008 75);
-  --card: oklch(0.995 0.004 75);
-  --card-foreground: oklch(0.27 0.012 60);
-  --foreground: oklch(0.27 0.012 60);
-  --muted: oklch(0.94 0.01 75);
-  --muted-foreground: oklch(0.52 0.012 60);
-  --primary: oklch(0.56 0.11 178); /* teal — the one signal color */
-  --primary-glow: oklch(0.5 0.11 178);
-  --primary-foreground: oklch(0.99 0.004 75);
-  --border: oklch(0.88 0.01 75);
-  --input: oklch(0.82 0.012 75);
-  --ring: oklch(0.56 0.11 178);
-  --accent: oklch(0.92 0.015 75);
-  --accent-foreground: oklch(0.3 0.012 60);
-  --star: oklch(0.82 0.15 85);
-  --ex-sushi: oklch(0.6 0.19 25);
-  --ex-sushi-soft: oklch(0.95 0.02 60);
-  --ex-plumb: oklch(0.55 0.15 245);
-  --ex-plumb-soft: oklch(0.96 0.015 240);
-  --ex-boutique: oklch(0.45 0.05 40);
-  --ex-boutique-soft: oklch(0.94 0.025 70);
-  --shadow-accent: 0 0 0 1px color-mix(in oklab, var(--primary) 30%, transparent),
-    0 10px 40px -10px color-mix(in oklab, var(--primary) 30%, transparent);
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans);
-}
-
-.landing h1,
-.landing h2,
-.landing h3 {
-  font-family: var(--font-display);
-}
-
-/* "Accent gradient" is now a solid signal color: the old purple/indigo
-   gradient is gone. The class names stay so landing markup is unchanged. */
-@utility bg-accent-gradient {
-  background-color: var(--primary);
-}
-
-@utility text-accent-gradient {
-  color: var(--primary);
-}
-
-@utility glow-hover {
-  transition:
-    box-shadow 0.25s ease,
-    transform 0.25s ease,
-    background-color 0.25s ease,
-    border-color 0.25s ease;
-  &:hover {
-    box-shadow: var(--shadow-accent);
-    transform: translateY(-1px);
-  }
-}
-
-@keyframes mesh-drift {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(6%, -4%, 0) scale(1.12);
-  }
-  100% {
-    transform: translate3d(-4%, 3%, 0) scale(0.96);
-  }
-}
-
-@utility animate-mesh {
-  animation: mesh-drift 18s ease-in-out infinite alternate;
-}
-
-@utility animate-mesh-slow {
-  animation: mesh-drift 26s ease-in-out infinite alternate-reverse;
-}
-
-/* Scroll-linked fade-in, CSS only. Browsers without scroll timelines just show the content. */
-@supports (animation-timeline: view()) {
-  .reveal {
-    animation: forge-rise linear both;
-    animation-timeline: view();
-    animation-range: entry 0% entry 60%;
-  }
-}
-
-html:has(.landing) {
-  scroll-behavior: smooth;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html:has(.landing) {
-    scroll-behavior: auto;
-  }
-  .reveal,
-  .animate-mesh,
-  .animate-mesh-slow {
-    animation: none;
-  }
+  html:has(.landing) { scroll-behavior: auto; }
+  .animate-rise { animation: none; }
 }

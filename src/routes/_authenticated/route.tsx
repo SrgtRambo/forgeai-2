@@ -1,5 +1,6 @@
 import { createFileRoute, Outlet, useNavigate, useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
+import { ForgeLogo } from "@/components/forge-logo";
 import { AppNav } from "@/components/app-nav";
 import { useAuthSession } from "@/lib/auth-store";
 
@@ -16,7 +17,15 @@ function AuthenticatedLayout() {
   }, [ready, session, navigate, location.pathname]);
 
   if (!ready || !session) {
-    return <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">Checking your sign-in…</div>;
+    return (
+      <div className="min-h-screen bg-background">
+        <header className="border-b border-border"><div className="mx-auto flex min-h-14 max-w-6xl items-center px-4"><ForgeLogo /></div></header>
+        <div role="status" className="flex items-center justify-center gap-3 py-24 text-sm text-muted-foreground">
+          <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-border border-t-primary" />
+          Checking your sign-in…
+        </div>
+      </div>
+    );
   }
   return (
     <div className="min-h-screen bg-background">

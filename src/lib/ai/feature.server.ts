@@ -36,7 +36,8 @@ export interface AiFeatureSetup {
   /**
    * Its tools, made for each request with that request's visitor, whose `db` is the website's database as them. A tool the
    * feature's file lists as a read runs when the model calls it; every other waits for the visitor's yes. A tool on the
-   * visitor's own data, or one reading the business's records, is offered only while they are signed in. Nothing is kept
+   * visitor's own data, or one reading the business's records, is offered only while they are signed in, and a feature
+   * reading the business's records is its team's, which answers no one else (`barred`). Nothing is kept
    * for an anonymous visitor, or for a signed-in one where the feature keeps no conversation, so their yes runs the change
    * their page sends, with no model between: such a feature's change tools may do only what that visitor may do under the
    * database's rules (an anonymous request the owner reviews), never a privileged action (an email, a payment, a server
@@ -84,6 +85,8 @@ const videos = "video";
  * business's own records, no memory.
  */
 const anyone = "visitors", reads = "read", visitorsOwn = "visitor", businesses = "business", noMemory = "none";
+/** What a feature's file says when only the website's own team uses it: its owner and the admins they add. */
+const team = "team";
 /** What a feature's file says when it knows the web, and the tool the kit gives it for that; and when it makes pictures. */
 const theWeb = "web", webSearchTool = "web_search", pictures = "image";
 /**
@@ -95,6 +98,21 @@ const fileSeconds = 3600;
 /** The visitor's sentence in place of an answer, with its status. */
 const refuse = (status: number, error: string) => Response.json({ error } satisfies AiRefusal, { status });
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The refusal a visitor the feature is not for gets, or null where it is for them: anyone, where it is for visitors; a
+ * signed-in visitor, where it is for them; and where it is its team's, a signed-in visitor whose own row the website's owner
+ * list holds (the data kit's `public.admins`, which each signed-in person reads of their own alone), read as them, as the
+ * owner's own pages read it, so a customer who signs up neither uses it nor spends the owner's credits on it. A website with
+ * no such list has no team, and a read that fails lets nobody in.
+ */
+async function barred(feature: Feature, visitor: Visitor): Promise<Response | null> {
+  if (feature.audience === anyone) return null;
+  if (visitor.userId === null) return refuse(401, aiTurnWords.signIn);
+  if (feature.audience !== team) return null;
+  const listed = visitor.db ? await visitor.db.from("admins").select("email").limit(1) : null;
+  return listed && !listed.error && listed.data.length > 0 ? null : refuse(403, aiTurnWords.teamOnly);
+}
 
 /**
  * A feature's route: POST asks it (a stream of the answer, which opens at once whatever the feature's kind, since a live
@@ -122,8 +140,8 @@ export function aiFeature(definition: string, setup: AiFeatureSetup): (request: 
 
 /**
  * A file a visitor attaches, taken before their question: the request's body is the file, named in `aiFileHeader`, of a
- * kind the feature reads and within `aiFileLimits.bytes`, as this visitor, who must be signed in where the feature is for
- * signed-in visitors. It is taken whole at the pace the visitor's connection sends it, then uploaded to where the model
+ * kind the feature reads and within `aiFileLimits.bytes`, as this visitor, who must be one the feature is for (`barred`).
+ * It is taken whole at the pace the visitor's connection sends it, then uploaded to where the model
  * reads it (the helper's `files()`, through the AI SDK's `uploadFile`) in one quick request of a known length, which
  * Foundable AI reads within its time; the page sends one file at a time, so a visitor's files are held here one at a time.
  * Answers the part their question attaches it by (`AiUpload`), or the sentence why not: busy with its wait where Foundable
@@ -133,7 +151,8 @@ async function upload(feature: Feature, request: Request): Promise<Response> {
   if (!feature.files.length) return refuse(400, aiTurnWords.fileType);
   const visitor = await visitorOf(request);
   if (!visitor) return refuse(401, aiTurnWords.signInAgain);
-  if (feature.audience !== anyone && visitor.userId === null) return refuse(401, aiTurnWords.signIn);
+  const notFor = await barred(feature, visitor);
+  if (notFor) return notFor;
   const said = request.headers.get("content-length"), size = said === null ? NaN : Number(said);
   if (size > aiFileLimits.bytes) return refuse(413, aiTurnWords.fileTooBig);
   if (size === 0 || !request.body) return refuse(400, aiTurnWords.fileEmpty);
@@ -184,7 +203,7 @@ async function kept(feature: Feature, visitor: Visitor, request: Request, bytes:
 
 /**
  * A video a visitor attaches, which its page sends as the still pictures it took, never the video (`aiVideoHeader`), as
- * this visitor, who must be signed in where the feature is for signed-in visitors. A stretch of pictures, the request's
+ * this visitor, who must be one the feature is for (`barred`). A stretch of pictures, the request's
  * body, answers the notes a model wrote on them (`watchVideo`), which the page keeps until the last. Where Foundable AI
  * writes sound down for the website (`hearsSound`, which the page asks first), a stretch of the video's sound, a short WAV
  * the page cut, answers what is said in it (`hearVideo`). The request that carries every stretch's notes back, with the
@@ -195,7 +214,8 @@ async function video(feature: Feature, request: Request): Promise<Response> {
   if (!feature.files.includes(videos)) return refuse(400, aiTurnWords.fileType);
   const visitor = await visitorOf(request);
   if (!visitor) return refuse(401, aiTurnWords.signInAgain);
-  if (feature.audience !== anyone && visitor.userId === null) return refuse(401, aiTurnWords.signIn);
+  const notFor = await barred(feature, visitor);
+  if (notFor) return notFor;
   const named = readVideoHeader(request.headers.get(aiVideoHeader));
   if (!named) return refuse(400, aiTurnWords.malformed);
   const name = keptName(named.name), type = aiFileType(name, [videos]);
@@ -253,7 +273,8 @@ async function answer(feature: Feature, setup: AiFeatureSetup, request: Request)
   try { body = JSON.parse(text); } catch { return refuse(400, aiTurnWords.malformed); }
   const visitor = await visitorOf(request);
   if (!visitor) return refuse(401, aiTurnWords.signInAgain);
-  if (feature.audience !== anyone && visitor.userId === null) return refuse(401, aiTurnWords.signIn);
+  const notFor = await barred(feature, visitor);
+  if (notFor) return notFor;
   // A feature that keeps a conversation carries its newest earlier messages with each request; any other carries none.
   const earlier = feature.memory === noMemory ? 0 : limits.historyMessages;
   const read = readAiTurnRequest(body, { messageCharacters: limits.messageCharacters, historyMessages: earlier, signedIn: visitor.userId !== null,

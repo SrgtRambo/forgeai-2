@@ -17,13 +17,16 @@ export interface Email {
 export type SentEmail =
   | { status: "queued" | "suppressed" }
   | { status: "captured"; id: string }
-  | { status: "not_available" | "refused"; message: string };
+  | { status: "not_available"; message: string }
+  /** retry: a later try may still send it (Foundable busy or unreached, too many emails for now, or a pause); false, it is refused again. */
+  | { status: "refused"; message: string; retry: boolean };
 
 /**
  * Sends one email through Foundable. "suppressed" means its reader unsubscribed from this website's emails;
  * "not_available" means it runs where Foundable sends no email (the live preview while a build works on the website). In
- * the live preview it reaches the owner's own address alone. It never throws: a failed direct email must never fail what
- * the visitor did. capture:true stores a no-send test receipt using a separate endpoint; it never falls back to sending.
+ * the live preview it reaches the owner's own address alone. "refused" says whether a later try may send it (`retry`): an
+ * answer of 5xx or 429, the website's emails paused (until the pause lifts), or no answer at all may pass later; any other
+ * refusal (on Free, an email to anyone but the owner) is the same next time. It never throws: a failed direct email must never fail what the visitor did. capture:true stores a no-send test receipt using a separate endpoint; it never falls back to sending.
  * Neither "queued" nor "captured" proves delivery.
  */
 export async function sendEmail(email: Email, options: { capture?: boolean } = {}): Promise<SentEmail> {
@@ -40,12 +43,13 @@ export async function sendEmail(email: Email, options: { capture?: boolean } = {
         if (options.capture && answer.status === "captured" && "id" in answer && typeof answer.id === "string")
           return { status: "captured", id: answer.id };
         if (!options.capture && (answer.status === "queued" || answer.status === "suppressed")) return { status: answer.status };
-        return { status: "refused", message: "Foundable returned an unexpected email receipt." };
+        return { status: "refused", message: "Foundable returned an unexpected email receipt.", retry: false };
       }
       if (answer.error?.code === "not_available") return { status: "not_available", message: answer.error.message ?? "Foundable sends this website no email where it runs now." };
-      if (response.status < 500 || attempt === 2) return { status: "refused", message: answer.error?.message ?? `The email was refused (${response.status}).` };
+      if (response.status < 500 || attempt === 2) return { status: "refused", message: answer.error?.message ?? `The email was refused (${response.status}).`,
+        retry: response.status >= 500 || response.status === 429 || answer.error?.code === "paused" };
     } catch {
-      if (attempt === 2) return { status: "refused", message: "Foundable could not be reached to send the email." };
+      if (attempt === 2) return { status: "refused", message: "Foundable could not be reached to send the email.", retry: true };
     }
   }
 }

@@ -98,12 +98,11 @@ function AuthPage() {
   const fieldClass = "mt-1.5 flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
 
   return (
-    <div className="relative min-h-screen bg-background bg-forge-glow">
-      <div className="pointer-events-none absolute inset-0 grid-lines opacity-60" aria-hidden="true" />
+    <div className="relative min-h-screen bg-background">
       <div className="relative mx-auto flex min-h-screen w-full max-w-md flex-col px-5 py-8">
         <ForgeLogo />
         <main className="my-auto animate-rise py-10">
-          <div className="rounded-2xl border border-border bg-card/80 p-7 shadow-glow backdrop-blur">
+          <div className="rounded-2xl border border-border bg-card/80 p-7">
             <h1 className="text-2xl font-bold">Sign in to Forge AI</h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
               Sign in to build website drafts and keep them private to your account.

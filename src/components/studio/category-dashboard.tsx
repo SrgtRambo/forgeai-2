@@ -103,7 +103,7 @@ export function CategoryDashboard({
                 onStart();
               }
             }}
-            className="group relative flex h-auto flex-col items-start justify-start gap-0 whitespace-normal rounded-2xl border border-border bg-card/70 p-5 text-left transition-all hover:border-primary/50 hover:bg-card data-[state=on]:border-primary data-[state=on]:bg-primary/10 data-[state=on]:shadow-glow"
+            className="group relative flex h-auto flex-col items-start justify-start gap-0 whitespace-normal rounded-2xl border border-border bg-card/70 p-5 text-left transition-all hover:border-primary/50 hover:bg-card data-[state=on]:border-primary data-[state=on]:bg-primary/10"
           >
             <div className="flex w-full items-start justify-between gap-3">
               <span className="flex size-11 items-center justify-center rounded-xl bg-primary/15 text-primary ring-1 ring-primary/25">

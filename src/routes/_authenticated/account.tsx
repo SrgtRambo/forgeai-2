@@ -54,7 +54,7 @@ function AccountPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background bg-forge-glow">
+    <div className="min-h-screen bg-background">
       <header className="mx-auto flex w-full max-w-3xl items-center justify-between px-5 py-5">
         <ForgeLogo />
         <Button asChild variant="forge" size="sm">
