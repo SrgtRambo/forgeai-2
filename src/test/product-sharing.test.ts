@@ -34,52 +34,29 @@ describe("project sharing migration", () => {
     expect(SQL).toContain("where p.id = project_id and p.user_id = auth.uid()");
   });
 
-  it("exposes shared projects only through a narrow read-only RPC", () => {
-    expect(SQL).toContain(
-      "create or replace function public.get_forge_shared_project(p_token text)",
-    );
-    expect(SQL).toContain("security definer");
+  it("exposes shared projects only through a server-only, invoker lookup", () => {
+    expect(SQL).toContain("create or replace function public.get_forge_shared_project(p_token text)");
+    expect(SQL).not.toMatch(/security definer/i);
+    expect(SQL).toContain("security invoker");
+    expect(SQL).toContain("set search_path = ''");
     expect(SQL).toContain("s.revoked_at is null");
     expect(SQL).toContain("s.expires_at is null or s.expires_at > now()");
-    expect(SQL).toContain(
-      "grant execute on function public.get_forge_shared_project(text) to anon, authenticated",
-    );
+    expect(SQL).toContain("p.user_id = s.owner_id");
+    expect(SQL).toContain("revoke all on function public.get_forge_shared_project(text) from public, anon, authenticated");
+    expect(SQL).toContain("grant execute on function public.get_forge_shared_project(text) to service_role");
   });
 
-  it("never returns the raw token or the owner id from the RPC projection", () => {
+  it("never returns the raw token, owner id, request, design or code", () => {
     const fn = SQL.slice(SQL.indexOf("create or replace function"));
-    // The token appears in the WHERE clause (that is the lookup itself);
-    // it must not appear in the jsonb projection that is returned.
-    const projection = fn.slice(
-      fn.indexOf("jsonb_build_object"),
-      fn.indexOf("from public.forge_project_shares"),
-    );
+    const projection = fn.slice(fn.indexOf("jsonb_build_object"), fn.indexOf("from public.forge_project_shares"));
     expect(projection).not.toContain("token");
-    expect(fn).not.toContain("owner_id");
-    for (const field of [
-      "'id'",
-      "'name'",
-      "'brief'",
-      "'category'",
-      "'stage'",
-      "'plan'",
-      "'shared_at'",
-      "'expires_at'",
-    ]) {
+    expect(fn).not.toContain("owner_id,");
+    expect(projection).not.toContain("'request'");
+    expect(projection).not.toContain("'design'");
+    expect(projection).not.toContain("p.plan,");
+    for (const field of ["'id'", "'name'", "'brief'", "'category'", "'stage'", "'plan'", "'shared_at'", "'expires_at'"]) {
       expect(fn).toContain(field);
     }
-  });
-
-  it("redacts the owner's raw request facts and design internals from the shared plan (R36)", () => {
-    const fn = SQL.slice(SQL.indexOf("create or replace function"));
-    const projection = fn.slice(
-      fn.indexOf("jsonb_build_object"),
-      fn.indexOf("from public.forge_project_shares"),
-    );
-    // The plan leaves the database without `request` (phone numbers,
-    // emails, prices, internal notes from the brief) or `design`.
-    expect(projection).toContain("p.plan - 'request' - 'design'");
-    expect(projection).not.toContain("'plan', p.plan,");
   });
 });
 

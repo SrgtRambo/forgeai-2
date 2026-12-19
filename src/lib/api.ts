@@ -188,7 +188,7 @@ export interface SharedProjectPayload {
 
 /**
  * The shared-plan redaction, mirrored in SQL
- * (get_forge_shared_project returns p.plan - 'request' - 'design').
+ * (get_forge_shared_project returns only an allowlisted plan).
  * Strips the owner's raw request facts and design internals from a
  * shared plan; the generated summary — business name, pages, sections,
  * store products — passes through. Applied here too so a live database
@@ -205,9 +205,10 @@ export function redactSharedPlan(plan: Record<string, unknown> | null | undefine
 }
 
 export async function getSharedProject(token: string): Promise<SharedProjectPayload | null> {
-  const { data, error } = await backend.rpc("get_forge_shared_project", { p_token: token });
-  if (error) throw new Error(error.message);
-  const payload = (data as SharedProjectPayload | null) ?? null;
+  const res = await fetch(`/api/share/${encodeURIComponent(token)}`, { headers: { accept: "application/json" }, cache: "no-store" });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("This share link is unavailable.");
+  const payload = (await res.json()) as SharedProjectPayload | null;
   if (!payload) return null;
   return { ...payload, plan: redactSharedPlan(payload.plan) };
 }

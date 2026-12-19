@@ -73,3 +73,6 @@ create policy "Owners manage their own idempotency keys"
   for all to authenticated
   using (owner_id = auth.uid())
   with check (owner_id = auth.uid());
+
+grant select, insert, update, delete on public.forge_connection_secrets to service_role;
+grant select, insert, update, delete on public.forge_connector_idempotency to service_role;

@@ -76,3 +76,6 @@ create policy "Owners manage their workflow runs"
   for all to authenticated
   using (owner_id = auth.uid())
   with check (owner_id = auth.uid());
+
+grant select, insert, update, delete on public.forge_workflows to service_role;
+grant select, insert, update, delete on public.forge_workflow_runs to service_role;

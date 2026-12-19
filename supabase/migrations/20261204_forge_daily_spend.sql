@@ -55,3 +55,5 @@ grant execute on function public.forge_daily_spend_add(text, numeric) to service
 -- service_role-only, so the table stays unreachable from the browser
 -- even if a client key is ever used.
 alter table public.forge_daily_spend enable row level security;
+
+grant select, insert, update, delete on public.forge_daily_spend to service_role;
