@@ -118,6 +118,17 @@ describe("DailySpendBudget", () => {
     expect(b.wouldExceed(0.2)).toBe(false);
     expect(b.wouldExceed(0.21)).toBe(true);
   });
+  it("a failed write followed by a success never lowers or recounts the accounted total", async () => {
+    const store = new FakeStore(0.3);
+    const b = await DailySpendBudget.load(1, store, "2026-12-15");
+    store.failWrites = true;
+    await b.record(0.2, "a"); // not in ledger; local 0.5
+    store.failWrites = false;
+    await b.record(0.1, "b"); // ledger total 0.4 (lacks the 0.2) -> accounted 0.6
+    expect(b.spentUsd).toBeCloseTo(0.6, 6);
+    expect(b.wouldExceed(0.4)).toBe(false);
+    expect(b.wouldExceed(0.41)).toBe(true);
+  });
   it("posts a replayed attempt key once, and still counts free attempts as allowed at the cap", async () => {
     const store = new FakeStore(0.5);
     const b = await DailySpendBudget.load(1, store, "2026-12-15");

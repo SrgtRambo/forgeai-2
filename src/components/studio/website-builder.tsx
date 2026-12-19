@@ -800,6 +800,7 @@ export function WebsiteBuilder(props: {
           <div className="mt-6 rounded-xl border border-destructive/40 bg-destructive/10 p-4" role="alert">
             <p className="text-sm">{errorText}</p>
             {errorDetails && <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Why it failed: {errorDetails}</p>}
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">Your brief is kept as you left it. Nothing runs until you press Try again, and a retry starts a fresh draft — it does not resume the one that failed.</p>
             <div className="mt-3 flex gap-2">
               <Button size="sm" variant="forge" onClick={() => void generate()}>Try again</Button>
               <Button size="sm" variant="outline" onClick={() => setStep(3)}>Back to review</Button>

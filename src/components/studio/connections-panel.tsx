@@ -243,6 +243,7 @@ export function ConnectionsPanel() {
             const userConnected = row.id === "gmail" ? gmail.connected : calendar.connected;
             const account = row.id === "gmail" ? gmail.account : calendar.account;
             const isGmail = row.id === "gmail";
+            const checkFailed = (isGmail ? gmail.checkFailed : calendar.checkFailed) === true && !connected;
             return (
               <li key={row.id} data-testid={`connector-row-${row.id}`} className="flex flex-col gap-2 border-t border-border pt-4 first:border-t-0 first:pt-0">
                 <div className="flex items-start justify-between gap-3">
@@ -252,10 +253,20 @@ export function ConnectionsPanel() {
                     {connected && account && <p className="mt-1 text-sm text-muted-foreground">Connected as {account}</p>}
                   </div>
                   <Badge className={connected ? "bg-success/15 text-success hover:bg-success/15" : "bg-muted text-muted-foreground hover:bg-muted"}>
-                    {connected ? "Connected" : "Not connected"}
+                    {connected ? "Connected" : checkFailed ? "Couldn't check" : "Not connected"}
                   </Badge>
                 </div>
-                {userConnected ? (
+                {checkFailed && (
+                  <div>
+                    <p className="text-xs text-destructive" role="alert">
+                      We couldn&apos;t check {row.name} just now, so its state is unknown — it may well be connected.
+                    </p>
+                    <Button type="button" variant="outline" size="sm" className="mt-1.5" disabled={busy !== null} onClick={() => void refresh().catch(() => setNotice("Connections could not be loaded right now. Try again shortly."))}>
+                      Check again
+                    </Button>
+                  </div>
+                )}
+                {checkFailed ? null : userConnected ? (
                   <div>
                     <Button
                       type="button"

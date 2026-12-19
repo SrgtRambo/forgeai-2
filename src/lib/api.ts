@@ -205,9 +205,14 @@ export function redactSharedPlan(plan: Record<string, unknown> | null | undefine
 }
 
 export async function getSharedProject(token: string): Promise<SharedProjectPayload | null> {
-  const res = await fetch(`/api/share/${encodeURIComponent(token)}`, { headers: { accept: "application/json" }, cache: "no-store" });
+  let res: Response;
+  try {
+    res = await fetch(`/api/share/${encodeURIComponent(token)}`, { headers: { accept: "application/json" }, cache: "no-store" });
+  } catch {
+    throw new Error("SHARE_TEMPORARILY_UNAVAILABLE");
+  }
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error("This share link is unavailable.");
+  if (!res.ok) throw new Error("SHARE_TEMPORARILY_UNAVAILABLE");
   const payload = (await res.json()) as SharedProjectPayload | null;
   if (!payload) return null;
   return { ...payload, plan: redactSharedPlan(payload.plan) };
@@ -486,6 +491,9 @@ export interface CalendarConnectionState {
   account: string | null;
   connectedAt: string | null;
   watchingCalendar: boolean;
+  /** True when the check itself failed (service unreachable, signed
+   *  out): the state is UNKNOWN, not "not connected". */
+  checkFailed?: boolean;
 }
 
 const calendarDisconnected: CalendarConnectionState = {
@@ -507,7 +515,8 @@ export async function getCalendarConnectionState(): Promise<CalendarConnectionSt
     // come back from one); the list below then shows the new state.
     await finishMyConnect(token).catch(() => null);
     const connections = await listMyConnections(token);
-    const calendar = (connections ?? []).find((c) => c.app === "google_calendar");
+    if (connections === null) return { ...calendarDisconnected, checkFailed: true };
+    const calendar = connections.find((c) => c.app === "google_calendar");
     if (!calendar) return calendarDisconnected;
     return {
       connected: true,
@@ -516,7 +525,7 @@ export async function getCalendarConnectionState(): Promise<CalendarConnectionSt
       watchingCalendar: calendar.watching.includes("calendar_event"),
     };
   } catch {
-    return calendarDisconnected;
+    return { ...calendarDisconnected, checkFailed: true };
   }
 }
 
@@ -568,6 +577,8 @@ export interface GmailConnectionState {
   connected: boolean;
   account: string | null;
   connectedAt: string | null;
+  /** True when the check itself failed: the state is unknown. */
+  checkFailed?: boolean;
 }
 
 const gmailDisconnected: GmailConnectionState = {
@@ -588,7 +599,8 @@ export async function getGmailConnectionState(): Promise<GmailConnectionState> {
     // come back from one); the list below then shows the new state.
     await finishMyConnect(token).catch(() => null);
     const connections = await listMyConnections(token);
-    const gmail = (connections ?? []).find((c) => c.app === "gmail");
+    if (connections === null) return { ...gmailDisconnected, checkFailed: true };
+    const gmail = connections.find((c) => c.app === "gmail");
     if (!gmail) return gmailDisconnected;
     return {
       connected: true,
@@ -596,7 +608,7 @@ export async function getGmailConnectionState(): Promise<GmailConnectionState> {
       connectedAt: gmail.connectedAt,
     };
   } catch {
-    return gmailDisconnected;
+    return { ...gmailDisconnected, checkFailed: true };
   }
 }
 

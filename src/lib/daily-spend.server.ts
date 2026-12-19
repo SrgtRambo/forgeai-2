@@ -189,6 +189,8 @@ export class DailySpendBudget {
     return (this.spentUsd as number) + projectedUsd > this.capUsd;
   }
 
+  /** This run's charges whose ledger write failed (not in the ledger total). */
+  private unpostedUsd = 0;
   private readonly recordedKeys = new Set<string>();
 
   /** Record a completed attempt's cost in the ledger. Free attempts
@@ -208,7 +210,15 @@ export class DailySpendBudget {
       this.recordedKeys.add(attemptKey);
     }
     const total = await this.store.addSpend(this.day, costUsd).catch(() => null);
-    if (total !== null) this.spentUsd = total;
-    else if (this.spentUsd !== null) this.spentUsd += costUsd;
+    if (total !== null) {
+      // The ledger total lacks any earlier charge whose write failed, so
+      // those stay counted locally on top of it: a later success never
+      // lowers the accounted amount, and nothing is counted twice.
+      const next = total + this.unpostedUsd;
+      this.spentUsd = this.spentUsd === null ? next : Math.max(this.spentUsd, next);
+    } else {
+      this.unpostedUsd += costUsd;
+      if (this.spentUsd !== null) this.spentUsd += costUsd;
+    }
   }
 }

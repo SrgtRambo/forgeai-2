@@ -17,6 +17,11 @@ const CLAIMS = /\b(award[- ]winning|number one|#1|no\.? ?1|best in (town|the cit
 // Filler list: the Cudic brand-sheet banned-words list (2026-11-28). Kept in
 // step with the same list in quality-score.ts and the generation prompt.
 const FILLER = /\b(welcome to our website|we are passionate about|one[- ]stop shop|cutting[- ]edge|look no further|unlock your|elevate your|in today'?s fast[- ]paced|seamless|empower|supercharge|ecosystem|journey|delight|robust|revolutionary|game[- ]changing|next[- ]gen|unleash|effortless|all[- ]in[- ]one)/i;
+// Explicit placeholder markers a finished site must never ship: lorem
+// ipsum, bracketed or templated fill-ins, TBD/TODO, "your text here".
+// Deliberately narrow so legitimate copy is never rejected; a marker the
+// brief itself contains is the person's own text and is left alone.
+export const PLACEHOLDER_RE = /lorem ipsum|dolor sit amet|\[(?:insert|your|add|business|company|brand|shop|restaurant|name|phone|email|address|city|date|price|tbd|todo|placeholder)[^\]]{0,40}\]|\{\{[^}]{0,40}\}\}|<%[^%]{0,40}%>|\$\{[^}]{0,40}\}|\b(?:TBD|TODO|FIXME)\b|\bX{3,}\b|\b(?:insert|add|enter) (?:your |a |the )?(?:text|description|business name|company name|tagline|photo|image|address|phone number|email) here\b|\byour (?:text|business name|company name|tagline|description|content) here\b|\bplaceholder (?:text|image|copy)\b|\bsample text\b/i;
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.]+/g;
 const PHONE = /\+?\d[\d\s().-]{7,}\d/g;
 const URL_RE = /\b(https?:\/\/|www\.)\S+/gi;
@@ -179,9 +184,11 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
     MONEY.lastIndex = 0;
     const claim = CLAIMS.exec(s);
     const c = !!claim && !containsPhrase(sourceLower, claim[0].toLowerCase());
-    return { e: !!e, p: !!p, u, money, c, filler: FILLER.test(s), q: QUOTE_ATTRIBUTION.test(s) };
+    const ph = PLACEHOLDER_RE.exec(s);
+    const placeholder = !!ph && !sourceLower.includes(ph[0].toLowerCase());
+    return { e: !!e, p: !!p, u, money, c, placeholder, filler: FILLER.test(s), q: QUOTE_ATTRIBUTION.test(s) };
   };
-  const counts = { contact: 0, price: 0, claim: 0, filler: 0, testimonials: 0, hours: 0, avoided: 0, quotes: 0, emptied: 0 };
+  const counts = { contact: 0, price: 0, claim: 0, filler: 0, testimonials: 0, hours: 0, avoided: 0, quotes: 0, emptied: 0, placeholder: 0 };
   const avoidPhrases = req.mustAvoid.split(/[,;\n]/).map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 3 && s.split(/\s+/).length <= 4);
 
   // Customer quotes are cleaned out of all copy except testimonials
@@ -193,10 +200,11 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
     if (f.money) counts.price++;
     if (f.c) counts.claim++;
     if (f.filler) counts.filler++;
+    if (f.placeholder) counts.placeholder++;
     if (f.q && !allowQuotes) counts.quotes++;
     const avoided = avoidPhrases.some((a) => s.toLowerCase().includes(a));
     if (avoided) counts.avoided++;
-    return f.e || f.p || f.u || f.money || f.c || f.filler || (f.q && !allowQuotes) || avoided;
+    return f.e || f.p || f.u || f.money || f.c || f.placeholder || f.filler || (f.q && !allowQuotes) || avoided;
   });
 
   const pages = input.pages.map((page) => ({
@@ -220,7 +228,7 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
         // Same rule as cleanSections in site-plan.ts: an item that carries
         // only an imageQuery is a gallery photo, not an empty item.
       }).filter((i) => (i.title || i.text || i.imageQuery) && !i._emptied).map(({ _emptied, ...i }) => i);
-      return [{ ...s, title: cleanText(s.title) || s.title.replace(URL_RE, "").replace(EMAIL, ""), body: cleanText(s.body), items, cta: s.cta && invented(s.cta).e ? null : s.cta }];
+      return [{ ...s, title: cleanText(s.title) || s.title.replace(URL_RE, "").replace(EMAIL, ""), body: cleanText(s.body), items, cta: s.cta && (invented(s.cta).e || invented(s.cta).u || invented(s.cta).placeholder) ? null : s.cta }];
     }).filter((s) => s.title || s.body || s.items.length),
   })).filter((p) => p.sections.length > 0);
 
@@ -245,6 +253,8 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   else passed.push(noPrices ? "No prices, as you asked" : req.demoMode ? "Any demo prices are illustrative" : "Only prices from your facts");
   if (counts.claim) fixes.push(`Removed ${counts.claim} unsupported claim${counts.claim > 1 ? "s" : ""} (awards, guarantees, years)`);
   else passed.push("No invented awards, guarantees or numbers");
+  if (counts.placeholder) fixes.push(`Removed ${counts.placeholder} placeholder line${counts.placeholder > 1 ? "s" : ""} (lorem ipsum, [brackets], TBD) rather than ship it`);
+  else passed.push("No placeholder text");
   if (counts.filler) fixes.push(`Cut ${counts.filler} generic filler sentence${counts.filler > 1 ? "s" : ""}`);
   if (counts.quotes) fixes.push(`Removed ${counts.quotes} customer quote${counts.quotes > 1 ? "s" : ""} from page and product copy — customer quotes only appear in testimonials, from the quotes you gave`);
   if (counts.emptied) fixes.push(`Removed ${counts.emptied} item${counts.emptied > 1 ? "s" : ""} whose text was entirely invented, filler, or a quote`);
@@ -345,6 +355,8 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   else passed.push("Every section type is one the builder supports");
   for (const s of all) { const c = countMismatch(s); if (c) issues.push(c); }
   if (!all.some(countMismatch)) passed.push("Heading numbers match their lists");
+  const leftover = all.filter((x) => PLACEHOLDER_RE.test(`${x.title} ${x.body}`) && !PLACEHOLDER_RE.test(sourceLower)).length;
+  if (leftover) issues.push("A heading still holds placeholder text; write real, specific copy for it.");
   if (all.length < 3) issues.push("The draft needs at least three sections.");
   if (req.layout === "multi" && pages.some((p) => p.sections.length === 0)) issues.push("Every page needs at least one section.");
   const short = all.filter((s) => s.type !== "cta" && !s.body && s.items.length === 0).length;

@@ -17,7 +17,7 @@ export const Route = createFileRoute("/share/$token")({
 
 function SharedProjectPage() {
   const { token } = Route.useParams();
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["shared-project", token],
     queryFn: () => getSharedProject(token),
     retry: false,
@@ -34,10 +34,26 @@ function SharedProjectPage() {
           <Badge variant="outline">Read-only shared preview</Badge>
         </div>
         {isLoading ? (
-          <div className="rounded-2xl border bg-card p-8 text-sm text-muted-foreground">
+          <div className="rounded-2xl border bg-card p-8 text-sm text-muted-foreground" role="status">
+            <h1 className="sr-only">Shared project</h1>
             Loading shared project…
           </div>
-        ) : error || !data ? (
+        ) : error ? (
+          <section className="rounded-2xl border bg-card p-8" role="alert">
+            <h1 className="text-2xl font-semibold">We couldn't load this shared project</h1>
+            <p className="mt-2 text-sm text-muted-foreground">
+              The link itself may be fine — the service didn't answer. Check your connection and try again.
+            </p>
+            <button
+              type="button"
+              onClick={() => void refetch()}
+              disabled={isFetching}
+              className="mt-6 inline-block rounded-md border px-4 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+            >
+              {isFetching ? "Trying again…" : "Try again"}
+            </button>
+          </section>
+        ) : !data ? (
           <section className="rounded-2xl border bg-card p-8">
             <h1 className="text-2xl font-semibold">This share link is unavailable</h1>
             <p className="mt-2 text-sm text-muted-foreground">
