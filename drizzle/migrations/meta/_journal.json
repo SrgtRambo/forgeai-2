@@ -113,6 +113,13 @@
       "when": 1797712010219,
       "tag": "0015_apply_daily_spend_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1797712301976,
+      "tag": "0016_tighten_forge_daily_spend_privileges_and_add_ser",
+      "breakpoints": true
     }
   ]
 }
