@@ -23,7 +23,7 @@ create table if not exists public.forge_spend_reservations (
 
 alter table public.forge_spend_reservations enable row level security;
 revoke all on public.forge_spend_reservations from public, anon, authenticated;
-grant select, insert, update on public.forge_spend_reservations to service_role;
+grant select, insert, update, delete on public.forge_spend_reservations to service_role;
 create policy forge_spend_reservations_service_only on public.forge_spend_reservations
   for all to service_role using (true) with check (true);
 

@@ -18,6 +18,7 @@ setFxKitAssets(FX_KIT_ASSETS);
 import { cleanPlan, type SitePlan } from "./site-plan";
 import { collectPlanImages, planToSpec } from "./plan-to-spec";
 import { scoreCandidate } from "./quality-score";
+import { checkSiteIntegrity, SiteIntegrityError } from "./site-integrity";
 import { readProjectAnalytics } from "./site-analytics.server";
 import type { ProjectAnalyticsState } from "./site-analytics";
 import { readStripeKey } from "./site-customer.server";
@@ -123,7 +124,16 @@ export async function buildSiteFilesForPlan(
     ...(options.turnstileSiteKey ? { turnstileSiteKey: options.turnstileSiteKey } : {}),
     ...(options.analytics ? { analytics: options.analytics } : {}),
   });
-  return files;
+  // Final artifact check shared by ZIP and deploy: safe generator-owned
+  // fallbacks are repaired, anything else refuses the build with the issues.
+  const author = [plan.businessName, plan.request?.name, plan.request?.description].filter((v): v is string => typeof v === "string");
+  const checked = checkSiteIntegrity(files, { author });
+  if (checked.repaired.length) console.log(JSON.stringify({ event: "forge-export-repaired", projectId, repaired: checked.repaired }));
+  if (checked.issues.length) {
+    console.log(JSON.stringify({ event: "forge-export-integrity-failed", projectId, issues: checked.issues }));
+    throw new SiteIntegrityError(checked.issues);
+  }
+  return checked.files;
 }
 
 /**
@@ -212,7 +222,8 @@ export function createDownloadHandler(deps: DownloadHandlerDeps) {
         paymentsConfigured,
         analytics,
       });
-    } catch {
+    } catch (e) {
+      if (e instanceof SiteIntegrityError) return json(422, { error: "The site has problems that need fixing before it can be exported.", issues: e.issues.slice(0, 10) });
       return json(503, { error: "The download could not be built right now. Try again shortly." });
     }
 

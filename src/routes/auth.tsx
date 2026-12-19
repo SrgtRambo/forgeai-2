@@ -100,7 +100,7 @@ function AuthPage() {
   return (
     <div className="relative min-h-screen bg-background">
       <div className="relative mx-auto flex min-h-screen w-full max-w-md flex-col px-5 py-8">
-        <ForgeLogo />
+        <header><ForgeLogo /></header>
         <main className="my-auto animate-rise py-10">
           <div className="rounded-2xl border border-border bg-card/80 p-7">
             <h1 className="text-2xl font-bold">Sign in to Forge AI</h1>

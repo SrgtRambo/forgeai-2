@@ -108,11 +108,53 @@ const CONCEPTS: string[][] = [
 ];
 /** True when the haystack names the query word itself or a word from
  *  the same concept group. */
+const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** A whole word (with a plain inflection), never a substring: "car" is
+ *  not in "carpet", "cat" not in "category", "pot" not in "spot". */
+const hasWord = (haystack: string, word: string): boolean =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(word)}(?:s|es|ed|ing|er|ers|ery|ist|ists)?(?![\\p{L}\\p{N}])`, "u").test(haystack);
 const covers = (haystack: string, word: string): boolean => {
-  if (haystack.includes(word)) return true;
+  if (hasWord(haystack, word)) return true;
   const group = CONCEPTS.find((g) => g.includes(word));
-  return group ? group.some((mate) => haystack.includes(mate)) : false;
+  return group ? group.some((mate) => hasWord(haystack, mate)) : false;
 };
+
+/** Evidence score for a candidate that already passed the strict gate
+ *  (higher = more on-topic): each query word the TITLE names outweighs a
+ *  tag-only agreement, the whole phrase in the title is the strongest
+ *  signal, and a title that names every discriminating word beats one
+ *  that names a single word. Used to order a pool, never to admit. */
+export function photoRelevanceScore(title: string, tags: string[], query: string): number {
+  const words = queryWords(query);
+  if (!words.length) return 0;
+  const t = title.toLowerCase();
+  const tagHay = tags.join(" ").toLowerCase();
+  const exact = words.filter((w) => hasWord(t, w)).length;
+  const viaConcept = words.filter((w) => covers(t, w)).length - exact;
+  const tagHits = words.filter((w) => !covers(t, w) && covers(tagHay, w)).length;
+  const phrase = query.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  let score = exact * 4 + viaConcept * 2 + tagHits;
+  if (phrase.includes(" ") && t.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").includes(phrase)) score += 6;
+  if (exact + viaConcept === words.length) score += 3;
+  return score;
+}
+
+/** Order a vetted pool best evidence first (stable). Callers rotate only
+ *  inside the top tier, so variety never trades away relevance. */
+export function rankPool<T extends { title?: string; tags?: string[] }>(pool: T[], query: string): T[] {
+  return pool
+    .map((p, i) => ({ p, i, s: photoRelevanceScore(p.title ?? "", p.tags ?? [], query) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((x) => x.p);
+}
+/** The leading run of a ranked pool that ties the best score. */
+export function topTier<T extends { title?: string; tags?: string[] }>(ranked: T[], query: string): { top: T[]; rest: T[] } {
+  if (!ranked.length) return { top: [], rest: [] };
+  const best = photoRelevanceScore(ranked[0]!.title ?? "", ranked[0]!.tags ?? [], query);
+  const n = ranked.findIndex((p) => photoRelevanceScore(p.title ?? "", p.tags ?? [], query) < best);
+  const cut = n === -1 ? ranked.length : n;
+  return { top: ranked.slice(0, cut), rest: ranked.slice(cut) };
+}
 
 /** Strict topicality (live 2026-12-03): a bakery hero shipped a Swiss
  *  train station because the old rule accepted a match on tags alone —

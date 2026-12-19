@@ -17,3 +17,10 @@ Limits: results are not cached (a replay never resumes); a reservation whose run
 (never auto-released); ambiguous provider errors settle at the projected worst case; each run reserves the
 per-generation ceiling (FORGE_GENERATION_COST_CAP_USD) up front, which lowers the number of concurrent runs
 a nearly-full day admits. Settlement before UTC midnight or after lands on the reservation's own day.
+
+## Grants (corrected)
+
+Foundable requires **four** `service_role` table grants on a new table: `select`, `insert`, `update` and `delete`
+(previously three, without `delete`). The SQL file now grants all four directly to `service_role` only, and still
+revokes everything from `public`, `anon` and `authenticated`. The file stays in `docs/deferred/`; it is not in
+`supabase/migrations` and has not been applied.

@@ -20,6 +20,7 @@
 // server-side only (VERCEL_TOKEN from Foundable Secrets) — it never
 // reaches the browser, the repo, or an error message.
 import { cleanPlan } from "./site-plan";
+import { SiteIntegrityError } from "./site-integrity";
 import { buildSiteFilesForPlan, defaultFetchPhoto } from "./site-download.server";
 import {
   builtHardFailures, scoreCandidate, type QualityScore,
@@ -256,7 +257,8 @@ export function createDeployHandler(deps: DeployHandlerDeps) {
         paymentsConfigured,
         analytics,
       });
-    } catch {
+    } catch (e) {
+      if (e instanceof SiteIntegrityError) return json(422, { error: "The site has problems that need fixing before it can go live.", issues: e.issues.slice(0, 10) });
       return json(503, { error: "The site could not be built right now. Try again shortly." });
     }
 

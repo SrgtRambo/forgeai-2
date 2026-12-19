@@ -48,7 +48,7 @@ describe("redesign: no black, no purple in the Forge AI UI", () => {
         /#0a0a0f|#1a1a2e|#6366f1|#8b5cf6/,
       );
     }
-    expect(root).toContain("--primary: oklch(0.56 0.11 178)");
+    expect(root).toContain("--primary: oklch(0.53 0.105 178)");
     expect(root).toContain("--background: oklch(0.975 0.008 75)");
     expect(root).toContain("--foreground: oklch(0.27 0.012 60)");
   });

@@ -25,7 +25,7 @@
 // once per isolate and cached until shortly before expiry; any failure
 // falls back to anonymous, so a missing or broken key never breaks
 // generation.
-import { ALLOWED_LICENSES, cleanImage, photoTitleMatchesStrict, type PhotoImage } from "./site-images";
+import { ALLOWED_LICENSES, cleanImage, photoTitleMatchesStrict, rankPool, topTier, type PhotoImage } from "./site-images";
 import { commonsQueryVariants, searchCommons } from "./commons.server";
 import { meanLuminance } from "./photo-luminance.server";
 
@@ -59,7 +59,7 @@ const CACHE_MAX = 200;
 // query like "close-up of a bicycle wheel being trued".)
 // Bumped to 5 (2026-12-03): the title must name the subject — a tags-only
 // match let a train station ship as a bakery hero.
-const CACHE_VERSION = 5;
+const CACHE_VERSION = 6;
 const cache = new Map<string, { at: number; photos: PhotoImage[] }>();
 
 /** Cache keys carry the rule version (see CACHE_VERSION): entries
@@ -210,6 +210,16 @@ export async function checkPhotoBrightness(
  *  the generation seed (plus the slot) makes each generation start at a
  *  different photo in the same pool, with no extra API calls. */
 export function rotatePool<T>(pool: T[], rotateBy: number): T[] {
+  return rotatePoolRaw(pool, rotateBy);
+}
+/** Rank a vetted pool by evidence for `query`, then rotate only within the
+ *  best-scoring tier — so rotation varies picks among equally good photos
+ *  and a weaker generic match is only reached after the specific ones. */
+export function rankedRotation<T extends { title?: string; tags?: string[] }>(pool: T[], query: string, rotateBy: number | undefined): T[] {
+  const { top, rest } = topTier(rankPool(pool, query), query);
+  return [...(rotateBy !== undefined ? rotatePoolRaw(top, rotateBy) : top), ...rest];
+}
+function rotatePoolRaw<T>(pool: T[], rotateBy: number): T[] {
   if (pool.length <= 1) return pool;
   const rot = ((rotateBy % pool.length) + pool.length) % pool.length;
   return [...pool.slice(rot), ...pool.slice(0, rot)];
@@ -383,7 +393,7 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
         // always returned the same first photo, so twins shipped
         // byte-identical images. The rotation is per slot, so two slots
         // in one generation also start at different photos.
-        const pool = opts?.rotateBy !== undefined ? rotatePool(hit.photos, opts.rotateBy) : hit.photos;
+        const pool = rankedRotation(hit.photos, vq, opts?.rotateBy);
         for (const p of pool) {
           // R9: a photo a recent generation shipped is skipped outright
           // — rotation alone cannot vary a one-photo pool.
@@ -438,7 +448,7 @@ export function photoFinder(f: Fetch = (i, o) => globalThis.fetch(i, o)): PhotoF
         // Same rotation as the Openverse path (R9): a Commons pool
         // searched twice in one generation must not return the same
         // first photo both times.
-        const commonsPool = opts?.rotateBy !== undefined ? rotatePool(candidates, opts.rotateBy) : candidates;
+        const commonsPool = rankedRotation(candidates, vq, opts?.rotateBy);
         for (const p of commonsPool) {
           // Same recent-photo skip as the Openverse path (R9).
           if (taken.has(p.url) || recentPhotos.has(p.url)) continue;

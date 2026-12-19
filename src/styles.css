@@ -103,7 +103,7 @@
   --card-foreground: oklch(0.27 0.012 60);
   --popover: oklch(0.995 0.004 75);
   --popover-foreground: oklch(0.27 0.012 60);
-  --primary: oklch(0.56 0.11 178); /* teal — the one signal color */
+  --primary: oklch(0.53 0.105 178); /* teal (darkened from 0.56 for 4.5:1 text contrast) — the one signal color */
   --primary-foreground: oklch(0.99 0.004 75);
   --primary-glow: oklch(0.5 0.11 178); /* deeper teal, for text and icons */
   --surface: oklch(0.96 0.008 75);

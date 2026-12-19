@@ -66,7 +66,7 @@ describe("openverse", () => {
     // is invisible to the current code. Version 5 (2026-12-03) is the
     // strict rule plus the concept map (mechanic = repair, wheel = bike).
     expect(openverseCacheKey("bicycle repair")).not.toBe("bicycle repair");
-    expect(openverseCacheKey("bicycle repair")).toMatch(/^5:/);
+    expect(openverseCacheKey("bicycle repair")).toMatch(/^6:/);
   });
   it("is bounded, cached and checks that images load", async () => {
     resetOpenverseCache(); resetRecentPhotos();
