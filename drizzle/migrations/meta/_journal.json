@@ -127,6 +127,13 @@
       "when": 1797717401383,
       "tag": "0017_split_project_share_policies_least_privilege",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797794261276,
+      "tag": "0018_activate_durable_spend_reservations_schema",
+      "breakpoints": true
     }
   ]
 }

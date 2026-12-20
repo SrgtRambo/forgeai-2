@@ -1,6 +1,6 @@
 # Durable spend reservations — runbook (DEFERRED)
 
-Status: code is saved (unpublished); the SQL is NOT applied anywhere.
+Status: the SQL was APPLIED to the shared live database on 2026-12-20 as drizzle/migrations/0018_activate_durable_spend_reservations_schema.sql. Code v153+ is saved, unpublished.
 
 Until activated, production generation and edit chat under an active daily cap return 503
 ("Spend protection is not set up yet", nothing spent). This is intentional: fail closed.
