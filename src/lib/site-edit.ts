@@ -96,6 +96,9 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 /** Merges one op into a copy of the plan and cleans the result, or null when
  *  the op cannot apply (unknown page, index out of range, a section that
  *  does not clean, a page left with no sections). Never mutates the input. */
+// The same test checkPlan uses to keep a section: a heading, body or item.
+const hasCopy = (s: PlanSection): boolean => Boolean(s.title || s.body || s.items.length);
+
 export function applyPlanEdit(plan: SitePlan, op: PlanEditOp): SitePlan | null {
   const next = clonePlan(plan);
   if (op.op === "set-design") {
@@ -107,13 +110,18 @@ export function applyPlanEdit(plan: SitePlan, op: PlanEditOp): SitePlan | null {
   }
   const page = next.pages.find((p) => p.key === op.pageKey);
   if (!page) return null;
+  // A section with no heading, body or items is dropped by the checker
+  // (checkPlan), so an edit that would leave one is refused here: the
+  // model gets its one feedback retry, and no empty section is reported.
   if (op.op === "replace-section") {
     if (op.sectionIndex >= page.sections.length) return null;
+    if (!hasCopy(op.section)) return null;
     page.sections[op.sectionIndex] = op.section;
   } else if (op.op === "add-section") {
     if (page.sections.length >= 10) return null;
     const at = op.sectionIndex === null ? page.sections.length : op.sectionIndex;
     if (at > page.sections.length) return null;
+    if (!hasCopy(op.section)) return null;
     page.sections.splice(at, 0, op.section);
   } else if (op.op === "remove-section") {
     if (op.sectionIndex >= page.sections.length) return null;
@@ -121,7 +129,7 @@ export function applyPlanEdit(plan: SitePlan, op: PlanEditOp): SitePlan | null {
   } else {
     if (op.sectionIndex >= page.sections.length) return null;
     const merged = cleanSection({ ...page.sections[op.sectionIndex], ...op.fields });
-    if (!merged) return null;
+    if (!merged || !hasCopy(merged)) return null;
     page.sections[op.sectionIndex] = merged;
   }
   return cleanPlan(next);
