@@ -50,6 +50,8 @@ export interface SitePlan {
   request: WebsiteRequest | null;
   /** Requirements the checks could not meet, shown beside the preview. */
   warnings: string[];
+  /** True when the brief was too thin for a custom draft: a generic starting draft that needs editing. */
+  genericDraft?: boolean;
 }
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/<[^>]*>/g, "").replace(/\s+/g, " ").trim().slice(0, max) : "");
@@ -143,6 +145,7 @@ export function cleanPlan(raw: unknown): SitePlan | null {
     pages,
     sections: pages.flatMap((p) => p.sections),
     request,
+    genericDraft: r.genericDraft === true,
     warnings: (Array.isArray(r.warnings) ? r.warnings : []).map((w) => str(w, 200)).filter(Boolean).slice(0, 12),
   };
 }

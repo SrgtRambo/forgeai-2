@@ -1,6 +1,7 @@
 // Deterministic checks of a draft against what the person asked for, and the repairs that need no model.
 import type { PlanSection, SitePlan } from "./site-plan";
 import { SECTION_TYPES } from "./site-plan";
+import { briefFitIssue } from "./brief-fit";
 import { PAGE_OPTIONS, personText, refuses, refusesPrices, type WebsiteRequest } from "./website-request";
 
 export interface CheckResult {
@@ -368,6 +369,9 @@ export function checkPlan(input: SitePlan, req: WebsiteRequest): CheckResult {
   if (req.layout === "multi" && pages.some((p) => p.sections.length === 0)) issues.push("Every page needs at least one section.");
   const short = all.filter((s) => s.type !== "cta" && !s.body && s.items.length === 0).length;
   if (short > 1) issues.push("Several sections have no copy; write one to three specific sentences for each.");
+
+  const fit = briefFitIssue({ ...input, pages, sections: all, store } as SitePlan, req);
+  if (fit) issues.push(fit); else passed.push("Services match the business named in the brief");
 
   const plan: SitePlan = { ...input, pages, sections: all, contactForm: req.features.includes("contact-form"), store };
   return { plan, fixes, issues, passed };

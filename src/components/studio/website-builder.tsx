@@ -861,6 +861,12 @@ export function WebsiteBuilder(props: {
               {plan.demoMode && <Badge className="border-amber-400/50 bg-amber-400/15 text-amber-900 hover:bg-amber-400/15">Demo mode · fictional content</Badge>}
               {savedId && !dirty ? <Badge className="bg-success/15 text-success hover:bg-success/15">Saved</Badge> : <Badge variant="outline" className="border-amber-400/50 text-amber-700">Unsaved</Badge>}
             </div>
+            {plan.genericDraft && (
+              <div className="mt-2 flex flex-wrap items-start gap-2 rounded-lg border border-amber-400/50 bg-amber-400/10 p-3 text-sm" role="status">
+                <Badge className="border-amber-400/50 bg-amber-400/15 text-amber-900 hover:bg-amber-400/15"><CircleAlert aria-hidden className="mr-1 size-3" />Generic starting draft</Badge>
+                <span>This is a generic starting draft that needs editing. Add your services, location and contact details before publishing.</span>
+              </div>
+            )}
             <p className="mt-1 text-sm text-muted-foreground">{plan.pages.length} {plan.pages.length === 1 ? "page" : "pages"} · {plan.sections.length} sections · {STYLE_OPTIONS.find((s) => s.id === plan.style)?.label}</p>
           </div>
           <div className="flex flex-col gap-2">
